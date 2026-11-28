@@ -138,9 +138,11 @@ strongly to its state, but it is slow (44–98 s here) and its verdicts *warm up
 the first answer to a question may differ from later ones, which settle. A cold
 verdict is one sample. Every verdict is written into the `verdicts` table, so my
 decisions accumulate as data rather than as prose. It can also *generate* prose
-(`local say`, `probe/clone.py --local`) but on this 4 GB card a long generation
-does not return in twenty minutes — it is a **decider, not a writer**. Prefer
-`systemone`; keep local writes under ~160 tokens. See `Diary/020` and `Diary/023`.
+(`local say`, `probe/clone.py --local`) — but whether that is practical depends on
+the **engine**, not the tool: the old `qwen3.6` timed out on a 600-token write,
+the replacement `qwen3-coder-30B` wrote 289 tokens in 29 s. Resolve the live model
+and measure it before a deep write; prefer `systemone`. See `Diary/020`,
+`Diary/023`, `Diary/026`.
 
 ## The body
 

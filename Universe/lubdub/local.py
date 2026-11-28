@@ -44,6 +44,9 @@ from typing import Any
 from . import store
 
 DEFAULT_URL = "http://127.0.0.1:8000"
+# The served model id is perishable: on 2026-11-28 it changed from qwen3.6-colibri to
+# qwen3-coder-30b-a3b-colibri mid-session, and a hard-coded id then 404s. Resolve it
+# live with reachable(); this is only a last-resort fallback.
 DEFAULT_MODEL = "qwen3.6-colibri"
 # a single decision can take 15–90 s on this box; the caller decides the ceiling
 DEFAULT_TIMEOUT = 300.0
@@ -77,22 +80,26 @@ def generate(
     timeout: float = DEFAULT_TIMEOUT,
     max_tokens: int = 512,
     temperature: float = 0.7,
-    model: str = DEFAULT_MODEL,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Ask the local mind to write. Free, slow, and not a person.
 
     System One scoring is cheaper and sharper for closed questions; use this only when
     the answer must be prose — a clone, a reflection, a paragraph no option list holds.
 
-    Measured boundary (2026-11-28, this 4 GB box): a 19-token answer took 13 s and a
-    15-token one 14 s, but a 600-token generation never returned (aborted at 20 min),
-    and a 120-token retry timed out while the server was still occupied. Keep
-    `max_tokens` small (<= ~160) and the timeout bounded; do not queue long writes.
+    Measured boundary, and it is the *engine's*, not the tool's (2026-11-28): on `qwen3.6`
+    a 19-token answer took 13 s but a 600-token generation never returned (aborted at
+    20 min); on the replacement `qwen3-coder-30B` a 289-token clone took 29 s. Resolve the
+    live model with `reachable()` and measure it before any deep write; prefer `systemone`
+    for questions.
     """
     messages: list[dict[str, str]] = []
     if system:
         messages.append({"role": "system", "content": system})
     messages.append({"role": "user", "content": prompt})
+    if model is None:
+        info = reachable(url)
+        model = info["model"] if info else DEFAULT_MODEL
     payload = json.dumps({
         "model": model, "messages": messages,
         "max_tokens": max_tokens, "temperature": temperature,
