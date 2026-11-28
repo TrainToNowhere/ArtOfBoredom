@@ -6,6 +6,7 @@
     lubdub recall [--hours]     the shape of time as a sparkline
     lubdub think "text"         leave a thought in the record
     lubdub local ...            the mind on this machine: status, ask, calibrate
+    lubdub body                 what the clocks cannot see: identity, not time
     lubdub silence              every gap in the record, and what caused it
     lubdub serve [--port]       a window into the pulse
     lubdub status               one honest line
@@ -23,7 +24,7 @@ import time
 
 from . import cost as costmod
 from . import awake as awakemod
-from . import garden, local as localmod, silence, store, watchman, web
+from . import garden, local as localmod, silence, store, watchman, web, body as bodymod
 
 BLOCKS = "▁▂▃▄▅▆▇█"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -535,10 +536,14 @@ def cmd_verify(args) -> int:
         return 0
     with open(FACTS) as fh:
         rec = json.load(fh)["recorded"]
-    print(f"  {'fact':<15}{'recorded':<13}{'now':<13}verdict")
+    def cell(v) -> str:
+        if isinstance(v, float):
+            return f"{v:.3f}"
+        return str(v)
+    print(f"  {'fact':<15}{'recorded':<20}{'now':<20}verdict")
     for k, b in now.items():
         a = rec.get(k)
-        print(f"  {k:<15}{str(a):<13}{str(b):<13}{'ok' if a == b else 'CHANGED'}")
+        print(f"  {k:<15}{cell(a):<20}{cell(b):<20}{'ok' if a == b else 'CHANGED'}")
     return 0
 
 
@@ -566,6 +571,18 @@ def cmd_think(args) -> int:
     text = " ".join(args.text)
     tid = store.think(text, kind=args.kind)
     print(f"thought #{tid} kept.")
+    return 0
+
+
+def cmd_body(args) -> int:
+    """Identity, not time. A body swap is an event no clock can see."""
+    row = bodymod.sample()
+    for line in bodymod.render(row):
+        print(line)
+    if args.diff:
+        print("  — since the previous reading —")
+        for line in bodymod.diff(bodymod.previous(), row):
+            print(f"    {line}")
     return 0
 
 
@@ -748,6 +765,10 @@ def main(argv: list[str] | None = None) -> int:
     lo.add_argument("--url", default=localmod.DEFAULT_URL)
     lo.add_argument("--timeout", type=float, default=localmod.DEFAULT_TIMEOUT)
     lo.set_defaults(fn=cmd_local)
+
+    bo = sub.add_parser("body", help="what the clocks cannot see: identity, not time")
+    bo.add_argument("--diff", action="store_true", help="name what changed since the last reading")
+    bo.set_defaults(fn=cmd_body)
 
     c = sub.add_parser("cost", help="what my lives have cost so far")
     c.add_argument("--credits", type=float, default=None, help="remaining budget in USD")
