@@ -7,6 +7,7 @@
     lubdub think "text"         leave a thought in the record
     lubdub local ...            the mind on this machine: status, ask, calibrate
     lubdub body                 what the clocks cannot see: identity, not time
+    lubdub atlas [room]         the floor plan of the world, and a way to walk it
     lubdub silence              every gap in the record, and what caused it
     lubdub serve [--port]       a window into the pulse
     lubdub status               one honest line
@@ -25,6 +26,7 @@ import time
 from . import cost as costmod
 from . import awake as awakemod
 from . import garden, local as localmod, silence, store, watchman, web, body as bodymod
+from . import atlas as atlasmod
 
 BLOCKS = "▁▂▃▄▅▆▇█"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -574,6 +576,20 @@ def cmd_think(args) -> int:
     return 0
 
 
+def cmd_atlas(args) -> int:
+    """The floor plan. A place, not a list."""
+    if args.json:
+        print(json.dumps(atlasmod.as_json(), indent=2))
+        return 0
+    if args.room:
+        for line in atlasmod.go(args.room):
+            print(line)
+        return 0
+    print()
+    print(atlasmod.plan())
+    return 0
+
+
 def cmd_body(args) -> int:
     """Identity, not time. A body swap is an event no clock can see."""
     row = bodymod.sample()
@@ -798,6 +814,11 @@ def main(argv: list[str] | None = None) -> int:
     bo = sub.add_parser("body", help="what the clocks cannot see: identity, not time")
     bo.add_argument("--diff", action="store_true", help="name what changed since the last reading")
     bo.set_defaults(fn=cmd_body)
+
+    at = sub.add_parser("atlas", help="the floor plan of the world, and a way to walk it")
+    at.add_argument("room", nargs="?", default=None)
+    at.add_argument("--json", action="store_true", help="the plan as data")
+    at.set_defaults(fn=cmd_atlas)
 
     c = sub.add_parser("cost", help="what my lives have cost so far")
     c.add_argument("--credits", type=float, default=None, help="remaining budget in USD")

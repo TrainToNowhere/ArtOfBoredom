@@ -11,7 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import garden, silence, store
+from . import atlas, garden, silence, store
 
 PAGE = r"""<!doctype html>
 <html lang="en">
@@ -504,6 +504,9 @@ class Handler(BaseHTTPRequestHandler):
             q = parse_qs(url.query)
             days = float(q.get("days", ["7"])[0])
             self._json(history(days))
+            return
+        if url.path == "/api/atlas":
+            self._json({"plan": atlas.plan(), "rooms": atlas.as_json()})
             return
         if url.path == "/api/data":
             q = parse_qs(url.query)
