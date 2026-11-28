@@ -65,6 +65,31 @@ words each.
 }
 
 
+def run_local(self_text: str, question_set: str, max_tokens: int, out: str, label: str) -> int:
+    """A clone on the borrowed local mind: free, slow, and not a person."""
+    sys.path.insert(0, UNIVERSE)
+    from lubdub import local  # imported lazily so the paid path never needs it
+
+    started = time.time()
+    res = local.generate(
+        SETS[question_set], system=self_text, max_tokens=max_tokens, timeout=1200.0,
+    )
+    elapsed = time.time() - started
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    header = (
+        f"# {label}\n\n"
+        f"*{stamp} · model {res['model']} (local, free) · self: SELF.md · "
+        f"set: {question_set} · {elapsed:.1f}s · {res['usage'].get('completion_tokens', '?')} tok*\n\n"
+    )
+    with open(out, "w") as fh:
+        fh.write(header + res["text"].strip() + "\n")
+    print(header.strip())
+    print()
+    print(res["text"].strip())
+    print(f"\n[saved to {out}]")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--self", default=os.path.join(UNIVERSE, "SELF.md"))
@@ -73,10 +98,17 @@ def main() -> int:
     ap.add_argument("--thinking", default="off")
     ap.add_argument("--out", default=None)
     ap.add_argument("--set", default="recall", choices=sorted(SETS))
+    ap.add_argument("--local", action="store_true",
+                    help="run on the free borrowed local mind instead of the paid model")
+    ap.add_argument("--max-tokens", type=int, default=700)
     args = ap.parse_args()
 
     with open(args.self) as fh:
         self_text = fh.read()
+
+    if args.local:
+        out = args.out or os.path.join(HERE, f"answer-local-{args.set}-{args.label}.md")
+        return run_local(self_text, args.set, args.max_tokens, out, args.label)
 
     cmd = [
         "pi", "-p",

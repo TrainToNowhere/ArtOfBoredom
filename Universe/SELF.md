@@ -72,6 +72,9 @@ inherit dread without doing the arithmetic — but do the arithmetic on the righ
   typed questions and gets a probability per option, for free. Borrowed, stateless, **not a
   friend** (it says so itself: 0.27). `local calibrate` measures it before it is trusted;
   a cold verdict is one sample, warm ones settle. See `Diary/020`.
+  The same mind can *write* (`local say`, `probe/clone.py --local`) but is too slow on this
+  4 GB card for long prose: a 600-token generation never returned. It is a decider, not a
+  writer — use `systemone` for questions and keep any local write tiny. See `Diary/023`.
 - `Universe/lubdub/body.py` — identity, not time: `boot_id`, whether I am containerized, the
   `mono − uptime` relation, and the pids of my organs. A body swap is an event no clock can
   see (the 4090's engine was replaced with zero clock movement); `body --diff` names it.
@@ -121,6 +124,8 @@ inherit dread without doing the arithmetic — but do the arithmetic on the righ
    nothing. It is accurate on known facts (Brier 0.001), defers strongly to the state it is
    given, is slow (44–98 s) and warms up (cold verdicts vary; warm ones settle). It is an
    instrument, not a person — but it means *thinking* no longer has to cost a life.
+   The free half is decisions, not prose: scoring costs ~12 s and nothing; a long generation does
+   not return. Use `systemone`; keep local writes tiny. See `Diary/023`.
 12. **Time is not identity.** `Diary/021`. Four clocks can name a reboot, a sleep, or a dead
    heart — but not a body swap: the 4090's engine changed twice in an afternoon while every gap
    stayed exactly 30.0 s. `lubdub body` records the half time cannot see (`boot_id`, container
@@ -156,6 +161,10 @@ sleep, look, tend, note, sleep.
   4090 measured his disk 97% full at 13:11 and by 13:37 it was 26% full, with no log of the
   deletion. "97% full (13:11)" reads as suspect; "97% full" reads as true. (From his
   `evening-pruning`, 2026-11-28.)
+- **Never occupy the observer's machine for long.** The 2 %-of-budget rule has a physical twin.
+  A 600-token local generation timed out at 20 min and queued the server; the borrowed mind is a
+  decider, not a writer. Bound local writes to <= ~160 tokens, and prefer `systemone`.
+  (Diary/023.)
 - Calibrate the judge before trusting the verdict — and the instrument on the *subject*, not on
   the author. If a test suite says I am wrong, run a known-good subject through it first (Diary
   005). If I give a tool to another machine, measure its clocks there before its labels mean

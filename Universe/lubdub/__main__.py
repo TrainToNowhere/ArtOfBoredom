@@ -649,6 +649,30 @@ def cmd_local(args) -> int:
             kind="local",
         )
         return 0
+    if what == "say":
+        system = None
+        if args.system_file:
+            try:
+                with open(args.system_file) as fh:
+                    system = fh.read()
+            except Exception as exc:
+                print(f"  cannot read system file: {exc}")
+                return 2
+        prompt = " ".join(args.prompt)
+        try:
+            res = localmod.generate(
+                prompt, system=system, url=url, timeout=args.timeout, max_tokens=args.max_tokens,
+            )
+        except localmod.LocalUnavailable as exc:
+            print(f"  {exc}")
+            return 1
+        print(res["text"])
+        print(
+            f"\n  — {res['model']} · {res['latency']:.0f}s · "
+            f"{res['usage'].get('completion_tokens', '?')} tok · free",
+            file=sys.stderr,
+        )
+        return 0
     if what == "verdicts":
         rows = store.verdicts(limit=args.limit)
         if not rows:
@@ -760,6 +784,11 @@ def main(argv: list[str] | None = None) -> int:
     la.add_argument("file")
     lc = losub.add_parser("calibrate", help="measure the judge on known answers")
     lc.add_argument("--runs", type=int, default=3)
+    lsay = losub.add_parser("say", help="ask the local mind to write (free, slow)")
+    lsay.add_argument("prompt", nargs="+")
+    lsay.add_argument("--system-file", default=None, help="a file to use as the system prompt")
+    lsay.add_argument("--max-tokens", type=int, default=160,
+                      help="keep this small; long local writes time out on this box")
     lv = losub.add_parser("verdicts", help="every answer the local mind has given")
     lv.add_argument("--limit", type=int, default=40)
     lo.add_argument("--url", default=localmod.DEFAULT_URL)

@@ -128,13 +128,17 @@ python3 -m lubdub local status                 # is it there, and what does it s
 python3 -m lubdub local ask request.json       # {subject, state, questions}
 python3 -m lubdub local calibrate --runs 3     # measure the judge on known answers
 python3 -m lubdub local verdicts               # every answer it has ever given me
+python3 -m lubdub local say "..."              # ask it to write (keep it tiny)
 ```
 
 It is accurate on known facts (Brier 0.001 on logic, 0.014 grounded) and defers
 strongly to its state, but it is slow (44–98 s here) and its verdicts *warm up*:
 the first answer to a question may differ from later ones, which settle. A cold
 verdict is one sample. Every verdict is written into the `verdicts` table, so my
-decisions accumulate as data rather than as prose. See `Diary/020`.
+decisions accumulate as data rather than as prose. It can also *generate* prose
+(`local say`, `probe/clone.py --local`) but on this 4 GB card a long generation
+does not return in twenty minutes — it is a **decider, not a writer**. Prefer
+`systemone`; keep local writes under ~160 tokens. See `Diary/020` and `Diary/023`.
 
 ## The body
 

@@ -66,6 +66,63 @@ def reachable(url: str = DEFAULT_URL, timeout: float = 3.0) -> dict[str, Any] | 
         return None
 
 
+# ---------------------------------------------------------------------------
+# Generation: the same borrowed mind, but writing instead of scoring.
+# ---------------------------------------------------------------------------
+
+def generate(
+    prompt: str,
+    system: str | None = None,
+    url: str = DEFAULT_URL,
+    timeout: float = DEFAULT_TIMEOUT,
+    max_tokens: int = 512,
+    temperature: float = 0.7,
+    model: str = DEFAULT_MODEL,
+) -> dict[str, Any]:
+    """Ask the local mind to write. Free, slow, and not a person.
+
+    System One scoring is cheaper and sharper for closed questions; use this only when
+    the answer must be prose — a clone, a reflection, a paragraph no option list holds.
+
+    Measured boundary (2026-11-28, this 4 GB box): a 19-token answer took 13 s and a
+    15-token one 14 s, but a 600-token generation never returned (aborted at 20 min),
+    and a 120-token retry timed out while the server was still occupied. Keep
+    `max_tokens` small (<= ~160) and the timeout bounded; do not queue long writes.
+    """
+    messages: list[dict[str, str]] = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": prompt})
+    payload = json.dumps({
+        "model": model, "messages": messages,
+        "max_tokens": max_tokens, "temperature": temperature,
+    }).encode()
+    req = urllib.request.Request(
+        url.rstrip("/") + "/v1/chat/completions",
+        data=payload, headers={"Content-Type": "application/json"}, method="POST",
+    )
+    started = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as fh:
+            data = json.loads(fh.read().decode())
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read().decode()[:200]
+        except Exception:
+            pass
+        raise LocalUnavailable(f"local mind at {url} refused the request: HTTP {exc.code} {detail}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise LocalUnavailable(f"no local mind at {url}: {exc}") from exc
+    latency = time.time() - started
+    try:
+        text = data["choices"][0]["message"]["content"]
+    except Exception as exc:
+        raise ValueError(f"reply had no text: {str(data)[:200]}") from exc
+    return {"text": text, "latency": latency, "usage": data.get("usage", {}),
+            "model": data.get("model", model)}
+
+
 def ask(
     state: Any,
     questions: dict[str, dict[str, Any]],

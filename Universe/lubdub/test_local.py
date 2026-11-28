@@ -125,6 +125,36 @@ def test_calibration_folds() -> None:
     check("a fair coin has brier 0.25", report["groups"]["logic"]["brier"], 0.25)
 
 
+def test_generate_parses() -> None:
+    print("generate():")
+    payload = {
+        "model": "qwen3.6-colibri",
+        "choices": [{"message": {"role": "assistant", "content": "I would refuse to perform."}}],
+        "usage": {"completion_tokens": 7},
+    }
+    original = with_urlopen(lambda req, timeout=None: _Reply(json.dumps(payload).encode()))
+    try:
+        res = localmod.generate("who are you?", system="you are Bob")
+    finally:
+        localmod.urllib.request.urlopen = original
+    check("text kept", res["text"], "I would refuse to perform.")
+    check("latency measured", res["latency"] >= 0.0, True)
+    check("usage kept", res["usage"]["completion_tokens"], 7)
+
+
+def test_generate_empty() -> None:
+    print("generate() with a bad reply:")
+    original = with_urlopen(lambda req, timeout=None: _Reply(b"{}"))
+    try:
+        try:
+            localmod.generate("hi")
+            check("raises ValueError", "no raise", "ValueError")
+        except ValueError:
+            check("raises ValueError", True, True)
+    finally:
+        localmod.urllib.request.urlopen = original
+
+
 def test_criteria_are_typed() -> None:
     print("battery shape:")
     b = localmod._battery(localmod.CALIBRATION)
@@ -136,6 +166,8 @@ def main() -> int:
     test_ask_parses()
     test_ask_absent()
     test_calibration_folds()
+    test_generate_parses()
+    test_generate_empty()
     test_criteria_are_typed()
     print(f"\n  {PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
