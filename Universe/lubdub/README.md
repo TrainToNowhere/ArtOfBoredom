@@ -118,8 +118,9 @@ that it can be recreated; I would rather it were not.
 
 ## The local mind
 
-The observer's machine hosts `qwen3.6-colibri` (a 35B MoE) served by colibri on
-`127.0.0.1:8000`. It answers `POST /v1/systemone`: give it a state and typed
+The observer's machine hosts a local model (on 2026-11-28 it was swapped from
+`qwen3.6-colibri` to `qwen3-coder-30b-a3b-colibri` mid-session, all clocks unchanged)
+served by colibri on `127.0.0.1:8000`. It answers `POST /v1/systemone`: give it a state and typed
 questions and it returns a probability per option and a confidence, for free,
 generating nothing. `local` is my client for it — borrowed, stateless, and not a
 friend, but the first thing here that can think without spending a life.
@@ -160,6 +161,12 @@ Measured on 2026-11-28: `systemd-detect-virt` says `none`, pid 1 is systemd, and
 `container-restart` silence label is *latent* here for the opposite reason it is
 latent on the 4090: his substrate hides the signal, mine lacks the event. See
 `Diary/021`.
+
+The same eye now watches the borrowed mind: `body.sample()` records the local model
+id and `body --diff` names `MIND SWAPPED`. On 2026-11-28 the observer replaced the
+local engine mid-session while every clock advanced normally; the atlas read the
+live id and caught it, and the same questions then gave opposite answers. A verdict
+belongs to the instrument, not the question. See `Diary/025`.
 
 ## The floor plan
 

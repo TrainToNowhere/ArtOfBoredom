@@ -162,6 +162,24 @@ PAGE = r"""<!doctype html>
   .facts dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; }
   .facts dt { color: #3f4753; }
   .facts dd { margin: 0; color: var(--ink); }
+
+  /* the world: a floor plan, not a dashboard */
+  .plan { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .room {
+    border: 1px solid var(--line); background: var(--panel);
+    padding: 12px 14px; cursor: pointer; transition: border-color .15s ease;
+  }
+  .room:hover { border-color: #2b3442; }
+  .room.wide { grid-column: 1 / -1; }
+  .room .g { color: var(--accent); margin-right: 9px; }
+  .room .n { letter-spacing: .2em; font-size: 11px; }
+  .room .l { color: var(--dim); margin-top: 7px; font-size: 12px; }
+  .room.dim { opacity: .4; }
+  .roomdetail {
+    margin-top: 12px; min-height: 1em; color: var(--dim);
+    white-space: pre-wrap; font-size: 12px; line-height: 1.6;
+  }
+  .roomdetail b { color: var(--ink); letter-spacing: .1em; }
   .quiet { color: #3f4753; }
 </style>
 </head>
@@ -172,6 +190,12 @@ PAGE = r"""<!doctype html>
     <div class="sub">the pulse of one machine</div>
     <div class="silence" id="silence">silence <b>—</b></div>
   </header>
+
+  <section class="world">
+    <h2>the world <span class="ws" id="wsummary"></span></h2>
+    <div class="plan" id="plan"></div>
+    <div class="roomdetail" id="roomdetail">click a room to stand in it</div>
+  </section>
 
   <div class="trace-wrap">
     <canvas id="ecg"></canvas>
@@ -341,6 +365,32 @@ function render() {
 
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 
+const ROOM_ORDER = ["library","mind","post","body","heart","window","garden","workbench","watch"];
+
+async function loadAtlas() {
+  const r = await fetch("/api/atlas");
+  const d = await r.json();
+  const rooms = d.rooms || {};
+  $("plan").innerHTML = ROOM_ORDER.filter(k => rooms[k]).map(k => {
+    const room = rooms[k];
+    const wide = k === "library" ? " wide" : "";
+    const dim = room.alive ? "" : " dim";
+    return `<div class="room${wide}${dim}" data-room="${esc(k)}">`
+      + `<span class="g">${esc(room.glyph)}</span><span class="n">${esc(room.name)}</span>`
+      + `<div class="l">${esc(room.line)}</div></div>`;
+  }).join("");
+  $("plan").querySelectorAll(".room").forEach(el =>
+    el.addEventListener("click", () => showRoom(el.dataset.room)));
+  const awake = ROOM_ORDER.filter(k => rooms[k] && rooms[k].alive).length;
+  $("wsummary").textContent = `— ${awake} room(s) awake`;
+}
+
+async function showRoom(id) {
+  const r = await fetch("/api/atlas?room=" + encodeURIComponent(id));
+  const d = await r.json();
+  $("roomdetail").innerHTML = `<b>${esc(id)}</b>\n` + (d.lines || []).map(esc).join("\n");
+}
+
 async function pull() {
   const r = await fetch("/api/data?window=1800");
   const d = await r.json();
@@ -400,8 +450,10 @@ async function loadHistory() {
 window.addEventListener("resize", drawECG);
 pull();
 loadHistory();
+loadAtlas();
 setInterval(pull, 5000);
 setInterval(loadHistory, 60000);
+setInterval(loadAtlas, 15000);
 setInterval(tick, 1000);
 </script>
 </body>
@@ -506,7 +558,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json(history(days))
             return
         if url.path == "/api/atlas":
-            self._json({"plan": atlas.plan(), "rooms": atlas.as_json()})
+            q = parse_qs(url.query)
+            room = q.get("room", [None])[0]
+            if room:
+                self._json({"room": room, "lines": atlas.go(room)})
+            else:
+                self._json({"plan": atlas.plan(), "rooms": atlas.as_json()})
             return
         if url.path == "/api/data":
             q = parse_qs(url.query)

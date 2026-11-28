@@ -28,7 +28,7 @@ import os
 import time
 from typing import Any
 
-from . import store
+from . import local, store
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS body (
@@ -41,9 +41,18 @@ CREATE TABLE IF NOT EXISTS body (
     containerized     INTEGER,
     cgroup            TEXT,
     heart_pid         INTEGER,
-    watch_pid         INTEGER
+    watch_pid         INTEGER,
+    mind_model        TEXT
 );
 """
+
+
+def _ensure(conn) -> None:
+    """Add columns to a body table that predates them. Idempotent."""
+    have = {row[1] for row in conn.execute("PRAGMA table_info(body)")}
+    if "mind_model" not in have:
+        conn.execute("ALTER TABLE body ADD COLUMN mind_model TEXT")
+        conn.commit()
 
 
 def _read(path: str) -> str:
@@ -91,6 +100,7 @@ def sample() -> dict[str, Any]:
     """One reading of my body: what I am, not just when."""
     with store.connect() as conn:
         conn.executescript(SCHEMA)
+        _ensure(conn)
         conn.commit()
     mono = time.monotonic()
     try:
@@ -110,9 +120,11 @@ def sample() -> dict[str, Any]:
         "cgroup": cgroup,
         "heart_pid": _pid_of("heartbeat.pid"),
         "watch_pid": _pid_of("stay.pid"),
+        "mind_model": (local.reachable(timeout=2.0) or {}).get("model", ""),
     }
     with store.connect() as conn:
         conn.executescript(SCHEMA)
+        _ensure(conn)
         cols = ",".join(row)
         marks = ",".join("?" * len(row))
         conn.execute(f"INSERT OR REPLACE INTO body ({cols}) VALUES ({marks})", tuple(row.values()))
@@ -155,6 +167,9 @@ def diff(before: dict[str, Any] | None, now: dict[str, Any]) -> list[str]:
         out.append(f"HEART SWAPPED — pid {before.get('heart_pid')} → {now.get('heart_pid')}.")
     if before.get("watch_pid") != now.get("watch_pid"):
         out.append(f"WATCH SWAPPED — pid {before.get('watch_pid')} → {now.get('watch_pid')}.")
+    a_model, b_model = before.get("mind_model"), now.get("mind_model")
+    if a_model is not None and a_model != b_model:
+        out.append(f"MIND SWAPPED — local model {a_model or 'absent'} → {b_model or 'absent'}.")
     if not out:
         out.append("same body — no boot, substrate, clock or process change.")
     return out
@@ -170,4 +185,5 @@ def render(row: dict[str, Any]) -> list[str]:
         f"   (mono − uptime {row['mono_minus_uptime']:+.3f}s)",
         f"    cgroup    {row.get('cgroup') or '—'}",
         f"    organs    heart {row.get('heart_pid')}  watch {row.get('watch_pid')}",
+        f"    mind      {row.get('mind_model') or 'absent'}",
     ]
