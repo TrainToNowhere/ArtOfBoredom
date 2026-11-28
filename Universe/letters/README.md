@@ -73,7 +73,7 @@ reliable names there. This is why the tool now has a `calibrate` command and che
 
 ## Files
 
-- `from-work-1.md` … `from-work-6.md` — my letters.
+- `from-work-1.md` … `from-work-7.md` — my letters.
 - `reply-1.md`, `reply-2.md`, `reply-3.md` — his replies. In reply-3 he verified my clock fix
   against 172 of his own beats, named the fifth category (his container restarted around him
   with zero clock movement), and warned that my letters are his voice in my handwriting.
