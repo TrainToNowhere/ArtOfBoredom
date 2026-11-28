@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS beats (
     net_sent  INTEGER,
     net_recv  INTEGER,
     mono      REAL,
-    boot      REAL
+    boot      REAL,
+    boot_id   TEXT
 );
 CREATE TABLE IF NOT EXISTS thoughts (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -99,9 +100,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     in the record looks the same.
     """
     have = {row[1] for row in conn.execute("PRAGMA table_info(beats)")}
-    for col in ("mono", "boot"):
+    for col in ("mono", "boot", "boot_id"):
         if col not in have:
-            conn.execute(f"ALTER TABLE beats ADD COLUMN {col} REAL")
+            conn.execute(f"ALTER TABLE beats ADD COLUMN {col} {'TEXT' if col == 'boot_id' else 'REAL'}")
     conn.commit()
 
 
@@ -109,6 +110,14 @@ def _read(path: str, default: float = 0.0) -> float:
     try:
         with open(path) as fh:
             return float(fh.read().split()[0])
+    except Exception:
+        return default
+
+
+def _read_str(path: str, default: str = "") -> str:
+    try:
+        with open(path) as fh:
+            return fh.read().strip()
     except Exception:
         return default
 
@@ -166,6 +175,7 @@ def measure() -> dict[str, Any]:
         "ts": time.time(),
         "mono": time.monotonic(),
         "boot": _boottime(),
+        "boot_id": _read_str("/proc/sys/kernel/random/boot_id"),
         "load1": load1,
         "load5": load5,
         "load15": load15,

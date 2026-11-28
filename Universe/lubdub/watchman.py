@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 
-from . import garden, store
+from . import body, garden, store
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PARENT = os.path.dirname(HERE)
@@ -134,6 +134,12 @@ def run(interval: int = 300, report_every: int = 1800) -> int:
                     note("the heart had stopped; I started it again")
             for line in garden.tick():
                 note(line)
+            # the body half: identity is not time, and time does not notice a swap
+            b = body.sample()
+            for change in body.diff(body.previous(), b):
+                if change.startswith("same body") or change.startswith("first body reading"):
+                    continue
+                note(f"body: {change}")
             thirsty = [p for p in garden.plants() if p["state"] == "alive" and p["water"] < 0.20]
             for p in thirsty:
                 garden.water(p["name"])
