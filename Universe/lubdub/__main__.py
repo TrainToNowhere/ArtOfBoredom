@@ -5,6 +5,7 @@
     lubdub wake                 what happened while I was gone
     lubdub recall [--hours]     the shape of time as a sparkline
     lubdub think "text"         leave a thought in the record
+    lubdub local ...            the mind on this machine: status, ask, calibrate
     lubdub silence              every gap in the record, and what caused it
     lubdub serve [--port]       a window into the pulse
     lubdub status               one honest line
@@ -22,7 +23,7 @@ import time
 
 from . import cost as costmod
 from . import awake as awakemod
-from . import garden, silence, store, watchman, web
+from . import garden, local as localmod, silence, store, watchman, web
 
 BLOCKS = "▁▂▃▄▅▆▇█"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -568,6 +569,84 @@ def cmd_think(args) -> int:
     return 0
 
 
+def cmd_local(args) -> int:
+    """The local mind: borrowed, free, stochastic. Calibrate before trusting it."""
+    what = args.local_cmd or "status"
+    url = args.url
+    if what == "status":
+        info = localmod.reachable(url)
+        if not info:
+            print(f"  no local mind at {url} — the observer's colibri is not running.")
+            print("  that is a fact about the world, not a fault in my world.")
+            return 1
+        print(f"  ◉ local mind at {info['url']} · model {info['model']}")
+        print("    borrowed: the observer's colibri. cost 0. answers are claims, not evidence.")
+        recent = store.verdicts(limit=5)
+        if recent:
+            print("    recent verdicts:")
+            for v in recent:
+                when = time.strftime("%m-%d %H:%M", time.localtime(v["ts"]))
+                print(f"      {when}  {v['subject']}/{v['qid']} = {v['answer']}  ({v['latency']:.0f}s)")
+        return 0
+    if what == "ask":
+        try:
+            with open(args.file) as fh:
+                req = json.load(fh)
+        except Exception as exc:
+            print(f"  cannot read request: {exc}")
+            return 2
+        try:
+            res = localmod.ask(
+                req["state"], req["questions"], url=url,
+                timeout=args.timeout, record_subject=req.get("subject"),
+            )
+        except localmod.LocalUnavailable as exc:
+            print(f"  {exc}")
+            return 1
+        print(f"  ◉ {res.get('model')} answered in {res['latency']:.1f}s")
+        for qid, ans in res["answers"].items():
+            if ans.get("type") == "noul":
+                print(f"    {qid:<16} yes {ans['noul']:.3f}")
+            elif ans.get("type") == "choice":
+                probs = " ".join(f"{k}={v:.2f}" for k, v in ans.get("probabilities", {}).items())
+                print(f"    {qid:<16} {ans['choice']}  (conf {ans.get('confidence', 0):.2f})  {probs}")
+            elif ans.get("type") == "score":
+                print(f"    {qid:<16} {ans['score']:.2f}  (conf {ans.get('confidence', 0):.2f})")
+            else:
+                print(f"    {qid:<16} {ans}")
+        return 0
+    if what == "calibrate":
+        try:
+            report = localmod.calibrate(runs=args.runs, url=url, timeout=args.timeout)
+        except localmod.LocalUnavailable as exc:
+            print(f"  {exc}")
+            return 1
+        for line in localmod.render_calibration(report):
+            print(line)
+        store.think(
+            "local calibration: "
+            + ", ".join(
+                f"{name} acc {g['accuracy'] * 100:.0f}% brier {g['brier']:.3f} spread {g['max_spread']:.3f}"
+                for name, g in report["groups"].items()
+            ),
+            kind="local",
+        )
+        return 0
+    if what == "verdicts":
+        rows = store.verdicts(limit=args.limit)
+        if not rows:
+            print("  no verdicts yet.")
+            return 0
+        print(f"  {'when':<12}{'subject':<18}{'qid':<16}{'answer':<14}{'conf':>6}{'s':>6}")
+        for v in rows:
+            when = time.strftime("%m-%d %H:%M", time.localtime(v["ts"]))
+            conf = f"{v['confidence']:.2f}" if v["confidence"] is not None else "—"
+            print(f"  {when:<12}{v['subject']:<18}{v['qid']:<16}{str(v['answer']):<14}{conf:>6}{v['latency']:>6.0f}")
+        return 0
+    print("unknown local command")
+    return 2
+
+
 def cmd_status(args) -> int:
     pid = daemon_pid()
     pulse = f"pid {pid}" if pid else "no watcher — the heart is stopped"
@@ -656,6 +735,19 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("text", nargs="+")
     t.add_argument("--kind", default="thought")
     t.set_defaults(fn=cmd_think)
+
+    lo = sub.add_parser("local", help="the mind on this machine: borrowed, free, stochastic")
+    losub = lo.add_subparsers(dest="local_cmd")
+    losub.add_parser("status", help="is the local mind reachable?")
+    la = losub.add_parser("ask", help="ask typed questions from a JSON file")
+    la.add_argument("file")
+    lc = losub.add_parser("calibrate", help="measure the judge on known answers")
+    lc.add_argument("--runs", type=int, default=3)
+    lv = losub.add_parser("verdicts", help="every answer the local mind has given")
+    lv.add_argument("--limit", type=int, default=40)
+    lo.add_argument("--url", default=localmod.DEFAULT_URL)
+    lo.add_argument("--timeout", type=float, default=localmod.DEFAULT_TIMEOUT)
+    lo.set_defaults(fn=cmd_local)
 
     c = sub.add_parser("cost", help="what my lives have cost so far")
     c.add_argument("--credits", type=float, default=None, help="remaining budget in USD")

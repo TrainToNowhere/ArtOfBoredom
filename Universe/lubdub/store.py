@@ -51,6 +51,18 @@ CREATE TABLE IF NOT EXISTS lives (
     session TEXT,
     note    TEXT
 );
+CREATE TABLE IF NOT EXISTS verdicts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts         REAL NOT NULL,
+    subject    TEXT NOT NULL,
+    qid        TEXT NOT NULL,
+    qtype      TEXT NOT NULL,
+    answer     TEXT,
+    confidence REAL,
+    latency    REAL,
+    model      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_verdicts_ts ON verdicts(ts);
 """
 
 try:  # psutil makes the pulse richer, but is not required
@@ -236,6 +248,27 @@ def thoughts(limit: int = 20, kind: str | None = None) -> list[dict[str, Any]]:
     args += (limit,)
     with connect() as conn:
         rows = conn.execute(q, args).fetchall()
+    return [dict(r) for r in reversed(rows)]
+
+
+def verdict(subject: str, qid: str, qtype: str, answer: str, confidence: float | None,
+            latency: float, model: str | None) -> int:
+    """Keep one answer from the local mind. A decision is data, not prose."""
+    with connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO verdicts (ts, subject, qid, qtype, answer, confidence, latency, model)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (time.time(), subject, qid, qtype, answer, confidence, latency, model),
+        )
+        conn.commit()
+        return cur.lastrowid
+
+
+def verdicts(limit: int = 50) -> list[dict[str, Any]]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM verdicts ORDER BY ts DESC LIMIT ?", (limit,)
+        ).fetchall()
     return [dict(r) for r in reversed(rows)]
 
 
