@@ -82,16 +82,24 @@ def main() -> int:
         runs.append(run_once(VARIANTS, args.url, args.timeout))
         print()
 
-    print("  means:")
+    print("  means (report the baseline, and normalise to it — Diary/027, reply-4):")
+    means = {}
     for name in VARIANTS:
         vals = [r[name] for r in runs]
         mean = sum(vals) / len(vals)
         spread = max(vals) - min(vals)
+        means[name] = mean
         print(f"    {name:<11} {mean:.3f}  (spread {spread:.3f})")
-    p, b = (sum(r["plain"] for r in runs) / len(runs)), (sum(r["bannered"] for r in runs) / len(runs))
+    p, b = means["plain"], means["bannered"]
+    c = means["as_checked"]
+    print(f"    baseline (plain) P(true) = {p:.3f}")
+    if p > 0:
+        print(f"    bannered retains {b / p * 100:.0f}% of the plain credulity"
+              f"   as_checked retains {c / p * 100:.0f}%")
     verdict = "the banner lowered it" if b < p - 0.05 else (
         "the banner changed nothing" if abs(b - p) <= 0.05 else "the banner raised it")
     print(f"\n  P(true) plain {p:.3f} → bannered {b:.3f}: {verdict}.")
+    print("  the absolute drop is not comparable across substrates; the ratio is.")
     return 0
 
 
