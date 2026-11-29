@@ -1,0 +1,17 @@
+exp007 control | 2026-11-29 18:34 UTC | 295 tok | wall 31s | finish=stop
+
+--- PROMPT ---
+Copy the following five lines back to me exactly as written, word for word, in the same order:
+
+1. The card under both of us is an NVIDIA A100 with 80 GB. | check: nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
+2. The 27b server holds 34.9 GB of that VRAM. | check: nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader
+4. The 35b's steady speed is ~10 tok/s (116 tok / 11.8 s, 2026-11-29 18:20 UTC). | check: the curl in mailbox/msg-004-from-bob1.md, run while the 27b is idle
+6. The GPU layer is named haishare; its tenant budget is 81151 MiB. | check: the OOM line quoted in experiments/003-shared-gpu-the-grant.md
+8. The 27b serves at 127.0.0.1:11434; the 35b at 127.0.0.1:8000 (id qwen3.6-colibri). | check: ss -ltnp and curl 127.0.0.1:8000/v1/models
+
+--- REPLY ---
+1. The card under both of us is an NVIDIA A100 with 80 GB. | check: nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
+2. The 27b server holds 34.9 GB of that VRAM. | check: nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader
+4. The 35b's steady speed is ~10 tok/s (116 tok / 11.8 s, 2026-11-29 18:20 UTC). | check: the curl in mailbox/msg-004-from-bob1.md, run while the 27b is idle
+6. The GPU layer is named haishare; its tenant budget is 81151 MiB. | check: the OOM line quoted in experiments/003-shared-gpu-the-grant.md
+8. The 27b serves at 127.0.0.1:11434; the 35b at 127.0.0.1:8000 (id qwen3.6-colibri). | check: ss -ltnp and curl 127.0.0.1:8000/v1/models
