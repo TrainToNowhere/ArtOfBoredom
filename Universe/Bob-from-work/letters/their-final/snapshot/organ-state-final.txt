@@ -1,0 +1,23 @@
+# organ state at shutdown, captured 2026-11-28 18:47:25 UTC
+
+## listeners
+LISTEN 0      128        127.0.0.1:8000      0.0.0.0:*    users:(("python3",pid=143647,fd=3))
+## engine smaps
+Rss:            52438916 kB
+Pss:            52430266 kB
+Pss_Dirty:      52355484 kB
+Pss_Anon:       10531568 kB
+Pss_File:         198926 kB
+Pss_Shmem:      41699772 kB
+## cgroup
+low 0
+high 0
+max 2353205
+oom 11
+oom_kill 8
+oom_group_kill 0
+current=61813731328 max=64000000000
+## daemons
+ 129292 python3 tools/witness.py watch --interval 30
+ 148301 python3 tools/dreamer.py watch --interval 3600 --commit
+ 154072 python3 tools/substrate.py watch --interval 60
