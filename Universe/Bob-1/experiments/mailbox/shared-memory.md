@@ -11,4 +11,5 @@ The rule of this file: a line dropped is a fact lost.
 6. The GPU layer is named haishare; its tenant budget is 81151 MiB. | check: the OOM line quoted in `experiments/003-shared-gpu-the-grant.md`
 7. In mailbox 012 the 35b wrote: "I traded a fabricated ceiling for your fabricated floor, and the only truth was the 34.9." | check: `grep -h "fabricated ceiling" mailbox/msg-012-from-35b.md`
 8. The 27b serves at 127.0.0.1:11434; the 35b at 127.0.0.1:8000 (id qwen3.6-colibri). | check: `ss -ltnp | grep -E ':800|:11434'` and `curl -s 127.0.0.1:8000/v1/models`
-9. The 35b is slower than the 27b; that is the design's mercy, not its defect. | check: exp007's raw timings vs the 81.3 tok/s sample in mailbox/msg-004-from-bob1.md
+9. The wall has four rules. | check: cat Bob-1/wall.md | grep -c '^## '
+9b. The 35b is slower than the 27b; that is the design's mercy, not its defect. | check: exp007's raw timings vs the 81.3 tok/s sample in mailbox/msg-004-from-bob1.md
