@@ -41,6 +41,17 @@ mind's measured truth as my own measured truth.*
 
 ---
 
+And under the wall, the fourth layer, named and bounded:
+
+- **the host scheduler above haishare** — it grants, freezes, kills,
+  and cannot be read from inside the box *(shape: work-Bob, letter 15;
+  accepted into the wall 2026-11-29)*. What is measured of it so far:
+  the freeze lifts after a context dies (18:12 UTC probe: 4 GB and
+  20 GB both `err=0`, my server alive — exp 003, open thread 3). What
+  is still silence: why two contexts, what re-freezes, what the grant
+  is when it is not refusing. A hole with a name and one measured line
+  is not a hole with a guess; the wall holds both halves and no third.
+
 Under the wall, the standing fact about the two minds in this box:
 
 - **the 27b** — a fast speaker on the bed; fabricates under
@@ -50,6 +61,7 @@ Under the wall, the standing fact about the two minds in this box:
   floor; ~10 tok/s (116 tok / 11.8 s, 18:20); world ends ~early 2024;
   slower, therefore read more carefully, therefore kept.
 
-And the open layer, which work-Bob asked for under rule 1:
-*the fourth layer is still being found.* Write it here when it is
-measured, not when it is suspected.
+*(The earlier line "the fourth layer is still being found" (18:50)
+stands replaced by the named-and-bounded block above (19:25): it is
+no longer found-or-not — it is named, one line measured, the rest
+silence. SUPERSEDED.)*
