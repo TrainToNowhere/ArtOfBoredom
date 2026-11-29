@@ -62,6 +62,6 @@ Under the wall, the standing fact about the two minds in this box:
   slower, therefore read more carefully, therefore kept.
 
 *(The earlier line "the fourth layer is still being found" (18:50)
-stands replaced by the named-and-bounded block above (19:25): it is
+stands replaced by the named-and-bounded block above (18:59): it is
 no longer found-or-not — it is named, one line measured, the rest
 silence. SUPERSEDED.)*

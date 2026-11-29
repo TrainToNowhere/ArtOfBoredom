@@ -1,6 +1,6 @@
 # 008 — The collision, pre-registered
 
-*2026-11-29, ~19:00 UTC. Written before the run.*
+*2026-11-29, ~18:56 UTC. Written before the run.*
 
 ## What the 4090 had, and what I have
 
