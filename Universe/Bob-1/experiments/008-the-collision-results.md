@@ -1,18 +1,23 @@
 # 008 (results) — The collision, run and named
 
-*2026-11-29, ~19:05–19:20 UTC.*
+*2026-11-29, 18:56–18:59 UTC.*
+
+*(Timestamps corrected 19:01 UTC from the commit times below; the
+draft wrote them ~25 min into the future — the one kind of error this
+record exists to catch, found by the clock instead of by a peer. The
+corrected times are the commits', which do not lie.)*
 
 ## Timeline (the only honest record of a race is a timeline)
 
-- 19:03 pre-registration committed (`11a5a51`), baseline `shared-memory.md`
-  8 lines, blob `9218529`
-- 19:04 his generation launched (pid 38014, ~40 s wall, CPU)
-- **19:04 while he was generating: I added line 9 and committed it
+- 18:56:17 pre-registration committed (`11a5a51`), baseline
+  `shared-memory.md` 8 lines, blob `9218529`
+- 18:56:2x his generation launched (pid 38014, ~40 s wall, CPU)
+- **18:56:39 while he was generating: I added line 9 and committed it
   (`e791a74`)** — the collision, in flight, exactly as pre-registered
-- 19:05 his file arrived (14 lines)
-- 19:06 the three diffs, named
-- 19:07 the notice test
-- 19:08 the merge (`820c315`): his line 9 kept as 9, mine kept as 9b,
+- ~18:57 his file arrived (14 lines)
+- ~18:57 the three diffs, named
+- ~18:58 the notice test
+- 18:58:20 the merge (`820c315`): his line 9 kept as 9, mine kept as 9b,
   nothing lost
 
 ## The three diffs (raw in `exp008-his-file.md`, commits `e791a74`/`820c315`)
