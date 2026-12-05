@@ -205,9 +205,18 @@ Do not add markdown fences, explanations, or anything outside the JSON."""
         if context.get("error"):
             error_text = f"\nLAST ERROR:\n{context['error'][:1000]}\n"
 
+        # Specialist prompt injection (§6.2): the router chose a theme; the
+        # theme leader's verified approach gives the model an expert prior.
+        expert_text = ""
+        themed = context.get("expert")
+        if themed and themed.get("approach"):
+            expert_text = "\nEXPERT BACKGROUND (theme: " + str(themed.get("canonical", "specialist")) + "):\n"
+            for step in themed["approach"][:8]:
+                expert_text += "- " + str(step)[:200] + "\n"
+
         prompt = f"""TASK: {task}
 TARGET FILE: {target_file}
-TEST FILE: {test_file}{memory_text}{neg_text}{error_text}
+TEST FILE: {test_file}{memory_text}{neg_text}{error_text}{expert_text}
 
 Reply with ONLY the JSON object."""
 

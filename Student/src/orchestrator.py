@@ -335,6 +335,7 @@ class Orchestrator:
                         "hypothesis": current_hypothesis,
                         "error": verify_result.output,
                         "previous_attempts": n_corrections,
+                        "expert": getattr(self, "_expert", None),
                         "negatives": self.memory.negatives_for(current_question) if self.use_negatives else [],
                     },
                 )
@@ -365,6 +366,7 @@ class Orchestrator:
                     {
                         "question": current_question,
                         "reframed_from": plan.axis,
+                        "expert": getattr(self, "_expert", None),
                         "error": verify_result.output,
                         "negatives": (self.memory.negatives_for(plan.new_question) + self.memory.negatives_for(question)) if self.use_negatives else [],
                     },
@@ -393,6 +395,7 @@ class Orchestrator:
                         {
                             "question": esc_q if esc_attempt == 0 else esc_gen.get("question", esc_q),
                             "hypothesis": esc_hyp,
+                            "expert": getattr(self, "_expert", None),
                             "error": esc_err,
                             "negatives": (self.memory.negatives_for(esc_q) + self.memory.negatives_for(question)) if self.use_negatives else [],
                         },
@@ -555,9 +558,23 @@ class Orchestrator:
     def _build_context(self, task: str) -> dict[str, Any]:
         candidates = self.retriever.retrieve(task, top_k=3)
         negatives = self.memory.negatives_for(task) if self.use_negatives else []
+        # §6.2 specialist: let the theme router pick an expert prior for the task.
+        self._expert = None
+        if self.retriever.router is not None:
+            theme, conf = self.retriever.router.route(task)
+            if theme is not None:
+                ids = self.retriever.router.members_for(theme)
+                leader = None
+                for e in self.memory._index.values():
+                    if e.id in ids and e.status == "confirmed":
+                        if leader is None or e.n_confirmed > leader.n_confirmed:
+                            leader = e
+                if leader is not None:
+                    self._expert = {"canonical": leader.canonical, "approach": leader.approach}
         return {
             "task": task,
             "test_content": self.test_content,
+            "expert": self._expert,
             "memory_hits": [
                 {
                     "question": e.question,

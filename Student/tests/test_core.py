@@ -118,6 +118,19 @@ class TestVerifier(unittest.TestCase):
 
 
 class TestReframeAndConsolidation(unittest.TestCase):
+    def test_clusters_json_persisted(self):
+        import json as _json
+        with tempfile.TemporaryDirectory() as tmp:
+            mem = QuestionMemory(tmp)
+            mem.add(QEntry(id="q1", question="Q1?", canonical="alpha", hypothesis="H", status="confirmed", n_confirmed=1))
+            mem.add(QEntry(id="q2", question="Q2?", canonical="alpha", hypothesis="H", status="untested"))
+            Consolidator(mem).run()
+            p = Path(tmp) / "clusters.json"
+            self.assertTrue(p.exists())
+            d = _json.loads(p.read_text())
+            self.assertIn("clusters", d)
+            self.assertEqual(sorted(d["clusters"]["alpha"]), ["q1", "q2"])
+
     def test_router_routes_to_theme_with_fallback(self):
         from retrieval import Embedder, Retriever
         from router import Router

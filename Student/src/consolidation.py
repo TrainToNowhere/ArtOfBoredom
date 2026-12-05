@@ -13,6 +13,7 @@ The canonical key lives on the cluster, not on the paraphrase (§4.1).
 from __future__ import annotations
 
 import datetime as dt
+import json
 import math
 import re
 from typing import Any, Callable
@@ -146,7 +147,19 @@ class Consolidator:
         if to_delete:
             self.memory._rewrite()
 
+        self._persist_clusters()
         return stats
+
+    def _persist_clusters(self) -> None:
+        """Write current cluster assignments to data/clusters.json (§9)."""
+        try:
+            clusters = {}
+            for e in self.memory._index.values():
+                clusters.setdefault(e.canonical, []).append(e.id)
+            (self.memory.data_dir / "clusters.json").write_text(
+                json.dumps({"clusters": clusters}, indent=2), encoding="utf-8")
+        except Exception:  # noqa: BLE001  (best effort, non-fatal)
+            pass
 
     def _cluster(self) -> list[list[str]]:
         groups: dict[str, list[str]] = {}
