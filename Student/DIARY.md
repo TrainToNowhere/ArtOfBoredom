@@ -157,3 +157,18 @@ Gespeichert in `data/eval/cold.json` und `data/eval/warm.json`:
   - **Ehrliche Einordnung:** n=5 pro Konfiguration, eine Stichprobe, hohe 7B-Varianz (semver flippt zwischen `rejected` und `att=1` grün) → Werte explorativ, nicht attributierbar. Korrekter nächster Schritt: Multiseed-Design (z. B. 3 Samen × 5 Konfigurationen, Mittelwerte + Std).
   - Auffällig trotz Rauschen: `no_speckeys` hatte `pass@1 0.2` (vs full `0.6`) — der Kanonisierer hilft In-Run-Transfers; `no_negatives` erreichte `pass 1.0` aber `pass@1 0.2` (langsamer pro Task, reframe=0).
 - **Offen notiert (Tagebuch):** In-Run-Fehl-Treffer beobachtet (im `full`-Lauf traf `lru` den `rle`-Eintrag, wurde aber durch Regeneration+Tests korrekt gelöst) — Retrieval-Precision@k bleibt Thema; der Proof-Kanal (Tests) macht Fehltreffer unschädlich.
+
+---
+
+## 2026-12-05 (Spätnacht IV) — Metriken, Router, Zwei-Speicher, Seed-Studie
+
+- **Metrik-Modul `eval_metrics.py` (§11) + `data/eval/METRICS.md`/`METRICS.json`:**
+  - Kernelzahlen: `proof_share 1.0` (6/6 Basis bestätigt), `repetition_rate` 0.6 (Basis) / 1.0 (voller Speicher), `retrieval_precision@1 = 1.0` (10/10, Router an/aus) auf dem gelabelten Basis→Transfer-Corpus mit **Basis-only-Memory**.
+  - Transfer sichtbar: `xget` (dotted-path-lookup) → `json-path-lookup` (Kanonik-Cosine 0.765), `mru` → `cache-eviction`. Router differenziert bei 6 Themes noch nicht (Anisotropie-Effekt erst bei größerem Memory).
+- **Zwei-Speicher (§4.3):** `QEntry.store` (`qa` schnell verfallend | `trace` geschützt vor Zeit-Decay, da Verfahren+Code stabil/transferierbar); Unit-Test: unbenutzter `qa` (n_c=1) wird vergessen, `trace` überlebt.
+- **Theme-Router (§4.5/§6.2):** `src/router.py` — Zentroid-Routing mit `route_threshold=0.55`, harter Global-Fallback; in `Retriever.retrieve()` als Sub-Index für die Dense-Stufe (BM25 bleibt global). Unit-Test mit 2-D-Fake-Embedder grün; `use_router`-Flag für End-to-End.
+- **Inference-Log (§9):** jeder Solve schreibt `data/inference_log.jsonl` (task, question, status, attempts, reframed, tests, latency).
+- **Seed-Studie (3 Samen × 5 Konfigurationen, n=15):**
+  `full .733/.40`, `no_proof .867/.47`, `no_decay .867/.67`, `no_negatives .733/.47`, `no_speckeys .800/.53` (pass/pass@1). Varianz hoch (full 0.6–1.0); **ehrlich dokumentiert: Unterschiede liegen im Rauschen**, kein Attributions-Signal außer „no-prov/no-decay ≥ full“ – was konsistent mit These 2/3-Vorhersagen wäre, aber nötige Vergrößerung von n.
+- **Parallel-Experimente (laufend):** `30b_substrate` (30B-A3B allein als Reasoner, §13) und `transfer_router` (Transfer warm, Router an) — Daten nach Abschluss via scp ins Repo.
+- **Doku:** `README.md` neu geschrieben; `CONCEPT_LONG.md` Status auf „implemented & tested“ mit Abweichungs-Referenzen aktualisiert.
