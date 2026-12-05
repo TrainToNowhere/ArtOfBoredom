@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
-from llm_reasoner import make_llm_reasoner
+from llm_reasoner import make_llm_canonicalizer, make_llm_reasoner
 from orchestrator import Orchestrator
 
 TRANSFER_TASKS = [
@@ -86,6 +86,8 @@ def run_transfer(tag: str, reset_memory: bool = False) -> dict:
             use_embeddings=True,
             reasoner=reasoner,
             target_file=target,
+            canonicalizer=make_llm_canonicalizer(),
+            test_content=(tdir / item["test"]).read_text(encoding="utf-8"),
         )
         res = orch.solve(item["task"])
         results.append({

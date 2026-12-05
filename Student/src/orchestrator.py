@@ -53,11 +53,15 @@ class Orchestrator:
         escalate_reasoner: Callable[[str, dict], dict[str, Any]] | None = None,
         target_file: str | Path | None = None,
         esc_max_corrections: int = 2,
+        canonicalizer: Callable[[str], str] | None = None,
+        test_content: str = "",
     ):
         self.data_dir = Path(data_dir)
         self.workspace = Path(workspace).resolve()
         self.target_file = Path(target_file).resolve() if target_file else None
         self.esc_max_corrections = esc_max_corrections
+        self.canonicalizer = canonicalizer
+        self.test_content = test_content
         self.max_corrections = max_corrections
         self.max_reframes = max_reframes
         self.verify_memory_hits = verify_memory_hits
@@ -94,7 +98,20 @@ class Orchestrator:
         print(f"[orchestrator] canonical: {canonical}")
 
         # 3. RETRIEVAL — seen before?
-        cached = self.retriever.best(question)
+        #    Fast path: canonical building-block key from the test spec. The same
+        #    test BODY under a different function name maps to the same key
+        #    (CONCEPT_LONG §4.1: canonicalization is the retrieval step).
+        cached = None
+        model_canon = ""
+        if self.canonicalizer is not None and self.test_content:
+            model_canon = self.canonicalizer(self.test_content)
+            if model_canon:
+                spec_hit = self.retriever.best_canonical(model_canon)
+                if spec_hit is not None and spec_hit.status == "confirmed":
+                    cached = spec_hit
+                    print(f"[orchestrator] spec-key hit: {cached.id} (canonical-key={model_canon})")
+        if cached is None:
+            cached = self.retriever.best(question)
         if cached is not None and cached.status == "confirmed":
             print(f"[orchestrator] memory hit: {cached.id} (n_confirmed={cached.n_confirmed})")
             if not self.verify_memory_hits:
@@ -152,7 +169,12 @@ class Orchestrator:
                 vr = self._run_tests(gen.get("tests", tests))
             if vr.ok:
                 if replay_ok:
-                    # Same spec replayed: strengthen the stored building block.
+                    # Same spec replayed: strengthen the stored building block
+                    # and pin its canonical to the spec key for future exact hits.
+                    if model_canon:
+                        cached.canonical = model_canon
+                        self.memory._canonical_index[model_canon] = cached.id
+                        self.memory._rewrite()
                     self.memory.confirm(cached.id, n=1)
                     self._capture_code(cached.id)
                     self.retriever.refresh()
@@ -178,7 +200,7 @@ class Orchestrator:
                 t_entry = QEntry(
                     id=f"q_{int(time.time() * 1000)}",
                     question=gen.get("question", question),
-                    canonical=gen.get("canonical") or make_canonical(gen.get("question", question)),
+                    canonical=model_canon or gen.get("canonical") or make_canonical(gen.get("question", question)),
                     hypothesis=gen.get("hypothesis", ""),
                     answer=gen.get("answer", ""),
                     approach=gen.get("approach", []),
@@ -188,7 +210,8 @@ class Orchestrator:
                     n_confirmed=1,
                     source="transfer",
                 )
-                t_entry.canonical = self.consolidator.assign_canonical(t_entry)
+                if not model_canon:
+                    t_entry.canonical = self.consolidator.assign_canonical(t_entry)
                 self.memory.add(t_entry)
                 self._capture_code(t_entry.id)
                 self.retriever.refresh()
@@ -247,7 +270,7 @@ class Orchestrator:
                 entry = QEntry(
                     id=f"q_{int(time.time() * 1000)}",
                     question=current_question,
-                    canonical=canonical,
+                    canonical=model_canon or canonical,
                     hypothesis=current_hypothesis,
                     answer=current_answer,
                     approach=current_approach,
@@ -257,13 +280,14 @@ class Orchestrator:
                     n_confirmed=1,
                     source="loop",
                 )
-                entry.canonical = self.consolidator.assign_canonical(entry)
+                if not model_canon:
+                    entry.canonical = self.consolidator.assign_canonical(entry)
                 self.memory.add(entry)
                 self._capture_code(entry.id)
                 self.retriever.refresh()
                 self.consolidator.run()
 
-                print(f"[orchestrator] CONFIRMED: {entry.id}")
+                print(f"[orchestrator] CONFIRMED: {entry.id} (canonical={entry.canonical})")
                 res = LoopResult(
                     task=task,
                     question=current_question,
@@ -374,7 +398,7 @@ class Orchestrator:
                     entry = QEntry(
                         id=f"q_{int(time.time() * 1000)}",
                         question=esc_q,
-                        canonical=make_canonical(esc_q),
+                        canonical=model_canon or make_canonical(esc_q),
                         hypothesis=esc_gen.get("hypothesis", ""),
                         answer=esc_gen.get("answer", ""),
                         approach=esc_gen.get("approach", []),
@@ -384,7 +408,8 @@ class Orchestrator:
                         n_confirmed=1,
                         source="escalated",
                     )
-                    entry.canonical = self.consolidator.assign_canonical(entry)
+                    if not model_canon:
+                        entry.canonical = self.consolidator.assign_canonical(entry)
                     self.memory.add(entry)
                     self._capture_code(entry.id)
                     self.retriever.refresh()
@@ -486,6 +511,7 @@ class Orchestrator:
         negatives = self.memory.negatives_for(task)
         return {
             "task": task,
+            "test_content": self.test_content,
             "memory_hits": [
                 {
                     "question": e.question,

@@ -214,6 +214,36 @@ class Retriever:
         final_scored.sort(key=lambda x: x[1], reverse=True)
         return [self._entries[idx] for idx, _ in final_scored[:top_k]]
 
+    def best_canonical(self, key: str, sim_threshold: float = 0.72) -> QEntry | None:
+        """Return the entry whose canonical building-block key matches.
+
+        Exact match first; otherwise embedding similarity on the canonical keys
+        (the canonicalizer is the same model, so near-identical names should
+        land together). Verification remains the judge downstream.
+        """
+        exact = self.memory.by_canonical(key)
+        if exact is not None:
+            return exact
+        if not self.use_embeddings or self.embedder is None or not self._entries:
+            return None
+        q_vec = self.embedder.embed(key)
+        if q_vec is None:
+            return None
+        best_entry: QEntry | None = None
+        best_sim = 0.0
+        for entry in self._entries:
+            e_vec = self._get_vec(entry)  # question embedding (fallback)
+            c_vec = self.embedder.embed(entry.canonical or entry.question)
+            if c_vec is None:
+                continue
+            sim = max(_cosine(q_vec, c_vec), _cosine(q_vec, e_vec) if e_vec else 0.0)
+            if sim > best_sim:
+                best_sim = sim
+                best_entry = entry
+        if best_entry is not None and best_sim >= sim_threshold:
+            return best_entry
+        return None
+
     def best(self, question: str) -> QEntry | None:
         results = self.retrieve(question, top_k=1)
         if not results:

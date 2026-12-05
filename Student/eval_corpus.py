@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
-from llm_reasoner import make_llm_reasoner, make_llm_rephraser
+from llm_reasoner import make_llm_canonicalizer, make_llm_reasoner, make_llm_rephraser
 from orchestrator import Orchestrator, save_result
 
 TASKS = [
@@ -85,6 +85,8 @@ def run_suite(
             if escalate_model
             else None
         )
+        test_content = (tdir / item["test"]).read_text(encoding="utf-8")
+        canon = make_llm_canonicalizer()
         orch = Orchestrator(
             data_dir=data_dir,
             workspace=tdir,
@@ -95,6 +97,8 @@ def run_suite(
             reasoner=reasoner,
             escalate_reasoner=esc_reasoner,
             target_file=target_path,
+            canonicalizer=canon,
+            test_content=test_content,
         )
         rephraser = make_llm_rephraser()
         if rephraser is not None:

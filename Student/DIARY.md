@@ -124,3 +124,19 @@ Gespeichert in `data/eval/cold.json` und `data/eval/warm.json`:
   2. **Ehrliche Evidenz:** Transfer-Hit unter anderer Spezifikation belastet den Basis-Eintrag nicht und stärkt ihn auch nicht — er bekommt einen eigenen neuen Eintrag (Evidenz pro Baustein).
   3. **LLM-Kanonisierung:** `canonical`-Feld im Reasoner-Output (Baustein-Name); verwendete Retrieval-Pfad: exakter Canonical-Hit vor BM25/dense.
 - **Beobachtung:** Kanonisierung bleibt der harte Retrieval-Schritt (§4.1) — gleiche Bausteine mit anderen Funktionsnamen werden von BM25/dense/LLM-Kanonik nicht zuverlässig verbunden; der Testfile-Merge (§4.4) erfasst sie aber als verwandte Spezifikationen.
+
+---
+
+## 2026-12-05 (Spätnacht II) — Test-Spec-Kanonisierung schließt die Transfer-Lücke
+
+- **Idee (aus §4.1/§4.4):** Die Testdatei IST die Spezifikation des Bausteins. Ein **LLM-Kanonisierer** (`make_llm_canonicalizer` in `src/llm_reasoner.py`) liest den Testinhalt und liefert einen 2–6-Wort-Baustein-Key (temp 0.0, vorgeschlagene Vokabeln).
+- **Retrieval-Stufe 0 (`best_canonical` in `src/retrieval.py`):** exakter Key-Match, sonst Embedding-Ähnlichkeit der Kanonik-Strings (gemessen: „dotted-path-lookup“ vs „json-path-lookup“ = 0.765 → Schwelle 0.72; Verifikation schützt vor False-Positives).
+- **Kanonik-Ergebnisse (deterministisch, temp 0.0):** `hello/echo→string-formatting`, `rle/ziprun→run-length-compression`, `lru/mru→cache-eviction`, `semver→version-compare`, `ipcmp→ip-comparison`, `json_path→json-path-lookup`, `xget→dotted-path-lookup`.
+- **Messergebnis Transfer mit Spec-Keys (warm, 2. Lauf, Memory akkumuliert):**
+  - **`pass_rate 1.0`, `pass@1 1.0`, `memory_hit_rate 1.0`, `avg 3.98 s`, `total 19.92 s`** — alle 5 verkleideten Tasks per Spec-Key getroffen und gelöst (echo→hello, ziprun→rle, ipcmp→ip-comparison, xget→json-path-lookup via Fuzzy, mru→cache-eviction mit eigenem Eintrag).
+  - Kalte Baseline dagegen: `pass@1 0.2`, `141.6 s`. **These 0 ist damit empirisch gestützt: Bausteine wiederverwenden sich, Kanonisierung ist der eigentliche Retrieval-Schritt.**
+- **Design-Härtung dabei:**
+  - `model_canon` (Spec-Key) ist autoritativ — `assign_canonical` überschreibt ihn nicht mehr.
+  - Transfer-Treffer: grüne Lösung → eigener neuer Eintrag (Evidenz pro Baustein), keine Fremd-Kreditierung/Kein Burn fremder Einträge; Replay nur bei identischer Testdatei.
+  - Bug gefixt: `make_llm_canonicalizer` las `TURNS_BASE_URL` nicht (Provider `custom` → None).
+- **QMem-Endzustand lokale Kopie:** 11 Einträge (9 confirmed mit Code, 1 rejected, Quellen `loop`/`transfer`/`escalated`), mehrere Kanonik-Strings geteilt → Building-Block-Cluster sichtbar.

@@ -37,5 +37,10 @@ Corpus: 5 Tasks (`hello`, `rle`, `lru`, `semver`, `json_path`), Verifier = feste
   (Modellvarianz bei temp 0.7).
 - Warme Läufe sind robust: Code-Replay → verifiziert grün → `n_confirmed` steigt,
   Latenz sinkt (4/5 Tasks aus Memory).
+- **These 0 (Transfer, `eval_transfer.py`):** Die Testdatei als Baustein-Spezifikation
+  kanonisiert (`make_llm_canonicalizer`, deterministisch temp 0.0) und macht
+  verkleidete Neuwiederverwendungen exakt treffbar:
+  `transfer_speckeys2` (warm) `pass_rate 1.0`, `pass@1 1.0`, `memory_hit_rate 1.0`,
+  `avg 3.98 s`, `total 19.92 s` — vs. kalt `pass@1 0.2`, `total 141.6 s`.
 - JSON-Ergebnisdateien dieser Tabelle: `server_*.json`, `codegen_*.json`,
-  `final_escalated.json`.
+  `final_escalated.json`, `base_v7.json`, `transfer_speckeys2.json`.

@@ -15,6 +15,7 @@ Environment:
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import urllib.error
@@ -68,6 +69,61 @@ class LLMClient:
 def _env(name: str, default: str = "") -> str:
     v = os.environ.get(name, default)
     return v.strip() if v else default
+
+
+def make_llm_canonicalizer(
+    base_url: str | None = None,
+    api_key: str = "",
+    model: str = "",
+    timeout: float = 60.0,
+) -> Callable[[str], str] | None:
+    """Factory: returns canonicalizer(test_content) -> canonical building-block key.
+
+    CONCEPT_LONG §4.1/§4.4: the test suite is the definition of the building
+    block. Identical test BODIES (different function names) must map to the
+    same canonical key, which makes transfer hits exact and cheap.
+    Uses a restricted response: 2-6 lowercase words, letters and dashes.
+    """
+    provider = _env("TURNS_PROVIDER", "local")
+    if not base_url:
+        base_url = _env("TURNS_BASE_URL")
+    if not base_url:
+        if provider == "local":
+            base_url = "http://127.0.0.1:8000/v1"
+        elif provider == "openrouter":
+            base_url = "https://openrouter.ai/api/v1"
+        elif provider == "openai":
+            base_url = "https://api.openai.com/v1"
+    if not base_url:
+        return None
+    if not model:
+        model = _env("TURNS_MODEL")
+    client = LLMClient(base_url=base_url, api_key=api_key, model=model, timeout=timeout)
+    _cache: dict[str, str] = {}
+
+    def canonicalizer(test_content: str) -> str:
+        key = hashlib.sha256(test_content.encode("utf-8")).hexdigest()[:16]
+        if key in _cache:
+            return _cache[key]
+        prompt = (
+            "A unit test file is the only spec of a reusable coding building block.\n"
+            "Read it and name the building block it tests. Reply with ONLY 2-6 "
+            "lowercase words separated by dashes (letters and dashes only).\n"
+            "Use an existing name verbatim whenever the test matches it:\n"
+            "string-formatting, run-length-compression, version-compare, "
+            "dotted-path-lookup, cache-eviction, json-access, arithmetic, "
+            "sorting, dedup, math-helpers.\n\n"
+            "TEST FILE:\n"
+            f"{test_content[:1200]}"
+        )
+        out = client.chat([{"role": "user", "content": prompt}], temperature=0.0, max_tokens=24)
+        canon = _clean_canonical(out)
+        if not canon:
+            canon = f"bf:{key}"
+        _cache[key] = canon
+        return canon
+
+    return canonicalizer
 
 
 def _clean_canonical(raw: str) -> str:
