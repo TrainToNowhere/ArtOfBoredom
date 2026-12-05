@@ -1,8 +1,14 @@
 # Concept: Question-Based Specialist System (long version)
 
-**Working title:** *Fragments* (placeholder)
+**Working title:** *Fragments*
 **Status:** 2026-12-05
-**State:** Concept, not implemented
+**State:** Implemented & tested end-to-end on a local RTX 4090. Deviations from this
+concept are documented in `DIARY.md` (2026-12-05 entries) and `README.md` — most
+notably: the spec-key canonicalizer (test file = building-block definition) is the
+actual retrieval step; verification-of-memory-hits runtime cost is paid by the
+fixes; specialists are approximated by a 2-stage 7B→30B escalation instead of
+LoRA adapters for now. All mandatory ablations (§10) are automated in
+`eval_ablations.py`; metrics in `data/eval/METRICS.md`.
 
 ---
 

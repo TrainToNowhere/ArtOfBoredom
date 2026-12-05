@@ -57,6 +57,7 @@ class Orchestrator:
         test_content: str = "",
         decay: bool = True,
         use_negatives: bool = True,
+        use_router: bool = False,
     ):
         self.data_dir = Path(data_dir)
         self.workspace = Path(workspace).resolve()
@@ -66,12 +67,18 @@ class Orchestrator:
         self.test_content = test_content
         self.use_decay = decay
         self.use_negatives = use_negatives
+        self.use_router = use_router
         self.max_corrections = max_corrections
         self.max_reframes = max_reframes
         self.verify_memory_hits = verify_memory_hits
 
         self.memory = QuestionMemory(data_dir)
-        self.retriever = Retriever(self.memory, use_embeddings=use_embeddings)
+        self.retriever = Retriever(
+            self.memory,
+            use_embeddings=use_embeddings,
+            use_router=use_router,
+            route_threshold=0.55,
+        )
         self.verifier = Verifier(cwd=self.workspace)
         self.reframer = ReframeOperator()
         self.consolidator = Consolidator(self.memory, embedder=self.retriever.embedder)
@@ -135,6 +142,7 @@ class Orchestrator:
                     from_memory=True,
                     latency_s=round(time.time() - t0, 3),
                 )
+                self._log_inference(res)
                 self.history.append(res)
                 return res
 
@@ -198,6 +206,7 @@ class Orchestrator:
                         from_memory=True,
                         latency_s=round(time.time() - t0, 3),
                     )
+                    self._log_inference(res)
                     self.history.append(res)
                     return res
                 # Transfer hit under a DIFFERENT spec: the regenerated solution
@@ -237,6 +246,7 @@ class Orchestrator:
                     from_memory=True,
                     latency_s=round(time.time() - t0, 3),
                 )
+                self._log_inference(res)
                 self.history.append(res)
                 return res
             else:
@@ -310,6 +320,7 @@ class Orchestrator:
                     verify_result=verify_result,
                     latency_s=round(time.time() - t0, 3),
                 )
+                self._log_inference(res)
                 self.history.append(res)
                 return res
 
@@ -437,6 +448,7 @@ class Orchestrator:
                         verify_result=esc_vr,
                         latency_s=round(time.time() - t0, 3),
                     )
+                    self._log_inference(res)
                     self.history.append(res)
                     return res
 
@@ -514,6 +526,31 @@ class Orchestrator:
             )
         cmd = " && ".join(tests)
         return self.verifier.run(cmd)
+
+    def _log_inference(self, result: LoopResult, raw_gen_error: str = "") -> None:
+        """Append one inference record to data/inference_log.jsonl (§9)."""
+        try:
+            record = {
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "task": result.task,
+                "question": result.question,
+                "status": result.status,
+                "n_attempts": result.n_attempts,
+                "reframed": result.reframed,
+                "from_memory": result.from_memory,
+                "tests_passed": result.verify_result.passed if result.verify_result else 0,
+                "tests_total": result.verify_result.total if result.verify_result else 0,
+                "latency_s": result.latency_s,
+                "raw_gen_error": raw_gen_error[:200],
+            }
+        except Exception:  # noqa: BLE001
+            return
+        try:
+            log_path = self.data_dir / "inference_log.jsonl"
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
 
     def _build_context(self, task: str) -> dict[str, Any]:
         candidates = self.retriever.retrieve(task, top_k=3)

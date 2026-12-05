@@ -1,0 +1,35 @@
+{
+  "cfg": "full",
+  "tag": "abl_seeded",
+  "seeds": 3,
+  "pass_rate_mean": 0.733,
+  "pass_at_1_mean": 0.4,
+  "reframe_rate_mean": 0.333,
+  "avg_latency_s_mean": 8.582,
+  "per_seed": [
+    {
+      "seed": 1,
+      "pass_rate": 0.6,
+      "pass_at_1": 0.4,
+      "reframe_rate": 0.4,
+      "avg_latency_s": 10.011,
+      "total_time_s": 50.06
+    },
+    {
+      "seed": 2,
+      "pass_rate": 0.6,
+      "pass_at_1": 0.2,
+      "reframe_rate": 0.4,
+      "avg_latency_s": 9.999,
+      "total_time_s": 50.0
+    },
+    {
+      "seed": 3,
+      "pass_rate": 1.0,
+      "pass_at_1": 0.6,
+      "reframe_rate": 0.2,
+      "avg_latency_s": 5.737,
+      "total_time_s": 28.69
+    }
+  ]
+}

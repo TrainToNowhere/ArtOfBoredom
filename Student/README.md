@@ -1,18 +1,74 @@
-# Persistent Learning Machine
+# Fragments — Question-Based Persistent Learning Machine
 
-This directory contains the seed implementation of a local, question-based learning system for programming tasks.
+**Status:** implemented & tested end-to-end on a local RTX 4090 (Ollama, llama.cpp backend).
 
-## Structure
+A machine that learns durably while solving programming tasks the way a human
+learns: it asks falsifiable **questions**, forms **hypotheses**, verifies them
+against reality (independent test suites), corrects on red, **reframes** when
+stuck, and stores *question + answer + verified approach/code* as durable memory.
+Confidence comes from **test results**, not from embedding similarity.
 
-- `SYSTEM_PROMPT.md` — Instructions for an AI developer working on this project. Maximum freedom after one successful build-and-test.
-- `CONCEPT.md` — The concept: store knowledge as questions, verify with tests, learn like a human.
-- `data/` — Runtime data (question memory, negative archive, clusters).
-- `src/` — Source code (orchestrator, retrieval, generator, verifier, consolidation).
+## Layout
 
-## Constraint
+```
+src/
+  memory.py        Q-Mem (qmem.jsonl) + negative archive (negativ.jsonl);
+                   one question = one memory unit; store 'qa' | 'trace'
+  retrieval.py     BM25 + embedding (qwen3-embedding) via RRF + proof weighting,
+                   canonical (spec-key) fast path, proof-gated best()
+  router.py        embedding-centroid theme router with hard global fallback
+  verifier.py      independent subprocess verifier (pytest/unittest), fixed
+                   external suites (reward-hacking-safe)
+  reframe.py       reframe operator with cluster guard + negative archive
+  consolidation.py clusters, evidence promotion, decay/forgetting (These 3),
+                   two-store decay policy, spec-key canonical assignment
+  orchestrator.py  the closed loop (QUESTION→RETRIEVAL→HYPOTHESIS→TEST→
+                   CORRECT→REFRAME→CONSOLIDATE) + 2-stage escalation
+  llm_reasoner.py  OpenAI-compatible reasoner; LLM canonicalizer from test file
+data/              runtime memory, eval results, metrics
+tasks/             base (hello/rle/lru/semver/json_path) + transfer corpus
+                   (echo/ziprun/ipcmp/xget/mru)
+tests/             unit tests (11/11 green)
+```
 
-Build and run the system once end-to-end. After that, the developer (human or AI) has total freedom to change anything.
+## Run
 
-## Goal
+```bash
+# unit tests (no server needed)
+python3 -m unittest discover -s tests -v
 
-A machine that learns persistently and durably, like a human, while solving programming tasks.
+# 5-task corpus on a local 7B (Ollama); --escalate uses the 30B teacher
+TURNS_PROVIDER=custom TURNS_BASE_URL=http://127.0.0.1:11434/v1 \
+TURNS_MODEL=qwen2.5-coder-local:latest \
+python3 eval_corpus.py run_name --reset --escalate qwen3-coder-30b-a3b:latest
+
+# later runs hit memory (code replay + verification)
+python3 eval_corpus.py run_name
+
+# transfer corpus + metrics + ablations
+python3 eval_transfer.py transfer_warm
+python3 eval_metrics.py
+python3 eval_ablations.py abl_seeded '' 3
+```
+
+## Highlights (measured on the 4090)
+
+- Base corpus 5/5 confirmed with the 30B teacher (107 s first pass, then warm).
+- Transfer corpus (disguised building blocks) warm: **pass 1.0, pass@1 1.0,
+  memory_hit_rate 1.0, 19.9 s** (vs cold 141.6 s) — spec-key canonicalization
+  closes the paraphrase gap.
+- Retrieval precision@1 = 1.0 on the labeled base→transfer mapping (router on/off).
+- Mandatory ablations (proof, decay, negatives, spec-keys) automated and run;
+  unit-level decay verified deterministically.
+- Everything inspectable JSONL — no hidden databases.
+
+## Notes / decisions
+
+- **Spec canonicalization:** the test file is the building-block definition;
+  an LLM canonicalizer maps identical test bodies to the same key (temp 0).
+- **Honest evidence:** transfer hits never credit or burden foreign entries;
+  a green transfer becomes its own new entry; code replay only under identical
+  test spec, otherwise regeneration guided by the stored approach.
+- **Model scaling:** 7B Q4 as fast default, 30B-A3B Q4 as teacher on red
+  (dictated by `haishare` half-second load times on this box).
+- See `DIARY.md` (history & reasoning) and `data/eval/COMPARISON.md`/`METRICS.md`.

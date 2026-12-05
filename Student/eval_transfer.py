@@ -62,7 +62,7 @@ TRANSFER_TASKS = [
 ]
 
 
-def run_transfer(tag: str, reset_memory: bool = False) -> dict:
+def run_transfer(tag: str, reset_memory: bool = False, use_router: bool = False) -> dict:
     root = Path(__file__).parent
     data_dir = root / "data"
     if reset_memory:
@@ -88,6 +88,7 @@ def run_transfer(tag: str, reset_memory: bool = False) -> dict:
             target_file=target,
             canonicalizer=make_llm_canonicalizer(),
             test_content=(tdir / item["test"]).read_text(encoding="utf-8"),
+            use_router=use_router,
         )
         res = orch.solve(item["task"])
         results.append({
@@ -127,4 +128,5 @@ def run_transfer(tag: str, reset_memory: bool = False) -> dict:
 if __name__ == "__main__":
     tag = sys.argv[1] if len(sys.argv) > 1 else "transfer_warm"
     reset = "--reset" in sys.argv
-    run_transfer(tag=tag, reset_memory=reset)
+    router = "--router" in sys.argv
+    run_transfer(tag=tag, reset_memory=reset, use_router=router)
