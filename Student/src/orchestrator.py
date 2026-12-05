@@ -215,6 +215,7 @@ class Orchestrator:
                     status="confirmed",
                     n_confirmed=1,
                     source="transfer",
+                    store="trace",
                 )
                 if not model_canon:
                     t_entry.canonical = self.consolidator.assign_canonical(t_entry)
@@ -285,6 +286,7 @@ class Orchestrator:
                     status="confirmed",
                     n_confirmed=1,
                     source="loop",
+                    store="trace",
                 )
                 if not model_canon:
                     entry.canonical = self.consolidator.assign_canonical(entry)
@@ -412,6 +414,7 @@ class Orchestrator:
                         status="confirmed",
                         n_confirmed=1,
                         source="escalated",
+                        store="trace",
                     )
                     if not model_canon:
                         entry.canonical = self.consolidator.assign_canonical(entry)

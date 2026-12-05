@@ -20,6 +20,7 @@ from collections import Counter
 from typing import Any
 
 from memory import QEntry, QuestionMemory, canonical_hash, make_canonical
+from router import Router
 
 
 def _tokenize(text: str) -> list[str]:
@@ -124,10 +125,16 @@ class Retriever:
         memory: QuestionMemory,
         use_embeddings: bool = True,
         embedder: Embedder | None = None,
+        use_router: bool = False,
+        route_threshold: float = 0.55,
     ):
         self.memory = memory
         self.use_embeddings = use_embeddings
         self.embedder = embedder or (Embedder() if use_embeddings else None)
+        self.use_router = use_router
+        self.router: Router | None = None
+        if use_router and self.embedder is not None:
+            self.router = Router(self.embedder, route_threshold=route_threshold)
         self._bm25: BM25 | None = None
         self._entries: list[QEntry] = []
         self._vecs: dict[str, list[float]] = {}
@@ -137,6 +144,8 @@ class Retriever:
         self._entries = list(self.memory._index.values())
         docs = [_tokenize(f"{e.question} {e.canonical}") for e in self._entries]
         self._bm25 = BM25(docs) if self._entries else None
+        if self.router is not None and self._entries:
+            self.router.rebuild(self._entries)
 
     def refresh(self) -> None:
         """Call after memory changes to keep BM25 & embedding cache in sync."""
@@ -173,19 +182,33 @@ class Retriever:
             if canonical_hash(entry.question) == canon_hash:
                 return [entry]
 
-        # 2. BM25 ranking
+        # 2. Theme routing: restrict the dense search to the winning sub-index,
+        #    with hard fallback to the global index (router != ceiling).
+        theme_ids: set[int] = set()
+        if self.router is not None:
+            theme, conf = self.router.route(question)
+            if theme is not None:
+                members = self.router.members_for(theme)
+                theme_ids = {
+                    idx for idx, e in enumerate(self._entries) if e.id in members
+                }
+
+        # 3. BM25 ranking (global for lexical recall; sub-index not applied to
+        #    BM25 so exact identifiers still surface)
         bm25_hits = self._bm25.top_k(question, k=20) if self._bm25 else []
         rrf_scores: dict[int, float] = {}
         k_rrf = 60.0
         for rank, (idx, _) in enumerate(bm25_hits):
             rrf_scores[idx] = rrf_scores.get(idx, 0.0) + 1.0 / (k_rrf + rank + 1)
 
-        # 3. Dense embedding ranking on the question + RRF fusion
+        # 4. Dense embedding ranking on the question + RRF fusion (routed)
         if self.use_embeddings and self.embedder is not None:
             q_vec = self.embedder.embed(question)
             if q_vec is not None:
                 dense_scored: list[tuple[int, float]] = []
                 for idx, entry in enumerate(self._entries):
+                    if theme_ids and idx not in theme_ids:
+                        continue  # sub-index: only members of the routed theme
                     e_vec = self._get_vec(entry)
                     if e_vec is not None:
                         sim = _cosine(q_vec, e_vec)

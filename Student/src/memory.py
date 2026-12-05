@@ -38,6 +38,7 @@ class QEntry:
     parent_id: str | None = None  # for reframed questions
     reframe_axis: str | "" = ""  # api | version | dtype | assumption
     code: str = ""  # verified artifact payload (durable, per CONCEPT_LONG §4.3)
+    store: str = "qa"  # 'qa' (declarative, fast decay) | 'trace' (procedure, slow)
     last_used: str = field(default_factory=lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
 
     def touch(self) -> None:

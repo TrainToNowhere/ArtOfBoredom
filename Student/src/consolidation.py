@@ -118,7 +118,9 @@ class Consolidator:
 
         # 4. Forget:
         #    - refuted entries with high n_rejected (repeated failure)
-        #    - confirmed-but-unused low-proof entries after forget_days
+        #    - confirmed-but-unused low-proof QA entries after forget_days
+        #    TRACES (procedure + code) are protected from time-decay deletion:
+        #    procedural knowledge is stable and transferable (§4.3).
         to_delete: list[QEntry] = []
         for entry in self.memory._index.values():
             used_since = entry.last_used or entry.ts
@@ -126,6 +128,7 @@ class Consolidator:
                 to_delete.append(entry)
             elif (
                 entry.status == "confirmed"
+                and entry.store == "qa"
                 and entry.n_confirmed <= 1
                 and _age_days(used_since, now) >= self.forget_days
             ):

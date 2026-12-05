@@ -118,6 +118,46 @@ class TestVerifier(unittest.TestCase):
 
 
 class TestReframeAndConsolidation(unittest.TestCase):
+    def test_router_routes_to_theme_with_fallback(self):
+        from retrieval import Embedder, Retriever
+        from router import Router
+
+        class FakeEmbedder:
+            """2-d embeddings: theme A near (1,0), theme B near (0,1)."""
+            _vocab = {
+                "compose": (0.98, 0.10), "jetpack image": (0.97, 0.15),
+                "python json": (0.12, 0.97), "parse json": (0.15, 0.96),
+            }
+            def embed(self, text: str):
+                import re
+                norm = text.lower().replace("how do i ", "")
+                for k, v in self._vocab.items():
+                    if k in norm:
+                        return list(v)
+                return [0.0, 0.0]  # orthogonal: below any routing threshold
+
+        ef = FakeEmbedder()
+        with tempfile.TemporaryDirectory() as tmp:
+            mem = QuestionMemory(tmp)
+            mem.add(QEntry(id="q_a1", question="How do I lazy-load a compose image?",
+                           canonical="compose-image-loading", hypothesis="H", status="confirmed",
+                           n_confirmed=3, store="trace"))
+            mem.add(QEntry(id="q_b1", question="How do I parse json in python?",
+                           canonical="python-json-parsing", hypothesis="H", status="confirmed",
+                           n_confirmed=3, store="trace"))
+            r = Retriever(mem, use_embeddings=True, embedder=ef, use_router=True, route_threshold=0.70)
+            self.assertIsNotNone(r.router)
+            theme, conf = r.router.route("how do i jetpack image")
+            self.assertEqual(theme, "compose-image-loading")
+            # routed retrieval resolves to the compose entry
+            hits = r.retrieve("how do i jetpack image")
+            self.assertEqual(hits[0].id, "q_a1")
+            # unrelated query: router falls back (low confidence), global still answers
+            theme2, conf2 = r.router.route("completely unrelated topic")
+            self.assertIsNone(theme2)
+            hits2 = r.retrieve("how do i parse json")
+            self.assertEqual(hits2[0].id, "q_b1")
+
     def test_reframe_archives_negative_and_picks_axis(self):
         with tempfile.TemporaryDirectory() as tmp:
             mem = QuestionMemory(tmp)
@@ -168,6 +208,26 @@ class TestReframeAndConsolidation(unittest.TestCase):
             self.assertIsNotNone(mem.get("q_unused_untested"))
             self.assertEqual(stats["forgotten"], 1)
             self.assertEqual(stats["deprioritized"], 1)
+
+    def test_traces_protected_from_time_decay(self):
+        from datetime import datetime, timedelta, timezone
+        import consolidation as cons_mod
+
+        now = datetime.now(timezone.utc)
+        old = (now - timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with tempfile.TemporaryDirectory() as tmp:
+            mem = QuestionMemory(tmp)
+            mem.add(QEntry(id="q_trace", question="T?", canonical="trace", hypothesis="H",
+                           status="confirmed", n_confirmed=1, store="trace",
+                           code="def f(): pass\n", last_used=old))
+            mem.add(QEntry(id="q_qa", question="Q?", canonical="qa", hypothesis="H",
+                           status="confirmed", n_confirmed=1, store="qa", last_used=old))
+            c = cons_mod.Consolidator(mem, now_fn=lambda: now, forget_days=2.0)
+            stats = c.run()
+            # trace (procedure/code) survives time-based decay; qa is forgotten
+            self.assertIsNotNone(mem.get("q_trace"))
+            self.assertIsNone(mem.get("q_qa"))
+            self.assertEqual(stats["forgotten"], 1)
 
 
 class TestOrchestratorLoop(unittest.TestCase):
