@@ -70,6 +70,16 @@ def _env(name: str, default: str = "") -> str:
     return v.strip() if v else default
 
 
+def _clean_canonical(raw: str) -> str:
+    """Normalize a model-provided building-block name into a usable canonical key."""
+    if not raw or not isinstance(raw, str):
+        return ""
+    tokens = raw.lower().split()
+    tokens = [t.strip(".,;:!?()\"'") for t in tokens if t.strip(".,;:!?()\"'")]
+    key = "-".join(tokens)[:40]
+    return key
+
+
 def make_llm_reasoner(
     target_file: str,
     test_file: str,
@@ -107,6 +117,7 @@ def make_llm_reasoner(
 
 You must reply with ONLY a JSON object with these keys:
   question: short falsifiable question
+  canonical: a short normalized building-block name (2-6 words, e.g. "run-length encoding", "lru cache", "dotted path lookup") that names the reusable building block this task is made of
   hypothesis: your proposed answer
   answer: the implementation summary
   approach: list of steps
@@ -189,6 +200,7 @@ Reply with ONLY the JSON object."""
 
             return {
                 "question": data.get("question", task),
+                "canonical": _clean_canonical(data.get("canonical", "")),
                 "hypothesis": data.get("hypothesis", ""),
                 "answer": data.get("answer", ""),
                 "approach": data.get("approach", []),

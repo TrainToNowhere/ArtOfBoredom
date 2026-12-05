@@ -82,11 +82,13 @@ class Orchestrator:
         context = self._build_context(task)
         gen = self.reasoner(task, context)
         question = gen["question"]
+        # Canonical building-block key: prefer the model's normalization
+        # (CONCEPT_LONG §4.1: canonicalization IS the retrieval step).
+        canonical = gen.get("canonical") or make_canonical(question)
         hypothesis = gen.get("hypothesis", "")
         answer = gen.get("answer", "")
         approach = gen.get("approach", [])
         tests = gen.get("tests", [])
-        canonical = make_canonical(question)
 
         print(f"[orchestrator] question: {question}")
         print(f"[orchestrator] canonical: {canonical}")
@@ -115,7 +117,27 @@ class Orchestrator:
 
             # Proof Thesis (CONCEPT_LONG §5 step 4): a memory hit is a hypothesis,
             # not a fact. Write the stored artifact and verify it against reality.
+            # Exact replay is only valid when the current test suite defines the
+            # same spec as the stored one; otherwise the LLM must re-generate code
+            # guided by the stored approach (the transferable part, §4.3).
+            replay_ok = False
             if cached.code and tests:
+                import re as _re
+                cur_tf = None
+                for cmd in tests:
+                    m = _re.search(r"(\w+\.py)\b", cmd)
+                    if m:
+                        cur_tf = m.group(1)
+                        break
+                old_tf = None
+                for cmd in cached.tests or []:
+                    m = _re.search(r"(\w+\.py)\b", cmd)
+                    if m:
+                        old_tf = m.group(1)
+                        break
+                if old_tf and cur_tf and old_tf == cur_tf:
+                    replay_ok = True
+            if replay_ok:
                 self._write_code(cached.code)
                 vr = self._run_tests(tests)
             else:
@@ -129,16 +151,55 @@ class Orchestrator:
                 }]})
                 vr = self._run_tests(gen.get("tests", tests))
             if vr.ok:
-                self.memory.confirm(cached.id, n=1)
-                self._capture_code(cached.id)
+                if replay_ok:
+                    # Same spec replayed: strengthen the stored building block.
+                    self.memory.confirm(cached.id, n=1)
+                    self._capture_code(cached.id)
+                    self.retriever.refresh()
+                    res = LoopResult(
+                        task=task,
+                        question=cached.question,
+                        canonical=cached.canonical,
+                        hypothesis=cached.hypothesis,
+                        answer=cached.answer,
+                        approach=cached.approach,
+                        status="confirmed",
+                        n_attempts=1,
+                        reframed=False,
+                        verify_result=vr,
+                        from_memory=True,
+                        latency_s=round(time.time() - t0, 3),
+                    )
+                    self.history.append(res)
+                    return res
+                # Transfer hit under a DIFFERENT spec: the regenerated solution
+                # belongs to THIS task's own building block. Credit it honestly
+                # as a fresh entry, never the cached one (evidence per block).
+                t_entry = QEntry(
+                    id=f"q_{int(time.time() * 1000)}",
+                    question=gen.get("question", question),
+                    canonical=gen.get("canonical") or make_canonical(gen.get("question", question)),
+                    hypothesis=gen.get("hypothesis", ""),
+                    answer=gen.get("answer", ""),
+                    approach=gen.get("approach", []),
+                    tests=tests,
+                    verifier=tests[0] if tests else "",
+                    status="confirmed",
+                    n_confirmed=1,
+                    source="transfer",
+                )
+                t_entry.canonical = self.consolidator.assign_canonical(t_entry)
+                self.memory.add(t_entry)
+                self._capture_code(t_entry.id)
                 self.retriever.refresh()
+                print(f"[orchestrator] transfer solved -> new entry {t_entry.id}")
                 res = LoopResult(
                     task=task,
-                    question=cached.question,
-                    canonical=cached.canonical,
-                    hypothesis=cached.hypothesis,
-                    answer=cached.answer,
-                    approach=cached.approach,
+                    question=t_entry.question,
+                    canonical=t_entry.canonical,
+                    hypothesis=t_entry.hypothesis,
+                    answer=t_entry.answer,
+                    approach=t_entry.approach,
                     status="confirmed",
                     n_attempts=1,
                     reframed=False,
@@ -149,9 +210,18 @@ class Orchestrator:
                 self.history.append(res)
                 return res
             else:
-                print(f"[orchestrator] memory hit failed verification -> burdening {cached.id}")
-                self.memory.reject(cached.id, n=1)
-                self.retriever.refresh()
+                # Only burden the stored entry if we replayed its exact spec
+                # (same test file). A TRANSFER hit against a different spec is
+                # not evidence against the stored building block; it simply
+                # needs its own new entry (accumulation, CONCEPT_LONG §5.2).
+                if replay_ok:
+                    print(f"[orchestrator] memory replay failed verification -> burdening {cached.id}")
+                    self.memory.reject(cached.id, n=1)
+                    self.retriever.refresh()
+                else:
+                    print(f"[orchestrator] transfer hit {cached.id} did not verify -> fresh entry")
+                    # Fall through: the normal loop will store a NEW building
+                    # block entry for this (different) task.
 
         # 2+4+5. HYPOTHESIS → TEST → CORRECT loop
         n_corrections = 0
@@ -177,7 +247,7 @@ class Orchestrator:
                 entry = QEntry(
                     id=f"q_{int(time.time() * 1000)}",
                     question=current_question,
-                    canonical=make_canonical(current_question),
+                    canonical=canonical,
                     hypothesis=current_hypothesis,
                     answer=current_answer,
                     approach=current_approach,

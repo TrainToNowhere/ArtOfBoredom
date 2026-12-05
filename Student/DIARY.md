@@ -108,3 +108,19 @@ Gespeichert in `data/eval/cold.json` und `data/eval/warm.json`:
 - **Thesis 0 (Repetition):** Corpus mit Tasks, die Bausteine wiederverwenden — messen, wie viel schneller Aufgabe N durch Memory-Hit wird (Latenz-Delta, nicht nur pass@k).
 - **Login-Dauer:** Jetzt, wo Memory & Code persistent in `data/` liegen, würde ein Batch über ~20–40 Tasks die Decay-/Vergessens-Themen (These 3) mit echten Daten unterfüttern.
 - **30B als immerwarmes Modell:** Da die 30B-Eskalation nur selten gebraucht wird, wäre eine `OLLAMA_MAX_LOADED_MODELS=2`-Politik mit Lazy-Load (= heute) der beste Kompromiss.
+
+---
+
+## 2026-12-05 (Ende II) — These-0-Experiment: Transfer über Baustein-Verkleidungen
+
+- **Neuer Transfer-Corpus (`tasks/{echo,ziprun,ipcmp,xget,mru}`, `eval_transfer.py`):**
+  - `hello→echo`, `rle→ziprun`, `semver→ipcmp`, `json_path→xget`, `lru→mru` (semantische Inversion).
+- **Messergebnis (7B, kalt vs. warm):**
+  - Kalt (`transfer_cold --reset`): `pass 0.6`, `pass@1 0.2`, `avg 28.3 s`, `total 141.6 s`.
+  - Warm: `pass@1 0.4–0.6`, `memory_hit_rate bis 0.6`, **`avg_lat 11.5–14.2 s` (~50 % schneller)**, `total 57–71 s`.
+  - Hohe Modellvarianz bei temp 0.7 (ziprun mal grün per Memory, mal rejected); `xget` und `mru` bleiben für 7B hart.
+- **Drei Design-Fixes aus dem Transfer:**
+  1. **Replay-Guard:** Gespeichertes Code-Artefakt wird nur bei identischer Testdatei (gleiche Spezifikation) direkt repliziert; sonst regeneriert der Reasoner mit dem gespeicherten Ansatz als Kontext (der Ansatz ist der transferierbare Teil, §4.3).
+  2. **Ehrliche Evidenz:** Transfer-Hit unter anderer Spezifikation belastet den Basis-Eintrag nicht und stärkt ihn auch nicht — er bekommt einen eigenen neuen Eintrag (Evidenz pro Baustein).
+  3. **LLM-Kanonisierung:** `canonical`-Feld im Reasoner-Output (Baustein-Name); verwendete Retrieval-Pfad: exakter Canonical-Hit vor BM25/dense.
+- **Beobachtung:** Kanonisierung bleibt der harte Retrieval-Schritt (§4.1) — gleiche Bausteine mit anderen Funktionsnamen werden von BM25/dense/LLM-Kanonik nicht zuverlässig verbunden; der Testfile-Merge (§4.4) erfasst sie aber als verwandte Spezifikationen.
