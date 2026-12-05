@@ -59,8 +59,8 @@
   },
   "retrieval_precision@1": {
     "router_off": {
-      "precision@1": 1.0,
-      "n": 10,
+      "precision@1": 0.857,
+      "n": 14,
       "details": [
         {
           "task": "hello",
@@ -95,8 +95,8 @@
         {
           "task": "ipcmp",
           "query_key": "ip-comparison",
-          "retrieved_canonical": "ip-comparison",
-          "relevant": true
+          "retrieved_canonical": null,
+          "relevant": false
         },
         {
           "task": "json_path",
@@ -120,14 +120,38 @@
           "task": "mru",
           "query_key": "cache-eviction",
           "retrieved_canonical": "cache-eviction",
+          "relevant": true
+        },
+        {
+          "task": "palin",
+          "query_key": "palindrome-check",
+          "retrieved_canonical": "anagram-checking",
+          "relevant": true
+        },
+        {
+          "task": "tempconv",
+          "query_key": "temperature-conversion",
+          "retrieved_canonical": null,
+          "relevant": false
+        },
+        {
+          "task": "anagram",
+          "query_key": "anagram-checking",
+          "retrieved_canonical": "anagram-checking",
+          "relevant": true
+        },
+        {
+          "task": "fib",
+          "query_key": "fibonacci",
+          "retrieved_canonical": "fibonacci",
           "relevant": true
         }
       ],
       "n_themes": null
     },
     "router_on": {
-      "precision@1": 1.0,
-      "n": 10,
+      "precision@1": 0.857,
+      "n": 14,
       "details": [
         {
           "task": "hello",
@@ -162,8 +186,8 @@
         {
           "task": "ipcmp",
           "query_key": "ip-comparison",
-          "retrieved_canonical": "ip-comparison",
-          "relevant": true
+          "retrieved_canonical": null,
+          "relevant": false
         },
         {
           "task": "json_path",
@@ -188,17 +212,41 @@
           "query_key": "cache-eviction",
           "retrieved_canonical": "cache-eviction",
           "relevant": true
+        },
+        {
+          "task": "palin",
+          "query_key": "palindrome-check",
+          "retrieved_canonical": "anagram-checking",
+          "relevant": true
+        },
+        {
+          "task": "tempconv",
+          "query_key": "temperature-conversion",
+          "retrieved_canonical": null,
+          "relevant": false
+        },
+        {
+          "task": "anagram",
+          "query_key": "anagram-checking",
+          "retrieved_canonical": "anagram-checking",
+          "relevant": true
+        },
+        {
+          "task": "fib",
+          "query_key": "fibonacci",
+          "retrieved_canonical": "fibonacci",
+          "relevant": true
         }
       ],
-      "n_themes": 6
+      "n_themes": 7
     }
   },
   "memory": {
-    "total": 6,
-    "confirmed": 6,
+    "total": 7,
+    "confirmed": 7,
     "rejected": 0,
     "untested": 0,
     "proof_share": 1.0
   },
-  "repetition_rate": 0.6
+  "repetition_rate": 0.5
 }

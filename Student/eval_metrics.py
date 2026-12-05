@@ -44,6 +44,11 @@ SPEC_KEYS = {
     "xget": "dotted-path-lookup",
     "lru": "cache-eviction",
     "mru": "cache-eviction",
+    # scale corpus (2026-12-05 late): new building blocks
+    "palin": "palindrome-check",
+    "tempconv": "temperature-conversion",
+    "anagram": "anagram-checking",
+    "fib": "fibonacci",
 }
 
 NEAR = 0.72  # canonical-key cosine treated as same building block

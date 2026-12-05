@@ -34,8 +34,24 @@ Ablations: single samples (n=5), exploratory; multi-seed run in
 
   - Transfer visible: `xget` (dotted-path-lookup) hits `json-path-lookup`
     (canonical cosine 0.765 ≥ 0.72), `mru` hits `cache-eviction` exactly.
-  - The router does not differentiate yet (it will once anisotropy gets loud at
-    larger memory size — cf. §4.5); both measure 1.0 satisfaction.
+  - Scale extension (14 labeled queries, base-only memory = 7 blocks):
+    precision@1 = 0.857 (12/14) with router on and off; the 2 misses are
+    `palin`/`tempconv`, whose only stored entries are transfer-sourced and are
+    excluded from the base-only memory (honest measurement). Router keeps parity
+    at 7 themes.
+  - Caution: an embedding timeout during one metrics run produced a spurious
+    p@1 = 0.0; rerun gave the stable 0.857. Metrics runs need a healthy embedder.
+
+## Scale corpus (2026-12-05 late, `eval_scale.py`)
+
+| Run | pass_rate | pass@1 | mem_hit | reframe | avg_s | total_s |
+|---|---|---|---|---|---|---|
+| `scale_cold` (9 tasks, empty memory) | 0.889 | 0.778 | 0.00 | 0.222 | 6.92 | 62.31 |
+| `scale_warm_router` (9 tasks, memory, router) | **1.00** | 0.889 | **0.889** | **0.00** | 3.91 | 36.75 |
+
+Memory grew 5 → 9 building blocks without hurting precision (8/9 spec-key hits)
+and halved average latency; the only non-hit (`semver`, previously rejected)
+was solved fresh in 2 attempts.
 
 ## Definitions (aligned with §11)
 

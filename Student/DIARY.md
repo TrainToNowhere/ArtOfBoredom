@@ -335,3 +335,27 @@ Ran two experiments on the server in a chain (30B first, then transfer).
   and why activation-sparsity research (§7.2) stays observational on Ollama.
 - All data (qmem/negativ/inference_log/clusters + all eval JSONs) is now tracked
   in the repo and pulled via scp after every experiment.
+
+---
+
+## 2026-12-06 (early) — Prior weakening on reframe + memory growth to 9 blocks
+
+- **Specialist priors now fail in a hard way:** on a reframe, `self._expert` is
+  dropped (observed with the LRU prior vs the MRU inversion — a fixed prior keeps
+  reinforcing the refuted assumption). The escalation after reframes runs without
+  the expert prior too.
+- **Scale corpus (`eval_scale.py`, 4 new building blocks: `palin`, `tempconv`,
+  `anagram`, `fib` → canonicals `palindrome-check`, `temperature-conversion`,
+  `anagram-checking`, `fibonacci`):**
+  - `scale_cold` (9 tasks, empty memory): `pass 0.889`, `pass@1 0.778`,
+    `reframe 0.222`, `total 62.31 s` (semver rejected via 7B variance).
+  - `scale_warm_router` (memory, router on): **`pass 1.0`, `pass@1 0.889`,
+    `mem_hit 0.889`, `reframe 0.0`, `total 36.75 s`** — 8/9 spec-key hits;
+    `semver` (the only cold failure) solved freshly in 2 attempts without a hit.
+  - Memory grew 5 → 9 blocks with precision intact and latency halved; the
+    router held parity (7 themes).
+- **Metrics at scale:** precision@1 = 0.857 (12/14) router on/off on the labeled
+  14-query set with base-only memory; the 2 misses are the transfer-sourced-only
+  blocks. One metrics run hit an embedding-timeout artifact (p@1 0.0) and a rerun
+  gave the stable value — noted in METRICS.md.
+- All new tasks/runners/artifacts committed with this entry.

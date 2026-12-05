@@ -348,6 +348,10 @@ class Orchestrator:
             # Max corrections reached — try reframe
             if n_reframes < self.max_reframes:
                 print(f"[orchestrator] stuck after {n_corrections} corrections -> reframing")
+                # Specialist priors must fail in a hard way: on reframe, the
+                # expert background is dropped so it cannot keep reinforcing the
+                # refuted assumption (observed with LRU prior vs MRU inversion).
+                self._expert = None
                 plan = self.reframer.reframe(
                     question=current_question,
                     hypothesis=current_hypothesis,
