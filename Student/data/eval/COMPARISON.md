@@ -1,46 +1,46 @@
-# Evaluationsübersicht — Fragments Learning Machine
+# Evaluation Overview — Fragments Learning Machine
 
-Meshreihen auf dem RTX-4090-Server (Ollama, `qwen2.5-coder-local:latest` als 7B-Default,
-`qwen3-coder-30b-a3b:latest` als Eskalation, `qwen3-embedding:0.6b` für Retrieval).
-Corpus: 5 Tasks (`hello`, `rle`, `lru`, `semver`, `json_path`), Verifier = feste externe
-`unittest`-Suites pro Task.
+Measurement series on the RTX-4090 server (Ollama; `qwen2.5-coder-local:latest`
+as 7B default, `qwen3-coder-30b-a3b:latest` as escalation,
+`qwen3-embedding:0.6b` for retrieval). Corpus: 5 tasks (`hello`, `rle`, `lru`,
+`semver`, `json_path`); verifier = fixed external `unittest` suites per task.
 
-| Run | Tag | pass_rate | pass@1 | mem_hit | reframe | avg_lat_s | total_s | Notiz |
+| Run | Tag | pass_rate | pass@1 | mem_hit | reframe | avg_lat_s | total_s | Note |
 |---|---|---|---|---|---|---|---|---|
-| Kalt (7B, ohne Code-Speicher) | `server_cold` | 0.80 | 0.40 | 0.00 | 0.40 | 16.77 | 83.87 | semver rejected |
-| Warm (7B, Memory-Hits aktualisiert) | `server_warm` | 0.80 | 0.60 | 0.40 | 0.40 | 15.79 | 78.94 | Hits = Regeneration, kein Code-Replay |
-| Eskalation 7B→30B (1. Versuch) | `server_escalated` | 1.00 | 0.60 | 0.00 | 0.20 | 12.55 | 62.77 | 5/5; semver via 30B |
-| Cold (Code-Speicher + Replay) | `codegen_cold` | 0.60 | 0.60 | 0.00 | 0.40 | 13.22 | 66.12 | semver+json_path rejected (Varianz) |
-| Warm (Code-Replay, weite Recall-Schwellen) | `codegen_warm2/3` | 0.80 | 0.80 | 0.80 | — | 9.81–10.17 | 50.86 | hello/rle/lru/json_path aus Memory gelöst; n_confirmed akkumuliert |
-| Eskalation mit Korrektur-Loop + temp 0.3 | `final_escalated` | **1.00** | 0.40 | 0.00 | 0.20 | **21.44** | **107.18** | 5/5; semver sogar von 7B direkt (att=1) |
+| Cold (7B, no code store) | `server_cold` | 0.80 | 0.40 | 0.00 | 0.40 | 16.77 | 83.87 | semver rejected |
+| Warm (7B, memory hits verified) | `server_warm` | 0.80 | 0.60 | 0.40 | 0.40 | 15.79 | 78.94 | hits = regeneration, no code replay |
+| Escalation 7B→30B (1st run) | `server_escalated` | 1.00 | 0.60 | 0.00 | 0.20 | 12.55 | 62.77 | 5/5; semver via 30B |
+| Cold (code store + replay) | `codegen_cold` | 0.60 | 0.60 | 0.00 | 0.40 | 13.22 | 66.12 | semver+json_path rejected (variance) |
+| Warm (code replay, wide recall) | `codegen_warm2/3` | 0.80 | 0.80 | 0.80 | — | 9.81–10.17 | 50.86 | hello/rle/lru/json_path from memory; n_confirmed accumulates |
+| Escalation with teacher loop + temp 0.3 | `final_escalated` | **1.00** | 0.40 | 0.00 | 0.20 | **21.44** | **107.18** | 5/5; semver even by 7B directly (att=1) |
 
-## Wichtigste Hebel (in Implementierungsreihenfolge)
+## Main levers (in implementation order)
 
-1. **Proof-basierte Kanonisierung (§4.4):** Die verifizierte Lösung (Code) wird im
-   Q-Mem-Eintrag gespeichert; bei einem Memory-Hit wird der Code geschrieben und erneut
-   gegen die Tests verifiziert ("Memory-Hit ist eine Hypothese, kein Fakt").
-2. **Anisotropie (§4.5, real gemessen):** `qwen3-embedding:0.6b`-Paraphrase-Ähnlichkeiten
-   liegen bei 0.73–0.87. Recall-Schwellen großzügig (dense ≥ 0.72, Jaccard ≥ 0.30,
-   Cluster-merge ≥ 0.78); Präzision filtert die Verifizierung.
-3. **Building-Block-Merge in der Konsolidierung:** Einträge, die gegen dieselbe
-   Testdatei verifiziert wurden, gehören zu einem Cluster (der Testfile ist die
-   Spezifikation des Bausteins).
-4. **Reward-Hacking-Schutz (§12):** Das Modell kann Tests nicht selbst bestimmen; der
-   Verifier erzwingt die feste externe Suite.
-5. **2-Stufen-Eskalation mit Teacher-Korrektur-Loop:** 7B (schnell) → 30B-A3B
-   (deterministisch, temp 0.3) mit eigenem Korrektur-Loop (default 2) inkl. Fehler-Feedback.
+1. **Proof-based canonicalization (§4.4):** the verified solution (code) is stored
+   in the Q-Mem entry; on a memory hit the code is written and re-verified against
+   the tests ("a memory hit is a hypothesis, not a fact").
+2. **Anisotropy (§4.5, measured):** `qwen3-embedding:0.6b` paraphrase similarities
+   lie at 0.73–0.87. Recall thresholds generous (dense ≥ 0.72, Jaccard ≥ 0.30,
+   cluster-merge ≥ 0.78); precision is filtered by verification.
+3. **Building-block merge in consolidation:** entries verified against the same
+   test file belong to one cluster (the test file is the block's specification).
+4. **Reward-hacking protection (§12):** the model cannot choose its own tests; the
+   verifier forces the fixed external suite.
+5. **Two-stage escalation with teacher correction loop:** 7B (fast) → 30B-A3B
+   (deterministic, temp 0.3) with its own correction loop (default 2) incl. error
+   feedback.
 
-## Erkenntnisse
+## Findings
 
-- `semver` ist der Härteste für 7B-Q4 (mehrfach rejected), aber solvable durch die
-  30B-Eskalation (2/2 im 1. Teacher-Versuch) und gelegentlich sogar direkt von 7B
-  (Modellvarianz bei temp 0.7).
-- Warme Läufe sind robust: Code-Replay → verifiziert grün → `n_confirmed` steigt,
-  Latenz sinkt (4/5 Tasks aus Memory).
-- **These 0 (Transfer, `eval_transfer.py`):** Die Testdatei als Baustein-Spezifikation
-  kanonisiert (`make_llm_canonicalizer`, deterministisch temp 0.0) und macht
-  verkleidete Neuwiederverwendungen exakt treffbar:
+- `semver` is hardest for 7B-Q4 (rejected several times), solvable via the
+  30B escalation (2/2 on the 1st teacher attempt) and occasionally directly by 7B
+  (sampling variance at temp 0.7).
+- Warm runs are robust: code replay → verified green → `n_confirmed` grows,
+  latency drops (4/5 tasks from memory).
+- **Thesis 0 (transfer, `eval_transfer.py`):** the test file as building-block
+  specification canonicalizes (`make_llm_canonicalizer`, deterministic temp 0) and
+  makes disguised re-uses exactly retrievable:
   `transfer_speckeys2` (warm) `pass_rate 1.0`, `pass@1 1.0`, `memory_hit_rate 1.0`,
-  `avg 3.98 s`, `total 19.92 s` — vs. kalt `pass@1 0.2`, `total 141.6 s`.
-- JSON-Ergebnisdateien dieser Tabelle: `server_*.json`, `codegen_*.json`,
+  `avg 3.98 s`, `total 19.92 s` — vs cold `pass@1 0.2`, `total 141.6 s`.
+- Result files for this table: `server_*.json`, `codegen_*.json`,
   `final_escalated.json`, `base_v7.json`, `transfer_speckeys2.json`.
