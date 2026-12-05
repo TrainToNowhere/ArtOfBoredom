@@ -284,3 +284,28 @@ Saved in `data/eval/cold.json` and `data/eval/warm.json`:
   into the repo after completion.
 - **Docs:** `README.md` rewritten; `CONCEPT_LONG.md` status updated to
   "implemented & tested" with references to deviations.
+
+---
+
+## 2026-12-05 (late night VII) — Parallel experiments: 30B substrate & router runs
+
+Ran two experiments on the server in a chain (30B first, then transfer).
+
+- **`30b_substrate` (30B-A3B alone as reasoner, cold, base corpus):**
+  `pass 1.0`, **`pass@1 0.8`** (only `rle` needed 3 attempts), **`reframe 0.0`**
+  (no reframe anywhere), `total 625.2 s` (avg 125 s/task — haishare load +
+  generation on the 18 GB model). Trade-off per §13: best single-pass quality at
+  ~6x the wall time of 7B+escalation (107 s).
+- **`transfer_router`:** the env var `TURNS_MODEL` carried over from the chain's
+  30B step, so this run measured **30B + router + warm memory**, not 7B:
+  `pass 0.8`, `mem_hit 0.4` (echo/ziprun), `avg 155 s`, `total 790.8 s`;
+  `mru` rejected even by 30B (MRU inversion is genuinely hard).
+- **`transfer_r7b` (7B + router, warm, memory from the 30B base run):**
+  `pass 0.8`, `pass@1 0.8`, **`mem_hit 0.8`** (echo, ziprun, ipcmp, xget),
+  `reframe 0.2`, `avg 12.3 s`, `total 62.7 s` — only `mru` fails.
+- **Note found in passing:** the canonicalizer is not strictly deterministic across
+  processes (`ip-comparison` vs `ip-address-comparison` this round at temp 0) —
+  the fuzzy key match (cosine ≥ 0.72) absorbs that.
+- **Data secured into the repo per request:** runtime JSONL (`qmem.jsonl`,
+  `negativ.jsonl`, `inference_log.jsonl`) plus all eval JSONs are now tracked
+  (`.gitignore` simplified) and pulled via scp after each experiment.

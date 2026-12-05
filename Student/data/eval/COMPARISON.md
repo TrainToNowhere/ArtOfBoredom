@@ -44,3 +44,16 @@ as 7B default, `qwen3-coder-30b-a3b:latest` as escalation,
   `avg 3.98 s`, `total 19.92 s` — vs cold `pass@1 0.2`, `total 141.6 s`.
 - Result files for this table: `server_*.json`, `codegen_*.json`,
   `final_escalated.json`, `base_v7.json`, `transfer_speckeys2.json`.
+
+## Substrate & router runs (2026-12-05, late night)
+
+| Run | Model | pass_rate | pass@1 | mem_hit | reframe | total_s | note |
+|---|---|---|---|---|---|---|---|
+| `30b_substrate` (cold, base 5) | 30B-A3B alone | **1.00** | **0.80** | 0.00 | **0.00** | 625.2 | no reframes needed; 6x slower than 7B+esc. 107 s |
+| `transfer_router` (warm, router) | 30B (env carry-over) | 0.80 | 0.80 | 0.40 | 0.20 | 790.8 | echo/ziprun hits; mru rejected even by 30B |
+| `transfer_r7b` (warm, router) | 7B | 0.80 | 0.80 | **0.80** | 0.20 | 62.7 | echo/ziprun/ipcmp/xget hits; only mru fails |
+
+Trade-off (per §13): the 30B substrate alone gives the best single-pass quality
+(pass@1 0.8, zero reframes) at ~6x the wall time of the 7B+escalation pipeline
+(pass 1.0 in 107 s). `mru` (MRU inversion) is the only unsolved block across all
+configurations.
