@@ -1,4 +1,4 @@
-# @Student — Persistent Learning Machine
+# Persistent Learning Machine
 
 This directory contains the seed implementation of a local, question-based learning system for programming tasks.
 

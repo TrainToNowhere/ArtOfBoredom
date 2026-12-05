@@ -1,66 +1,66 @@
-# Konzept: Fragebasiertes Spezialisten-System (lange Fassung)
+# Concept: Question-Based Specialist System (long version)
 
-**Arbeitstitel:** *Fragmente* (Platzhalter)
-**Stand:** 2026-12-05
-**Status:** Konzept, nicht implementiert
-
----
-
-## 0. Kurzfassung
-
-Ein lokales System, das Programmieraufgaben löst, indem es sich **Fragen stellt**, Hypothesen bildet, diese an der Realität (Tests, Compiler, Lint) prüft und so lange korrigiert, bis sie standhalten. Die verknüpften Fragen bilden ein **Fragegedächtnis** — kein Vektor aus Wissen, sondern ein Vektor aus Fragen, deren Payload Antwort und Vorgehen ist.
-
-Das Substrat ist ein **MoE-Modell** (Qwen3-Coder-30B-A3B), dessen sparse Aktivierung als natürliche Struktur für das Fragegedächtnis dient. Spezialisierung erfolgt über **LoRA-Adapter auf einem Shared Base**, nicht über N getrennte Modelle. Ein **Router** wählt den Experten, ein **Verifier** liefert den Realitätsbezug, ein **Konsolidierungsprozess** hält das Gedächtnis scharf.
+**Working title:** *Fragments* (placeholder)
+**Status:** 2026-12-05
+**State:** Concept, not implemented
 
 ---
 
-## 1. Ausgangspunkt: die Selbstbeobachtung
+## 0. Short Summary
 
-Das Konzept stammt nicht aus der Literatur, sondern aus einer Beobachtung des eigenen Lernens:
+A local system that solves programming tasks by asking itself **questions**, forming hypotheses, testing them against reality (tests, compiler, lint), and correcting until they hold. The linked questions form a **question memory** — not a vector of knowledge, but a vector of questions whose payload is answer and procedure.
 
-> Ich lerne, indem ich mir Fragen stelle und Hypothesen bilde, während ich Aufgaben löse. Ich verknüpfe Frage, Antwort und Vorgehen. Die Erkenntnisse prüfe ich direkt an der Realität, mit Tests. Scheitern sie, korrigiere ich, bis es funktioniert. Funktioniert es gar nicht, beginnt die Schleife von vorne.
-
-Das ist die Struktur des Konzepts. Die Literatur liefert die Bausteine, die Selbstbeobachtung liefert die Reihenfolge und die Verbindungen.
+The substrate is a **MoE model** (Qwen3-Coder-30B-A3B), whose sparse activation serves as a natural structure for the question memory. Specialization happens via **LoRA adapters on a shared base**, not via N separate models. A **router** selects the expert, a **verifier** provides grounding in reality, and a **consolidation process** keeps the memory sharp.
 
 ---
 
-## 2. Thesen
+## 1. Starting Point: Self-Observation
 
-**Ein System, das Wissen in Form von Fragen speichert, dessen Konfidenz aus Testergebnissen *zusätzlich zur* Ähnlichkeit stammt und dessen Gedächtnis Evidenz statt Bestätigung akkumuliert, lernt anders als ein Retrieval-System — näher an der Art, wie Menschen beim Lösen von Aufgaben lernen.**
+The concept does not come from the literature, but from an observation of my own learning:
 
-Fünf Behauptungen, die das Konzept testbar machen:
+> I learn by asking myself questions and forming hypotheses while I solve tasks. I link question, answer, and procedure. I check the insights directly against reality, with tests. If they fail, I correct until it works. If it does not work at all, the loop starts over.
 
-**These 0 — Wiederholungs-These (Basisrate).** Die Arbeit ist repetitiv, aber auf Bausteinebene, nicht auf Aufgabenebene: die Aufgabe ist neu, ihre Bestandteile nicht. *Messung:* Anteil der Aufgaben, die sich in mindestens einen bekannten Baustein zerlegen lassen. *Ohne diese Messung ist alles andere gegenstandslos.*
-
-**These 1 — Verteilungs-These** (ersetzt die frühere Symmetrie-These). Ein Bi-Encoder bildet Query und Dokument per Konstruktion in denselben Raum; „zwei Räume" war falsch. Die reale Asymmetrie ist die Rollen-/Längen-Differenz (Frage vs. Antwort). Wenn Keys Fragen sind, wird diese Differenz *kleiner* — nicht null. *Messung:* Retrieval-Precision@5 gegen eine Dokument-RAG-Baseline.
-
-**These 2 — Bewährungs-These** (neu gefasst). Ähnlichkeit beantwortet „welchen Eintrag hole ich?", Testergebnisse beantworten „stimmt die Antwort?". Das eine ersetzt das andere nicht — man braucht beides. Konfidenz aus Tests ist ein *zusätzliches* Signal. *Messung:* Retrieval mit/ohne Test-Konfidenz.
-
-**These 3 — Konsolidierungs-These.** Ein Gedächtnis mit Decay und Cluster-Beförderung schlägt ein rein akkumulierendes Gedächtnis, weil Vergessen die verbleibenden Verknüpfungen stärkt. *Messung:* mit/ohne Decay.
-
-**These 4 — Nicht-Bestätigungs-These.** Werden auch widerlegte Hypothesen gespeichert, sinkt die Wiederholung falscher Antworten. *Messung:* Anteil wiederholter Fehler mit/ohne Negativarchiv.
-
-Diese fünf Sätze sind die Hypothese. Alles andere ist Implementierung.
+This is the structure of the concept. The literature provides the building blocks; self-observation provides the order and the connections.
 
 ---
 
-## 3. Architektur im Überblick
+## 2. Theses
+
+**A system that stores knowledge in the form of questions, whose confidence comes from test results *in addition to* similarity, and whose memory accumulates evidence rather than confirmation, learns differently than a retrieval system — closer to how humans learn when solving tasks.**
+
+Five claims that make the concept testable:
+
+**These 0 — Repetition Thesis (base rate).** The work is repetitive, but at the level of building blocks, not at the level of tasks: the task is new, its components are not. *Measurement:* share of tasks that can be decomposed into at least one known building block. *Without this measurement, everything else is meaningless.*
+
+**These 1 — Distribution Thesis** (replaces the earlier Symmetry Thesis). A bi-encoder forms query and document per construction in the same space; "two spaces" was wrong. The real asymmetry is the role/length difference (question vs. answer). When keys are questions, this difference becomes *smaller* — not zero. *Measurement:* retrieval precision@5 against a document RAG baseline.
+
+**These 2 — Proof Thesis** (reframed). Similarity answers "which entry do I retrieve?", test results answer "is the answer correct?". One does not replace the other — you need both. Confidence from tests is an *additional* signal. *Measurement:* retrieval with/without test confidence.
+
+**These 3 — Consolidation Thesis.** A memory with decay and cluster promotion beats a purely accumulating memory, because forgetting strengthens the remaining links. *Measurement:* with/without decay.
+
+**These 4 — Non-Confirmation Thesis.** Storing refuted hypotheses as well reduces the repetition of wrong answers. *Measurement:* share of repeated errors with/without negative archive.
+
+These five sentences are the hypothesis. Everything else is implementation.
+
+---
+
+## 3. Architecture Overview
 
 ```
                     ┌──────────────────────────┐
-   Aufgabe  ───────►│  Reasoner (MoE, 30B)     │
-                    │  → Frage → Hypothese     │
+   Task   ───────►│  Reasoner (MoE, 30B)     │
+                    │  → Question → Hypothesis │
                     └────────────┬─────────────┘
                                  │
                     ┌────────────▼─────────────┐
-                    │  Fragegedächtnis (Q-Mem) │  Vektor auf FRAGE
-                    │  Frage → Antwort         │  Payload: Antwort + Vorgehen
-                    │        + Vorgehen        │  Konfidenz aus Bewährung
+                    │  Question Memory (Q-Mem) │  Vector on QUESTION
+                    │  Question → Answer       │  Payload: Answer + Procedure
+                    │        + Procedure       │  Confidence from proof
                     └────────────┬─────────────┘
                                  │  (Miss → Fallback)
                     ┌────────────▼─────────────┐
-                    │  Spezialist (LoRA)       │  Router: Embedding-Centroid
-                    │  + Shared Base           │  Konfidenz < Schwelle → Base
+                    │  Specialist (LoRA)       │  Router: Embedding centroid
+                    │  + Shared Base           │  Confidence < threshold → Base
                     └────────────┬─────────────┘
                                  │
                     ┌────────────▼─────────────┐
@@ -68,322 +68,322 @@ Diese fünf Sätze sind die Hypothese. Alles andere ist Implementierung.
                     └────────────┬─────────────┘
                                  │
               ┌──────────────────┴──────────────────┐
-              │  grün                                │  rot
-              ▼                                      ▼
-    Konsolidierung: Link befördern          Reframe-Operator
-    (Bewährung +1, Cluster)                 (Frage ändern, nicht wiederholen)
+              │  green                                │  red
+              ▼                                       ▼
+    Consolidation: promote link              Reframe operator
+    (proof +1, cluster)                      (change question, do not repeat)
                                                  │
-                                                 └──► zurück zum Reasoner
+                                                 └──► back to Reasoner
 ```
 
 ---
 
-## 4. Baustein A — Das Fragegedächtnis
+## 4. Building Block A — The Question Memory
 
 ### 4.1 Inversion
 
-Klassisches RAG: Dokument embedden, Query matchen. Beide liegen im selben Vektorraum — die Asymmetrie ist nicht „zwei Räume", sondern die Rollen-/Längen-Differenz: eine kurze Frage trifft eine lange Antwort, die die Frage nicht enthält.
+Classic RAG: embed document, match query. Both lie in the same vector space — the asymmetry is not "two spaces", but the role/length difference: a short question meets a long answer that does not contain the question.
 
-Hier: **Frage embedden, Frage matchen.** Die Verteilung von Key und Query ist gleich; die Differenz wird kleiner, nicht null. Die Payload ist die Antwort.
+Here: **embed question, match question.** The distribution of key and query is the same; the difference becomes smaller, not zero. The payload is the answer.
 
-**Speichereinheit.** Die Wiederholung liegt nicht auf Aufgabenebene, sondern auf Bausteinebene. Ein Eintrag ist deshalb eine Frage auf der Granularität dessen, was sich wiederholt — nicht die ganze Aufgabe. Die „Verkleidung" einer Aufgabe ist genau die Paraphrase; das Abstreifen der Verkleidung (Kanonicalisierung) ist der eigentliche Retrieval-Schritt, keine Fußnote.
+**Memory unit.** Repetition does not lie at the task level, but at the building-block level. An entry is therefore a question at the granularity of what repeats — not the whole task. The "disguise" of a task is exactly the paraphrase; stripping the disguise (canonicalization) is the actual retrieval step, not a footnote.
 
 ### 4.2 Schema
 
 ```json
 {
   "q_id": "q_0142",
-  "question": "Wie rendere ich ein Lazy-Loading-Bild in Jetpack Compose?",
+  "question": "How do I render a lazy-loading image in Jetpack Compose?",
   "canonical": "compose lazy image loading",
-  "hypothesis": "AsyncImage mit SubcomposeAsyncImage löst das Flackern",
-  "answer": "SubcomposeAsyncImage mit ...",
-  "approach": ["1. Compose-Version prüfen", "2. AsyncImage nutzen", "3. Mit Test absichern"],
+  "hypothesis": "AsyncImage with SubcomposeAsyncImage solves the flicker",
+  "answer": "SubcomposeAsyncImage with ...",
+  "approach": ["1. Check Compose version", "2. Use AsyncImage", "3. Secure with test"],
   "verifier": "test",
   "source": "exp-A | user | web",
-  "n_bestaetigt": 12,
-  "n_widerlegt": 1,
+  "n_confirmed": 12,
+  "n_refuted": 1,
   "world_version": "compose-1.7",
   "ts": "2026-12-05T15:00:00Z"
 }
 ```
 
-Der Vektor geht auf `canonical`, nicht auf `question`. `n_bestaetigt` und `n_widerlegt` sind getrennte Felder: ein nie getesteter Eintrag (0/0) ist nicht dasselbe wie ein widerlegter (0/n).
+The vector goes on `canonical`, not on `question`. `n_confirmed` and `n_refuted` are separate fields: an untested entry (0/0) is not the same as a refuted one (0/n).
 
-### 4.3 Zwei Stores
+### 4.3 Two Stores
 
-| Store | Inhalt | Verfall |
+| Store | Content | Decay |
 |---|---|---|
-| **QA-Pairs** | deklaratives Wissen (`answer`) | schnell |
-| **Traces** | prozedurales Vorgehen (`approach`) | langsam, übertragbar |
+| **QA-Pairs** | declarative knowledge (`answer`) | fast |
+| **Traces** | procedural procedure (`approach`) | slow, transferable |
 
-Das `approach`-Feld ist der wertvollere Teil. Deklaratives Wissen veraltet, prozedurales ist stabil.
+The `approach` field is the more valuable part. Declarative knowledge ages, procedural knowledge is stable.
 
-### 4.4 Konsolidierung
+### 4.4 Consolidation
 
-Ein eigener Prozess, kein Nebeneffekt:
+A dedicated process, not a side effect:
 
-1. Cluster bilden (Paraphrasen-Schwelle) → kanonische Frage
-2. `n_bestaetigt` erhöhen bzw. `n_widerlegt` belasten
-3. Nur **widerlegte** degradieren — nie getestete (0/0) behalten
-4. Vergessene löschen (nach Zeit + fehlender Nutzung)
+1. Form clusters (paraphrase threshold) → canonical question
+2. Increase `n_confirmed` or burden `n_refuted`
+3. Degrade only **refuted** — never untested (0/0)
+4. Forget (delete) after time + lack of use
 
-**Unbestätigt ist nicht falsch.** Ein nie getesteter Eintrag und ein widerlegter liegen in verschiedenen Kategorien. Ohne diese Trennung löscht die Konsolidierung korrektes, aber selten abgerufenes Wissen — derselbe Fehler wie „inaktiv ≠ entbehrlich" beim Pruning.
+**Unconfirmed is not false.** An untested entry and a refuted entry lie in different categories. Without this distinction, consolidation deletes correct but rarely retrieved knowledge — the same error as "inactive ≠ dispensable" in pruning.
 
-Vergessen ist funktional, kein Defekt. Ohne Decay ertrinkt das Gedächtnis im eigenen Rauschen.
+Forgetting is functional, not a defect. Without decay, the memory drowns in its own noise.
 
-### 4.5 Themenpartition und Präzision
+### 4.5 Thematic Partitioning and Precision
 
-Gegen Vektorunschärfe hilft thematische Partitionierung nur teilweise. Drei Ursachen:
+Against vector fuzziness, thematic partitioning helps only partially. Three causes:
 
-1. **Anisotropie** — Embeddings belegen einen schmalen Kegel, alle Ähnlichkeiten liegen zwischen 0,6 und 0,9. Trennschärfe ist eingebaut niedrig.
-2. **Themen-Kontamination** — eine Compose-Frage matcht eine Performance-Antwort.
-3. **Paraphrasen-Kollision** — zwei verschiedene Fragen, fast gleicher Vektor.
+1. **Anisotropy** — embeddings occupy a narrow cone; all similarities lie between 0.6 and 0.9. Separability is inherently low.
+2. **Theme contamination** — a Compose question matches a performance answer.
+3. **Paraphrase collision** — two different questions, nearly identical vector.
 
-Partitionierung löst nur (2). Gegen (1) und (3) helfen:
+Partitioning solves only (2). Against (1) and (3) help:
 
-| Maßnahme | Wirkung |
+| Measure | Effect |
 |---|---|
-| Cross-Encoder-Rerank (bge-reranker-v2-m3) | größter Präzisionsgewinn; Embedding nur noch für Recall |
-| Eigene Embeddings feinabstimmen | der eigene Raum statt generischer Raum |
-| Hybrid (BM25 + Dense) mit RRF | exakte Bezeichner, Fehlermeldungen, API-Namen |
-| Kanonische Frage als Hash-Key | exakter Treffer ohne Vektor |
-| Metadata-Filter (`world_version`, `verifier`) | harte Constraints statt Ähnlichkeit |
+| Cross-Encoder reranker (bge-reranker-v2-m3) | largest precision gain; embedding only for recall |
+| Fine-tune own embeddings | own space instead of generic space |
+| Hybrid (BM25 + Dense) with RRF | exact identifiers, error messages, API names |
+| Canonical question as hash key | exact hit without vector |
+| Metadata filter (`world_version`, `verifier`) | hard constraints instead of similarity |
 
-**Die Partition fällt als Nebenprodukt der Konsolidierung an:** Cluster sind Themen. Kein separater Partitionierungs-Schritt nötig.
+**The partition emerges as a side effect of consolidation:** clusters are themes. No separate partitioning step needed.
 
-Retrieval-Kette:
+Retrieval chain:
 
 ```
-Frage
- ├─ kanonische Frage? ── exakter Lookup (Hash) ──► Treffer
- └─ nein
-     ├─ L1-Router (Thema) ── Konfidenz < Schwelle ──► globaler Index
-     ├─ Sub-Index (Thema)
-     ├─ Dense top-50 + BM25 top-50 → RRF-Fusion
-     ├─ Cross-Encoder-Rerank → top-5
+Question
+ ├─ canonical question? ── exact hash lookup ──► hit
+ └─ no
+     ├─ L1 router (theme) ── confidence < threshold ──► global index
+     ├─ sub-index (theme)
+     ├─ Dense top-50 + BM25 top-50 → RRF fusion
+     ├─ Cross-Encoder reranker → top-5
      └─ Verifier
 ```
 
-Fallstricke: Router wird zum Ceiling (Fallback globaler Index nötig), zu viele Partitionen → jede zu klein (ab ~20 Themen Hierarchie), Partitionen driften (mitwandern bei Konsolidierung), Overlapping Topics (Multi-Assignment statt harter Trennung).
+Pitfalls: router becomes ceiling (fallback to global index needed), too many partitions → each too small (from ~20 themes hierarchy), partitions drift (move with consolidation), overlapping topics (multi-assignment instead of hard separation).
 
-**Reihenfolge nach Wirkung:** Reranker → eigene Embeddings → Hybrid + kanonischer Lookup → Themenpartition.
-
----
-
-## 5. Baustein B — Die Lernschleife
-
-```
-1. FRAGE      Reasoner erzeugt eine falsifizierbare Frage
-2. HYPOTHESE  Reasoner formuliert eine prüfbare Hypothese
-3. RETRIEVAL  Fragegedächtnis liefert Antwort + Vorgehen (oder Miss)
-4. TEST       Verifier prüft gegen Realität
-5. KORREKTUR  bei Rot: inkrementelle Korrektur, bis grün
-6. REFRAME    bei Totalversagen: FRAGE ÄNDERN, nicht wiederholen
-7. KONSOLID.  bei Grün: Link befördern, Cluster aktualisieren
-```
-
-Schritt 6 ist der, den Systeme überspringen. Modelle beißen sich fest; ein Retry-Operator ohne Reframe-Operator ist ein Hamsterrad.
-
-**Reframe-Operator (Schritt 6) — konkret:**
-
-1. Wurde die Frage im Cluster schon gestellt? → nicht wiederholen.
-2. Welche Hypothese wurde widerlegt? → aus dem Negativarchiv laden.
-3. Frage entlang der Achse umformulieren, auf der der Test rot war (API, Version, Datentyp, Annahme).
-4. Die neue Frage muss sich von der alten durch **ein** prüfbares Element unterscheiden.
-
-Ohne Negativarchiv ist Schritt 6 blind; ohne Cluster-Guard wiederholt er sich.
+**Order by effect:** reranker → own embeddings → hybrid + canonical lookup → thematic partitioning.
 
 ---
 
-## 6. Baustein C — Spezialisten
+## 5. Building Block B — The Learning Loop
 
-### 6.1 LoRA statt N Modelle
+```
+1. QUESTION      Reasoner generates a falsifiable question
+2. HYPOTHESIS    Reasoner formulates a testable hypothesis
+3. RETRIEVAL     Question memory delivers answer + procedure (or miss)
+4. TEST          Verifier checks against reality
+5. CORRECTION    on red: incremental correction until green
+6. REFRAME       on total failure: CHANGE THE QUESTION, do not repeat
+7. CONSOLIDATION on green: promote link, update cluster
+```
 
-Ein Shared Base, mehrere LoRA-Adapter (rank 8–16). Hot-Swap. Fallback auf das Base-Modell ist eingebaut.
+Step 6 is what systems skip. Models fixate; a retry operator without a reframe operator is a hamster wheel.
+
+**Reframe operator (step 6) — concretely:**
+
+1. Was the question already asked in the cluster? → do not repeat.
+2. Which hypothesis was refuted? → load from negative archive.
+3. Reformulate the question along the axis on which the test turned red (API, version, data type, assumption).
+4. The new question must differ from the old by **one** testable element.
+
+Without a negative archive, step 6 is blind; without a cluster guard, it repeats itself.
+
+---
+
+## 6. Building Block C — Specialists
+
+### 6.1 LoRA instead of N models
+
+One shared base, multiple LoRA adapters (rank 8–16). Hot-swap. Fallback to the base model is built in.
 
 ### 6.2 Router
 
-Kein LLM. Embedding-Ähnlichkeit zu Kategorien-Centroids + Schwellwert. `qwen3-embedding:0.6b` genügt. Deterministisch, billig, fehlbar auf eine harte Art — mit Fallback statt still.
+Not an LLM. Embedding similarity to category centroids + threshold. `qwen3-embedding:0.6b` suffices. Deterministic, cheap, fails in a hard way — with fallback instead of silently.
 
-### 6.3 Anpassung am Substrat
+### 6.3 Adaptation to the substrate
 
-Adapter auf **Attention/Shared-Layer**, nicht auf die gerouteten Experten. Die Experten sind bereits spezialisiert und wandern in den Cache.
-
----
-
-## 7. Baustein D — Das Substrat
-
-### 7.1 Modell
-
-**Qwen3-Coder-30B-A3B** (30B total, 3B aktiv, 128 Experten, 8 aktiv pro Token).
-
-Auf dem 4090 (24 GB) passt Q5_K_M (~20 GB) vollständig in VRAM. Expert-Streaming entfällt, PCIe wird irrelevant. Realistische Geschwindigkeit: 40–70 tok/s.
-
-### 7.2 Aktivierungssparsity
-
-Die sparse Aktivierung des MoE ist die natürliche Struktur für das Fragegedächtnis. Zusätzlich:
-
-1. ReLU statt GELU → 50–90 % Nullen
-2. Fine-grained MoE → feinere Muster
-3. Mixture-of-Depths → Sparsity in Tiefe
-4. Aktivierungs-Logging pro Token → empirische Grundlage
-
-### 7.3 Offloading (nur Laptop)
-
-Auf dem Laptop (4 GB VRAM) heiße Experten in VRAM, Rest im RAM. PCIe 4.0 x8 ≈ 16 GB/s → ~15 tok/s Ceiling, mit Hot-Set-Cache 20–30 tok/s. Auf dem Server überflüssig.
+Adapters on **attention/shared layers**, not on the routed experts. The experts are already specialized and migrate into the cache.
 
 ---
 
-## 8. Baustein E — Kompression & Betrieb
+## 7. Building Block D — The Substrate
 
-Reihenfolge nach Wirkung:
+### 7.1 Model
 
-1. Quantisierung (Q5 → Q4)
-2. Speculative Decoding (0.5B Draft)
-3. KV-/Prompt-Caching
-4. Kontext klein halten (2–4k)
-5. Distillation Teacher → Student
-6. Experten-Pruning (ganze Experten, Wanda-Score, Recovery)
+**Qwen3-Coder-30B-A3B** (30B total, 3B active, 128 experts, 8 active per token).
 
-Experten-Pruning ist die saubere Version der ursprünglichen Pruning-Idee: keine GPU-unfreundliche Sparse-Maske, Wichtigkeitssignale kommen vom Router.
+On the 4090 (24 GB), Q5_K_M (~20 GB) fits entirely in VRAM. Expert streaming becomes obsolete, PCIe irrelevant. Realistic speed: 40–70 tok/s.
+
+### 7.2 Activation sparsity
+
+The sparse activation of the MoE is the natural structure for the question memory. Additionally:
+
+1. ReLU instead of GELU → 50–90% zeros
+2. Fine-grained MoE → finer patterns
+3. Mixture-of-Depths → sparsity in depth
+4. Activation logging per token → empirical basis
+
+### 7.3 Offloading (laptop only)
+
+On the laptop (4 GB VRAM), hot experts in VRAM, rest in RAM. PCIe 4.0 x8 ≈ 16 GB/s → ~15 tok/s ceiling, with hot-set cache 20–30 tok/s. On the server unnecessary.
 
 ---
 
-## 9. Datenmodell
+## 8. Building Block E — Compression & Operation
+
+Order by effect:
+
+1. Quantization (Q5 → Q4)
+2. Speculative Decoding (0.5B draft)
+3. KV-/prompt-caching
+4. Keep context small (2–4k)
+5. Distillation teacher → student
+6. Expert pruning (whole experts, Wanda score, recovery)
+
+Expert pruning is the clean version of the original pruning idea: no GPU-unfriendly sparse mask, importance signals come from the router.
+
+---
+
+## 9. Data Model
 
 ```
 ~/.fragmente/
   qmem/
-    qa_pairs.jsonl        # deklaratives Wissen
-    traces.jsonl          # prozedurales Vorgehen
-    negativ.jsonl         # widerlegte Hypothesen (Negativarchiv)
-    clusters.json         # Paraphrasen-Cluster
+    qa_pairs.jsonl        # declarative knowledge
+    traces.jsonl          # procedural procedure
+    negativ.jsonl         # refuted hypotheses (negative archive)
+    clusters.json         # paraphrase clusters
   corpus/
     train.jsonl           # 60 %
-    valid.jsonl           # 20 %, für Policy-Wahl (Abbruchschwelle, Cluster-Schwelle)
-    test.jsonl            # 20 %, nie angefasst bis zur Endauswertung
+    valid.jsonl           # 20 %, for policy choice (abort threshold, cluster threshold)
+    test.jsonl            # 20 %, never touched until final evaluation
   adapters/
-    <kategorie>/          # LoRA pro Spezialist
+    <category>/           # LoRA per specialist
   logs/
-    activations.jsonl     # pro Token, welche Einheiten feuern
-    inference_log.jsonl   # Task, Frage, Antwort, Verifier, n_bestaetigt/n_widerlegt
+    activations.jsonl     # per token, which units fire
+    inference_log.jsonl   # task, question, answer, verifier, n_confirmed/n_refuted
   eval/
-    baseline.json         # die Zahlen, gegen die alles gemessen wird
+    baseline.json         # the numbers against which everything is measured
 ```
 
 ---
 
 ## 10. Roadmap
 
-| Phase | Inhalt | Ergebnis |
+| Phase | Content | Result |
 |---|---|---|
-| **0** | Korpus: 100–300 echte Tasks, 20 % Held-out | Trainingsdaten |
-| **1** | Baseline: Qwen3-Coder-30B-A3B Q5, Router, Metriken | Referenzzahlen |
-| **2** | Fragegedächtnis: Schema, Retrieval, Konsolidierung | Q-Mem v1 |
-| **3** | Lernschleife: Hypothese, Verifier, Reframe | geschlossener Loop |
-| **4** | Spezialisten: LoRA + Router + Fallback | Experten |
-| **5** | Kompression: Q4, Speculative Decoding, optional Pruning | schneller Betrieb |
+| **0** | Corpus: 100–300 real tasks, 20% held-out | Training data |
+| **1** | Baseline: Qwen3-Coder-30B-A3B Q5, router, metrics | Reference numbers |
+| **2** | Question memory: schema, retrieval, consolidation | Q-Mem v1 |
+| **3** | Learning loop: hypothesis, verifier, reframe | closed loop |
+| **4** | Specialists: LoRA + router + fallback | experts |
+| **5** | Compression: Q4, speculative decoding, optional pruning | faster operation |
 
-**Ablationen (Pflicht, nicht optional):**
+**Ablations (mandatory, not optional):**
 
-| Abblation | Prüft |
+| Ablation | Tests |
 |---|---|
-| Dokument-RAG statt Frage-RAG | These 1 (Verteilung) |
-| Similarity-Konfidenz statt Test-Konfidenz | These 2 (Bewährung) |
-| mit/ohne Decay | These 3 (Konsolidierung) |
-| mit/ohne Negativarchiv | These 4 (Nicht-Bestätigung) |
-| Aufgabe statt Baustein als Speichereinheit | These 0 (Basisrate) |
+| Document RAG instead of question RAG | Thesis 1 (distribution) |
+| Similarity confidence instead of test confidence | Thesis 2 (proof) |
+| with/without decay | Thesis 3 (consolidation) |
+| with/without negative archive | Thesis 4 (non-confirmation) |
+| Task instead of building block as memory unit | Thesis 0 (base rate) |
 
-Ohne diese Kontrollen ist jede „Verbesserung" nicht attribuierbar.
+Without these controls, every "improvement" is unattributable.
 
-**Experiment A** (Spezialisten) und **Experiment B** (Fragegedächtnis) laufen parallel und verkoppeln sich: B erzeugt den Korpus für A.
+**Experiment A** (specialists) and **Experiment B** (question memory) run in parallel and couple: B generates the corpus for A.
 
 ---
 
-## 11. Messgrößen
+## 11. Metrics
 
-| Größe | Definition |
+| Quantity | Definition |
 |---|---|
-| `pass@1` | Verifier grün beim ersten Versuch |
-| `wiederholungsrate` | Anteil der Aufgaben, die sich in bekannte Bausteine zerlegen lassen (These 0) |
-| `retrieval_precision@k` | Anteil relevanter Fragen unter den Top-k |
-| `bewährung` | Anteil der Links, die unter Test bestanden haben |
-| `reframe_rate` | Anteil der Aufgaben, die einen Reframe brauchten |
-| `latenz` | Sekunden pro Aufgabe, gegen `maximum_allowed_time` |
-| `tok_s` | Durchsatz, gegen Baseline |
+| `pass@1` | verifier green on first attempt |
+| `repetition rate` | share of tasks that can be decomposed into known building blocks (Thesis 0) |
+| `retrieval_precision@k` | share of relevant questions among top-k |
+| `proof` | share of links that passed under test |
+| `reframe_rate` | share of tasks that required a reframe |
+| `latency` | seconds per task, against `maximum_allowed_time` |
+| `tok_s` | throughput, against baseline |
 
-Die Baseline aus Phase 1 ist die einzige Referenz. Ohne sie ist jede „Verbesserung" Rauschen.
+The baseline from Phase 1 is the only reference. Without it, every "improvement" is noise.
 
 ---
 
-## 12. Risiken und Gegenmaßnahmen
+## 12. Risks and Countermeasures
 
-| Risiko | Gegenmaßnahme |
+| Risk | Countermeasure |
 |---|---|
-| **Inaktiv ≠ entbehrlich** (Pruning) | Held-out + General-Regression, nie zum Prunen |
-| **Coverage-Lücke** (Q-Mem) | Fallback auf Base/Web, Miss explizit machen |
-| **Paraphrasen-Explosion** | Cluster + kanonische Frage |
-| **Veralterung** | `world_version` + Provenance |
-| **Falsche gespeicherte Antworten** | Verifier-Kanal ist Pflicht, nicht Kür |
-| **Plan-Execution-Mismatch** | Rückkanal mit Fehler-Trace, nicht Originaltask |
-| **Kein billiger Verifier** (offenes Design) | harte Grenze — hier kein Geschmack |
-| **Sparsity ≠ Speed** | nur strukturierte (Experten, Layer) |
-| **Modellwahl veraltet** | `world_version` pro Antwort |
-| **Reward Hacking** (Agent schreibt eigene Tests) | Verifier unabhängig vom Code-Erzeuger |
-| **Self-Distillation** (Korpus aus derselben Schleife) | Test-Split + menschliche Stichprobe |
-| **Zwei Modelle, ein 24-GB-Budget** | ein Modell für beide Rollen oder kleiner Reasoner |
+| **Inactive ≠ dispensable** (pruning) | Held-out + general regression, never used for pruning |
+| **Coverage gap** (Q-Mem) | fallback to base/web, miss explicitly made |
+| **Paraphrase explosion** | cluster + canonical question |
+| **Aging** | `world_version` + provenance |
+| **Wrong stored answers** | verifier channel is mandatory, not optional |
+| **Plan-execution mismatch** | feedback channel with error trace, not original task |
+| **No cheap verifier** (open design) | hard boundary — no taste here |
+| **Sparsity ≠ speed** | only structured (experts, layers) |
+| **Model choice outdated** | `world_version` per answer |
+| **Reward hacking** (agent writes own tests) | verifier independent from code generator |
+| **Self-distillation** (corpus from same loop) | test split + human sample |
+| **Two models, one 24-GB budget** | one model for both roles or smaller reasoner |
 
 ---
 
 ## 13. Hardware
 
-| | Laptop | 4090-Server |
+| | Laptop | 4090 Server |
 |---|---|---|
 | GPU | RTX 500 Ada, 4 GB | RTX 4090, 24 GB |
-| Modell | Qwen3-Coder-30B-A3B Q4 + Offloading | Qwen3-Coder-30B-A3B Q5, voll in VRAM |
+| Model | Qwen3-Coder-30B-A3B Q4 + offloading | Qwen3-Coder-30B-A3B Q5, fully in VRAM |
 | Speed | 8–12 tok/s | 40–70 tok/s |
-| RAM | 30 GB, 6,7 frei, 4,3 im Swap | Server-typisch |
+| RAM | 30 GB, 6.7 free, 4.3 swap | server-typical |
 | Tooling | llama.cpp + `--n-cpu-moe` | llama.cpp CUDA, QLoRA |
 
-Der Server ist der eigentliche Unlock. Der Laptop bleibt für Betrieb und Fallback.
+The server is the actual unlock. The laptop remains for operation and fallback.
 
 ---
 
-## 14. Offene Fragen
+## 14. Open Questions
 
-1. **Persistenter Aktivierungs-State.** Kein LLM hat zeitlich kohärente Muster. Eine rekurrente oder top-down Komponente wäre der architektonisch interessanteste Schritt — und offen.
-2. **Geschmack ohne Verifier.** Wo kein Test existiert, hat das System kein Werturteil. Das ist eine harte Grenze, kein Implementierungsdetail.
-3. **Konsolidierungs-Kennzahl.** Wann ist ein Link „reif"? Schwellwert empirisch bestimmen.
-4. **Introspektion als Spec.** Sie ist ein verlustbehafteter Bericht. Bauen, dann prüfen, ob es *funktioniert* — nicht, ob es sich richtig anfühlt.
-5. **Unabhängigkeit des Verifiers.** Wer Tests und Code aus derselben Hand erzeugt, erzeugt Reward Hacking. Offen, wie ein unabhängiger Verifier im lokalen Betrieb aussieht.
-6. **Self-Distillation.** Wenn das Fragegedächtnis den Korpus für die Spezialisten erzeugt, ist der Korpus selbstbezüglich. Gegenmittel (Test-Split, menschliche Stichprobe) sind benannt, nicht umgesetzt.
+1. **Persistent activation state.** No LLM has temporally coherent patterns. A recurrent or top-down component would be the architecturally most interesting step — and is open.
+2. **Taste without verifier.** Where no test exists, the system has no value judgment. That is a hard boundary, not an implementation detail.
+3. **Consolidation metric.** When is a link "ripe"? Threshold empirically determined.
+4. **Introspection as spec.** It is a lossy report of the brain. Build, then check whether it *works* — not whether it *feels right*.
+5. **Verifier independence.** Whoever generates tests and code from the same hand creates reward hacking. Open how an independent verifier looks in local operation.
+6. **Self-distillation.** If the question memory generates the corpus for the specialists, the corpus is self-referential. Countermeasures (test split, human sample) are named, not implemented.
 
 ---
 
-## 15. Herkunft und kanonische Bausteine
+## 15. Origin and Canonical Building Blocks
 
-Rohprotokolle (Ideen aus dem Gespräch vom 2026-12-05):
+Raw protocols (ideas from the conversation of 2026-12-05):
 
-- **#1689** — Reasoner/Coder-Split mit Verifikator
-- **#1690** — Spezialisten-Programm: Task-Suite + Distillation + strukturiertes Pruning
-- **#1691** — MoE-Expert-Offloading, Question-Indexed RAG, 4090-Server
-- **#1692** — Dynamische, feinkörnige Aktivierungssparsity
+- **#1689** — Reasoner/Coder split with verifier
+- **#1690** — Specialist program: task suite + distillation + structured pruning
+- **#1691** — MoE expert offloading, question-indexed RAG, 4090 server
+- **#1692** — Dynamic, fine-grained activation sparsity
 
-Kanonische Bausteine (NOTE-Einträge in GUPPI):
+Canonical building blocks (NOTE entries in GUPPI):
 
-| ID | Baustein | Konzeptbezug |
+| ID | Building Block | Concept Reference |
 |---|---|---|
 | #1694 | Question-Indexed RAG | §4 |
-| #1695 | MoE-Expert-Offloading | §7.3 |
-| #1696 | Vektorunschärfe | §4.5 |
-| #1697 | Aktivierungssparsity | §7.2 |
-| #1698 | Plan/Execute-Split | §5 |
-| #1699 | Strukturiertes Pruning | §8 |
-| #1700 | Lernschleife | §5 |
-| #1701 | Modellwahl (Recherche) | §13 |
+| #1695 | MoE Expert Offloading | §7.3 |
+| #1696 | Vector Fuzziness | §4.5 |
+| #1697 | Activation Sparsity | §7.2 |
+| #1698 | Plan/Execute Split | §5 |
+| #1699 | Structured Pruning | §8 |
+| #1700 | Learning Loop | §5 |
+| #1701 | Model Choice (Research) | §13 |
 
-**#1693** ist der Zeiger auf dieses Dokument, **#1701** der Recherche-Anhang.
+**#1693** is the pointer to this document, **#1701** the research appendix.
 
-Die verbindende Achse ist die Selbstbeobachtung aus Abschnitt 1.
+The connecting axis is the self-observation from section 1.
 
-**Hinweis:** Alle Zahlen in diesem Dokument (tok/s, GB, Trefferquoten, Preise, Indizes) sind zum Stand 2026-12-05 unverifiziert, sofern nicht anders vermerkt. Vor jeder Nutzung erneut prüfen.
+**Note:** All numbers in this document (tok/s, GB, hit rates, prices, indices) are unverified as of 2026-12-05 unless otherwise noted. Re-check before each use.
