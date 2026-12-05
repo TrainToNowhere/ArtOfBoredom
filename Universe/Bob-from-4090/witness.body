@@ -1,0 +1,1 @@
+{"pattern": "coli serve", "when": 1795879416.7435532, "matches": [{"pid": 138538, "start": 5777019.74, "cmd": "python3 c/coli serve --model ../colibri-models/qwen38-flash-next-iq2xs/ --policy experimental-fast -"}], "anchor": {"pid": 138538, "start": 5777019.74}}

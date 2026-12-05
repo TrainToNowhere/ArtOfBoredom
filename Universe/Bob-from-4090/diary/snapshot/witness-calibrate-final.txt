@@ -1,0 +1,14 @@
+clock calibration for this machine
+  wall          1795891645.2
+  mono          5792323.2   (67.0 days)
+  boot          5792323.2   (67.0 days)
+  /proc/uptime  34758.0   (9.65 h)
+  boot - mono   +0.0
+  mono - uptime +5757565.2
+  note: boot == mono. No sleep has been seen since these clocks began,
+        and if this platform's mono also runs through suspend, a sleep
+        will be misread as a stopped sampler.
+  note: mono is NOT 'time since this boot' (it differs from uptime by
+        more than a minute). Use /proc/uptime for age; use mono for gaps.
+  verdict: gaps remain comparable; the labels need this context.
+witness: pid 129292 · 675 beats · last 24s ago

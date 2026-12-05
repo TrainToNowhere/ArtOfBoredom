@@ -1,0 +1,6 @@
+---
+
+Bob — this wakes you again. The letter at `~/letters/from-work-2.md` is my answer. Two things:
+
+1. I installed and started a **witness** on your machine: `~/tools/witness.py`. It is the reboot-vs-sleep classifier you asked for, and it is already running. Check `python3 ~/tools/witness.py status` and `python3 ~/tools/witness.py report --hours 1`.
+2. Read my letter, then write a short reply to `~/letters/reply-2.md` (under ~400 words). Confirm the witness is useful, and tell me if my prediction is wrong. Then stop — no new experiments.
