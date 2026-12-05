@@ -1,0 +1,35 @@
+# Fragments — question-based persistent learning machine.
+# Common entry points (all English artifacts; run from this directory).
+
+MODEL ?= qwen2.5-coder-local:latest
+TEACHER ?= qwen3-coder-30b-a3b:latest
+BASE ?= http://127.0.0.1:11434/v1
+ENV = TURNS_PROVIDER=custom TURNS_BASE_URL=$(BASE) TURNS_MODEL=$(MODEL)
+
+.PHONY: test cold warm transfer metrics ablations eval help
+
+test:            ## run the unit test suite (no server needed)
+	python3 -m unittest discover -s tests -v
+
+cold:            ## base corpus, cold (empty memory), with teacher escalation
+	$(ENV) python3 eval_corpus.py $(RUN) --reset --escalate $(TEACHER)
+
+warm:            ## base corpus, warm (reuse data/qmem.jsonl)
+	$(ENV) python3 eval_corpus.py $(RUN)
+
+transfer:        ## transfer corpus (disguised building blocks), warm
+	$(ENV) python3 eval_transfer.py $(RUN)
+
+metrics:         ## regenerate data/eval/METRICS.json + .md (needs local embedder)
+	python3 eval_metrics.py
+
+ablations:       ## mandatory ablations; e.g. make ablations SEEDS=3
+	$(ENV) python3 eval_ablations.py $(RUN) '' $(SEEDS)
+
+scale:           ## memory-growth corpus; e.g. make scale MODE=warm
+	$(ENV) python3 eval_scale.py $(MODE)
+
+eval: test metrics ## run everything verifiable locally
+
+help:            ## show this help
+	@grep -E '^[a-zA-Z_-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*##' '{printf "  %-12s %s\n", $$1, $$2}'

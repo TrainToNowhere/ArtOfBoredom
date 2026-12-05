@@ -359,3 +359,26 @@ Ran two experiments on the server in a chain (30B first, then transfer).
   blocks. One metrics run hit an embedding-timeout artifact (p@1 0.0) and a rerun
   gave the stable value — noted in METRICS.md.
 - All new tasks/runners/artifacts committed with this entry.
+
+---
+
+## 2026-12-06 (early II) — mru as hard boundary; growth run; Makefile
+
+- **`mru` (MRU inversion) is a documented hard boundary:** with prior-weakening on
+  reframe AND 30B escalation (temp 0.2, 2 attempts), 7B still failed 3 corrections
+  + 2 reframes and the teacher failed 0/2 twice (75.5 s total). `mru` was rejected
+  in every configuration of the whole project (7B, 30B, warm, router, specialists,
+  escalation). Honest conclusion: the semantic inversion (evict the MOST-recency
+  key) is not solvable by these coder models in this setup — recorded as a soft
+  boundary like §14's "taste without verifier".
+- **`transfer_grow` (warm vs the 9-block memory):** `pass 0.6` — echo/ziprun hits,
+  ipcmp solved fresh; **`xget` rejected this time** even though it had been solved
+  by memory in the previous three warm runs: the canonicalizer (temp 0) is not
+  strictly deterministic across processes (previously observed "ip-comparison" vs
+  "ip-address-comparison"), a variant key can miss the fuzzy threshold, and the
+  fresh solve then fails. Single-sample variance, not a regression.
+- **Makefile added:** `make test|cold|warm|transfer|metrics|ablations|scale|eval`
+  — one-command entry points; all artifacts English.
+- QMem grew to 16 entries (incl. safety rejects), negatives 10 — the archive now
+  carries genuine learning history.
+
