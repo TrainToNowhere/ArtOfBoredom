@@ -1,0 +1,250 @@
+"""Unit tests for the core Fragments learning machine."""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from consolidation import Consolidator
+from memory import QEntry, QuestionMemory, make_canonical
+from orchestrator import Orchestrator
+from reframe import ReframeOperator
+from retrieval import Retriever
+from verifier import Verifier
+
+
+class TestMemoryAndRetrieval(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.mem = QuestionMemory(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_add_confirm_reject_and_reload(self):
+        e = QEntry(
+            id="q_1",
+            question="How do I reverse a string in Python?",
+            canonical=make_canonical("How do I reverse a string in Python?"),
+            hypothesis="Use s[::-1]",
+            answer="s[::-1]",
+            approach=["slice with step -1"],
+            tests=["python3 -m unittest"],
+        )
+        self.mem.add(e)
+        self.assertEqual(self.mem.count(), 1)
+        self.assertEqual(self.mem.stats()["untested"], 1)
+
+        self.mem.confirm("q_1", n=2)
+        self.assertEqual(self.mem.get("q_1").status, "confirmed")
+        self.assertEqual(self.mem.get("q_1").n_confirmed, 2)
+
+        # Reload from disk
+        mem2 = QuestionMemory(self.tmp.name)
+        self.assertEqual(mem2.count(), 1)
+        self.assertEqual(mem2.get("q_1").n_confirmed, 2)
+
+    def test_negative_archive(self):
+        self.mem.add_negative(
+            question="How to sort?",
+            hypothesis="Use list.sorted()",
+            reason="AttributeError: 'list' object has no attribute 'sorted'",
+        )
+        negs = self.mem.negatives_for("How to sort?")
+        self.assertEqual(len(negs), 1)
+        self.assertIn("AttributeError", negs[0]["reason"])
+
+    def test_retriever_exact_and_bm25(self):
+        self.mem.add(
+            QEntry(
+                id="q_10",
+                question="How do I lazy-load an image in Jetpack Compose?",
+                canonical=make_canonical("How do I lazy-load an image in Jetpack Compose?"),
+                hypothesis="SubcomposeAsyncImage",
+                status="confirmed",
+                n_confirmed=1,
+            )
+        )
+        self.mem.add(
+            QEntry(
+                id="q_11",
+                question="How do I parse JSON in Python?",
+                canonical=make_canonical("How do I parse JSON in Python?"),
+                hypothesis="json.loads",
+                status="confirmed",
+                n_confirmed=1,
+            )
+        )
+        r = Retriever(self.mem)
+        # Exact canonical match
+        hits = r.retrieve("How do I parse JSON in Python?")
+        self.assertEqual(hits[0].id, "q_11")
+
+        # BM25 match
+        hits2 = r.retrieve("Jetpack Compose image")
+        self.assertTrue(len(hits2) >= 1)
+        self.assertEqual(hits2[0].id, "q_10")
+
+
+class TestVerifier(unittest.TestCase):
+    def test_unittest_pass_and_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "test_sample.py"
+            p.write_text(
+                "import unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_ok(self): self.assertEqual(1 + 1, 2)\n",
+                encoding="utf-8",
+            )
+            v = Verifier(cwd=tmp)
+            res = v.run("python3 -m unittest test_sample.py")
+            self.assertTrue(res.ok)
+            self.assertEqual(res.passed, 1)
+            self.assertEqual(res.failed, 0)
+
+            p.write_text(
+                "import unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_fail(self): self.assertEqual(1 + 1, 3)\n",
+                encoding="utf-8",
+            )
+            res2 = v.run("python3 -m unittest test_sample.py")
+            self.assertFalse(res2.ok)
+            self.assertEqual(res2.failed, 1)
+
+
+class TestReframeAndConsolidation(unittest.TestCase):
+    def test_reframe_archives_negative_and_picks_axis(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mem = QuestionMemory(tmp)
+            op = ReframeOperator(max_attempts=3)
+            plan = op.reframe(
+                question="How to load model?",
+                hypothesis="import nonexistent_pkg",
+                failure_reason="ModuleNotFoundError: No module named 'nonexistent_pkg'",
+                memory=mem,
+            )
+            self.assertEqual(plan.axis, "api")
+            self.assertIn("different API", plan.new_question)
+            self.assertEqual(len(mem.negatives_for("How to load model?")), 1)
+
+    def test_consolidator_forgets_only_repeatedly_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mem = QuestionMemory(tmp)
+            mem.add(QEntry(id="q_untested", question="Q1?", canonical="q1", hypothesis="H1", status="untested"))
+            mem.add(QEntry(id="q_rej", question="Q2?", canonical="q2", hypothesis="H2", status="rejected", n_rejected=3))
+            c = Consolidator(mem)
+            stats = c.run()
+            self.assertEqual(stats["forgotten"], 1)
+            self.assertIsNotNone(mem.get("q_untested"))
+            self.assertIsNone(mem.get("q_rej"))
+
+
+class TestOrchestratorLoop(unittest.TestCase):
+    def test_correction_then_confirm_then_memory_hit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            test_file = tmp_path / "test_math.py"
+            impl_file = tmp_path / "math_mod.py"
+            test_file.write_text(
+                "import unittest\n"
+                "from math_mod import add\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_add(self): self.assertEqual(add(2, 3), 5)\n",
+                encoding="utf-8",
+            )
+
+            calls = {"n": 0}
+
+            def mock_reasoner(task, context):
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    # First attempt: wrong implementation -> RED
+                    impl_file.write_text("def add(a, b): return a - b\n", encoding="utf-8")
+                    return {
+                        "question": "How do I implement add(a, b)?",
+                        "hypothesis": "Subtract b from a",
+                        "answer": "a - b",
+                        "approach": ["return a - b"],
+                        "tests": ["python3 -m unittest test_math.py"],
+                    }
+                # Second attempt (correction after seeing error): right implementation -> GREEN
+                impl_file.write_text("def add(a, b): return a + b\n", encoding="utf-8")
+                return {
+                    "question": "How do I implement add(a, b)?",
+                    "hypothesis": "Add a and b",
+                    "answer": "a + b",
+                    "approach": ["return a + b"],
+                    "tests": ["python3 -m unittest test_math.py"],
+                }
+
+            orch = Orchestrator(
+                data_dir=tmp_path / "data",
+                workspace=tmp_path,
+                max_corrections=3,
+                reasoner=mock_reasoner,
+            )
+            res = orch.solve("Implement add(a, b)")
+            self.assertEqual(res.status, "confirmed")
+            self.assertEqual(res.n_attempts, 2)
+            self.assertFalse(res.from_memory)
+
+            # Second solve with same question -> memory hit without running tests!
+            res2 = orch.solve("Implement add(a, b)")
+            self.assertEqual(res2.status, "confirmed")
+            self.assertTrue(res2.from_memory)
+            self.assertEqual(res2.n_attempts, 0)
+
+    def test_escalation_saves_to_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            test_file = tmp_path / "test_mul.py"
+            impl_file = tmp_path / "mul_mod.py"
+            test_file.write_text(
+                "import unittest\n"
+                "from mul_mod import mul\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_mul(self): self.assertEqual(mul(3, 4), 12)\n",
+                encoding="utf-8",
+            )
+
+            def weak_reasoner(task, context):
+                impl_file.write_text("def mul(a, b): return a + b\n", encoding="utf-8")
+                return {
+                    "question": "How to multiply?",
+                    "hypothesis": "add them",
+                    "tests": ["python3 -m unittest test_mul.py"],
+                }
+
+            def strong_reasoner(task, context):
+                impl_file.write_text("def mul(a, b): return a * b\n", encoding="utf-8")
+                return {
+                    "question": "How to multiply?",
+                    "hypothesis": "use *",
+                    "answer": "a * b",
+                    "approach": ["return a * b"],
+                    "tests": ["python3 -m unittest test_mul.py"],
+                }
+
+            orch = Orchestrator(
+                data_dir=tmp_path / "data",
+                workspace=tmp_path,
+                max_corrections=1,
+                max_reframes=0,
+                use_embeddings=False,
+                reasoner=weak_reasoner,
+                escalate_reasoner=strong_reasoner,
+            )
+            res = orch.solve("Implement mul(a, b)")
+            self.assertEqual(res.status, "confirmed")
+            self.assertEqual(orch.memory.stats()["confirmed"], 1)
+            entry = list(orch.memory._index.values())[0]
+            self.assertEqual(entry.source, "escalated")
+
+
+if __name__ == "__main__":
+    unittest.main()

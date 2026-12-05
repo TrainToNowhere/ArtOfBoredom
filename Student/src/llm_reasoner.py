@@ -1,0 +1,248 @@
+"""LLM-based reasoner for the learning loop.
+
+Connects to an OpenAI-compatible endpoint (llama.cpp, colibri, vLLM,
+OpenRouter, OpenAI). Generates questions, hypotheses, and code; writes
+code to the target file so the verifier can test it.
+
+Environment:
+  TURNS_PROVIDER=local|openrouter|openai|custom
+  TURNS_BASE_URL=...
+  TURNS_API_KEY=...
+  TURNS_MODEL=...
+  TURNS_TEMPERATURE=...
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+import urllib.error
+import urllib.request
+from typing import Any, Callable
+
+
+class LLMClient:
+    """Minimal OpenAI-compatible chat client (no external deps)."""
+
+    def __init__(self, base_url: str, api_key: str = "", model: str = "", timeout: float = 120.0):
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.model = model
+        self.timeout = timeout
+
+    def chat(
+        self,
+        messages: list[dict[str, str]],
+        temperature: float = 0.7,
+        max_tokens: int = 1024,
+    ) -> str:
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": False,
+        }
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.base_url}/chat/completions",
+            data=data,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            return body["choices"][0]["message"]["content"]
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"LLM HTTP {exc.code}: {body[:500]}") from exc
+        except Exception as exc:
+            raise RuntimeError(f"LLM request failed: {exc}") from exc
+
+
+def _env(name: str, default: str = "") -> str:
+    v = os.environ.get(name, default)
+    return v.strip() if v else default
+
+
+def make_llm_reasoner(
+    target_file: str,
+    test_file: str,
+    model_override: str | None = None,
+    temperature_override: float | None = None,
+) -> Callable[[str, dict], dict[str, Any]]:
+    """Factory: returns a reasoner(task, context) -> dict that uses an LLM."""
+    provider = _env("TURNS_PROVIDER", "local")
+    base_url = _env("TURNS_BASE_URL")
+    api_key = _env("TURNS_API_KEY")
+    model = model_override or _env("TURNS_MODEL", "")
+    temperature = (
+        temperature_override
+        if temperature_override is not None
+        else float(_env("TURNS_TEMPERATURE", "0.7") or "0.7")
+    )
+
+    if not base_url:
+        if provider == "local":
+            base_url = "http://127.0.0.1:8000/v1"
+        elif provider == "openrouter":
+            base_url = "https://openrouter.ai/api/v1"
+        elif provider == "openai":
+            base_url = "https://api.openai.com/v1"
+
+    client: LLMClient | None = None
+    if base_url:
+        client = LLMClient(base_url=base_url, api_key=api_key, model=model, timeout=240.0)
+
+    SYSTEM = """You are a coding assistant in a learning loop. Your job:
+1. Ask a falsifiable question about the task.
+2. Form a hypothesis (how to implement it).
+3. Write the implementation to the target file.
+4. Return test commands that verify the implementation.
+
+You must reply with ONLY a JSON object with these keys:
+  question: short falsifiable question
+  hypothesis: your proposed answer
+  answer: the implementation summary
+  approach: list of steps
+  tests: list of shell commands to run (use: ["python3 -m unittest <test_file> -v"])
+  code: the complete valid Python source code to write to target_file (NEVER a file path, do NOT include unit tests in target_file)
+
+Do not add markdown fences, explanations, or anything outside the JSON."""
+
+    def reasoner(task: str, context: dict[str, Any]) -> dict[str, Any]:
+        hits = context.get("memory_hits", [])
+        negatives = context.get("negatives", [])
+
+        memory_text = ""
+        if hits:
+            memory_text = "\nPREVIOUS MEMORY (similar questions):\n"
+            for h in hits:
+                memory_text += (
+                    f"- Q: {h['question']}\n  H: {h['hypothesis']}\n"
+                    f"  A: {h['answer']}\n  status: {h['status']}\n"
+                )
+
+        neg_text = ""
+        if negatives:
+            neg_text = "\nNEGATIVE ARCHIVE (failed hypotheses - do not repeat):\n"
+            for n in negatives[:3]:
+                neg_text += f"- H: {n['hypothesis']}\n  WHY: {n['reason'][:200]}\n"
+
+        error_text = ""
+        if context.get("error"):
+            error_text = f"\nLAST ERROR:\n{context['error'][:1000]}\n"
+
+        prompt = f"""TASK: {task}
+TARGET FILE: {target_file}
+TEST FILE: {test_file}{memory_text}{neg_text}{error_text}
+
+Reply with ONLY the JSON object."""
+
+        messages = [
+            {"role": "system", "content": SYSTEM},
+            {"role": "user", "content": prompt},
+        ]
+
+        if client is None:
+            return {
+                "question": f"How do I implement: {task}?",
+                "hypothesis": "Write a simple implementation and test it.",
+                "answer": "See approach.",
+                "approach": [
+                    "1. Write implementation",
+                    "2. Run tests",
+                    "3. Fix until green",
+                ],
+                "tests": [
+                    f"python3 -m unittest {test_file} -v"
+                ],
+                "code": "",
+            }
+
+        try:
+            raw = client.chat(messages, temperature=temperature)
+            raw = raw.strip()
+            if raw.startswith("```json"):
+                raw = raw[7:]
+            if raw.startswith("```"):
+                raw = raw[3:]
+            if raw.endswith("```"):
+                raw = raw[:-3]
+            raw = raw.strip()
+            data = json.loads(raw)
+
+            code = data.get("code", "")
+            if code and isinstance(code, str):
+                # Guard against path-only or syntactically broken outputs
+                try:
+                    ast.parse(code)
+                    with open(target_file, "w", encoding="utf-8") as f:
+                        f.write(code)
+                except SyntaxError as syn_err:
+                    print(f"[llm_reasoner] skipped invalid Python code: {syn_err}")
+
+            return {
+                "question": data.get("question", task),
+                "hypothesis": data.get("hypothesis", ""),
+                "answer": data.get("answer", ""),
+                "approach": data.get("approach", []),
+                # Verifier independence (CONCEPT_LONG.md §12): always run the
+                # fixed external test suite, never let the model pick its own tests.
+                "tests": [f"python3 -m unittest {test_file} -v"],
+            }
+        except (json.JSONDecodeError, RuntimeError, KeyError) as exc:
+            print(f"[llm_reasoner] LLM failed ({exc}), using fallback")
+            return {
+                "question": f"How do I implement: {task}?",
+                "hypothesis": "Fallback: write a simple implementation.",
+                "answer": "See approach.",
+                "approach": ["1. Write implementation", "2. Run tests"],
+                "tests": [f"python3 -m unittest {test_file} -v"],
+                "code": "",
+            }
+
+    return reasoner
+
+
+def make_llm_rephraser() -> Callable[[str, str, str, list[dict]], str] | None:
+    """Factory: returns a rephrase_fn(question, axis, reason, negatives) -> str."""
+    provider = _env("TURNS_PROVIDER", "local")
+    base_url = _env("TURNS_BASE_URL")
+    api_key = _env("TURNS_API_KEY")
+    model = _env("TURNS_MODEL", "")
+    if not base_url:
+        if provider == "local":
+            base_url = "http://127.0.0.1:8000/v1"
+        elif provider == "openrouter":
+            base_url = "https://openrouter.ai/api/v1"
+        elif provider == "openai":
+            base_url = "https://api.openai.com/v1"
+    if not base_url:
+        return None
+    client = LLMClient(base_url=base_url, api_key=api_key, model=model, timeout=180.0)
+
+    def rephrase(question: str, axis: str, failure_reason: str, negatives: list[dict]) -> str:
+        neg_summary = "\n".join(f"- {n.get('hypothesis', '')}" for n in negatives[:3])
+        prompt = (
+            f"Previous question failed repeatedly:\n{question}\n\n"
+            f"Failure axis: {axis}\n"
+            f"Error:\n{failure_reason[:600]}\n\n"
+            f"Refuted hypotheses (do not repeat):\n{neg_summary}\n\n"
+            "Write ONE short, concrete, falsifiable reframed question that changes ONE "
+            "testable assumption along the failure axis. Reply with ONLY the question text."
+        )
+        out = client.chat(
+            [{"role": "user", "content": prompt}],
+            temperature=0.5,
+            max_tokens=128,
+        )
+        return out.strip().splitlines()[0].strip('" ')
+
+    return rephrase
+

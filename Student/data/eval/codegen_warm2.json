@@ -1,0 +1,63 @@
+{
+  "tag": "codegen_warm2",
+  "ts": "2026-12-05T20:54:28Z",
+  "n_tasks": 5,
+  "pass_rate": 0.8,
+  "pass_at_1": 0.4,
+  "reframe_rate": 0.2,
+  "memory_hit_rate": 0.4,
+  "avg_latency_s": 9.813,
+  "total_time_s": 49.08,
+  "tasks": [
+    {
+      "name": "hello",
+      "status": "confirmed",
+      "n_attempts": 3,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 6.702,
+      "passed": 4,
+      "total": 4
+    },
+    {
+      "name": "rle",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 3.616,
+      "passed": 3,
+      "total": 3
+    },
+    {
+      "name": "lru",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 4.178,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "semver",
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 24.976,
+      "passed": 0,
+      "total": 2
+    },
+    {
+      "name": "json_path",
+      "status": "confirmed",
+      "n_attempts": 3,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 9.595,
+      "passed": 2,
+      "total": 2
+    }
+  ]
+}

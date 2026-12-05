@@ -1,0 +1,240 @@
+"""Retrieval over the question memory.
+
+Order (per CONCEPT_LONG.md §4.5):
+1. Exact match on `canonical` (hash lookup).
+2. Hybrid: BM25 (exact API names, identifiers) + Dense Embeddings on `canonical`
+   combined via Reciprocal Rank Fusion (RRF).
+3. Proof weighting: confirmed entries outrank unconfirmed/refuted ones.
+   Similarity answers "which entry?", test results answer "is it valid?".
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import urllib.error
+import urllib.request
+from collections import Counter
+from typing import Any
+
+from memory import QEntry, QuestionMemory, canonical_hash, make_canonical
+
+
+def _tokenize(text: str) -> list[str]:
+    return re.findall(r"\w+", text.lower())
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if na == 0.0 or nb == 0.0:
+        return 0.0
+    return dot / (na * nb)
+
+
+class Embedder:
+    """Optional OpenAI-compatible embedding client (e.g. local Ollama qwen3-embedding:0.6b)."""
+
+    def __init__(
+        self,
+        base_url: str | None = None,
+        model: str | None = None,
+        timeout: float = 5.0,
+    ):
+        self.base_url = (base_url or os.environ.get("EMBED_BASE_URL", "http://127.0.0.1:11434/v1")).rstrip("/")
+        self.model = model or os.environ.get("EMBED_MODEL", "qwen3-embedding:0.6b")
+        self.timeout = timeout
+        self._cache: dict[str, list[float]] = {}
+        self._available: bool | None = None
+
+    def embed(self, text: str) -> list[float] | None:
+        if self._available is False:
+            return None
+        if text in self._cache:
+            return self._cache[text]
+        payload = json.dumps({"model": self.model, "input": text}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.base_url}/embeddings",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            vec = body["data"][0]["embedding"]
+            self._cache[text] = vec
+            self._available = True
+            return vec
+        except Exception:  # noqa: BLE001
+            # Disable further calls if endpoint is unreachable
+            if self._available is None:
+                self._available = False
+            return None
+
+
+class BM25:
+    """Tiny BM25 implementation over a list of documents."""
+
+    def __init__(self, documents: list[list[str]]):
+        self.docs = documents
+        self.n = len(documents)
+        self.doc_freqs: list[Counter] = [Counter(doc) for doc in documents]
+        self.doc_len = [len(doc) for doc in documents]
+        self.avgdl = sum(self.doc_len) / max(self.n, 1)
+        self.idf: dict[str, float] = {}
+        df: Counter[str] = Counter()
+        for doc in documents:
+            for term in set(doc):
+                df[term] += 1
+        for term, freq in df.items():
+            self.idf[term] = math.log((self.n - freq + 0.5) / (freq + 0.5) + 1.0)
+        self.k1 = 1.5
+        self.b = 0.75
+
+    def score(self, query_terms: list[str], doc_idx: int) -> float:
+        score = 0.0
+        doc_freq = self.doc_freqs[doc_idx]
+        doc_len = self.doc_len[doc_idx]
+        if self.avgdl == 0:
+            return 0.0
+        for term in query_terms:
+            if term not in doc_freq:
+                continue
+            tf = doc_freq[term]
+            idf = self.idf.get(term, 0.0)
+            numerator = tf * (self.k1 + 1)
+            denominator = tf + self.k1 * (1 - self.b + self.b * doc_len / self.avgdl)
+            score += idf * numerator / denominator
+        return score
+
+    def top_k(self, query: str, k: int = 10) -> list[tuple[int, float]]:
+        query_terms = _tokenize(query)
+        scored = [(i, self.score(query_terms, i)) for i in range(self.n)]
+        scored.sort(key=lambda x: x[1], reverse=True)
+        return [(i, s) for i, s in scored if s > 0][:k]
+
+
+class Retriever:
+    def __init__(
+        self,
+        memory: QuestionMemory,
+        use_embeddings: bool = True,
+        embedder: Embedder | None = None,
+    ):
+        self.memory = memory
+        self.use_embeddings = use_embeddings
+        self.embedder = embedder or (Embedder() if use_embeddings else None)
+        self._bm25: BM25 | None = None
+        self._entries: list[QEntry] = []
+        self._vecs: dict[str, list[float]] = {}
+        self._rebuild()
+
+    def _rebuild(self) -> None:
+        self._entries = list(self.memory._index.values())
+        docs = [_tokenize(f"{e.question} {e.canonical}") for e in self._entries]
+        self._bm25 = BM25(docs) if self._entries else None
+
+    def refresh(self) -> None:
+        """Call after memory changes to keep BM25 & embedding cache in sync."""
+        self._rebuild()
+
+    def _get_vec(self, entry: QEntry) -> list[float] | None:
+        if not self.use_embeddings or self.embedder is None:
+            return None
+        if entry.id in self._vecs:
+            return self._vecs[entry.id]
+        # Embed the concrete question (paraphrase space), not the truncated canonical.
+        # Mapping question -> cluster happens in Consolidator.assign_canonical (§4.4).
+        text = entry.question or entry.canonical
+        vec = self.embedder.embed(text)
+        if vec is not None:
+            self._vecs[entry.id] = vec
+        return vec
+
+    # ---------------------------------------------------------------- retrieve
+
+    def retrieve(self, question: str, top_k: int = 5) -> list[QEntry]:
+        """Return candidate entries, best first. Empty list = miss."""
+        if not self._entries:
+            return []
+
+        # 1. Exact canonical match
+        canon = make_canonical(question)
+        exact = self.memory.by_canonical(canon)
+        if exact is not None:
+            return [exact]
+
+        canon_hash = canonical_hash(question)
+        for entry in self._entries:
+            if canonical_hash(entry.question) == canon_hash:
+                return [entry]
+
+        # 2. BM25 ranking
+        bm25_hits = self._bm25.top_k(question, k=20) if self._bm25 else []
+        rrf_scores: dict[int, float] = {}
+        k_rrf = 60.0
+        for rank, (idx, _) in enumerate(bm25_hits):
+            rrf_scores[idx] = rrf_scores.get(idx, 0.0) + 1.0 / (k_rrf + rank + 1)
+
+        # 3. Dense embedding ranking on the question + RRF fusion
+        if self.use_embeddings and self.embedder is not None:
+            q_vec = self.embedder.embed(question)
+            if q_vec is not None:
+                dense_scored: list[tuple[int, float]] = []
+                for idx, entry in enumerate(self._entries):
+                    e_vec = self._get_vec(entry)
+                    if e_vec is not None:
+                        sim = _cosine(q_vec, e_vec)
+                        # Generous recall: proof (test verification) filters precision.
+                        if sim >= 0.70:
+                            dense_scored.append((idx, sim))
+                dense_scored.sort(key=lambda x: x[1], reverse=True)
+                for rank, (idx, _) in enumerate(dense_scored[:20]):
+                    rrf_scores[idx] = rrf_scores.get(idx, 0.0) + 1.0 / (k_rrf + rank + 1)
+
+        if not rrf_scores:
+            return []
+
+        # 4. Proof weighting (Thesis 2): confirmed entries get a boost,
+        #    repeatedly refuted entries are penalized.
+        final_scored: list[tuple[int, float]] = []
+        for idx, base_score in rrf_scores.items():
+            entry = self._entries[idx]
+            proof_factor = 1.0
+            if entry.status == "confirmed":
+                proof_factor = 1.0 + min(0.5, 0.1 * entry.n_confirmed)
+            elif entry.status == "rejected":
+                proof_factor = max(0.2, 1.0 - 0.2 * entry.n_rejected)
+            final_scored.append((idx, base_score * proof_factor))
+
+        final_scored.sort(key=lambda x: x[1], reverse=True)
+        return [self._entries[idx] for idx, _ in final_scored[:top_k]]
+
+    def best(self, question: str) -> QEntry | None:
+        results = self.retrieve(question, top_k=1)
+        if not results:
+            return None
+        cand = results[0]
+        # Require either exact canonical match or meaningful lexical/semantic overlap
+        canon = make_canonical(question)
+        if cand.canonical == canon or canonical_hash(cand.question) == canonical_hash(question):
+            return cand
+        q_tokens = set(_tokenize(question))
+        c_tokens = set(_tokenize(cand.question))
+        if q_tokens and c_tokens:
+            jaccard = len(q_tokens & c_tokens) / len(q_tokens | c_tokens)
+            if jaccard >= 0.30:
+                return cand
+        if self.use_embeddings and self.embedder is not None:
+            q_vec = self.embedder.embed(question)
+            c_vec = self._get_vec(cand)
+            if q_vec is not None and c_vec is not None and _cosine(q_vec, c_vec) >= 0.72:
+                return cand
+        return None
+
+    def stats(self) -> dict[str, int]:
+        return self.memory.stats()

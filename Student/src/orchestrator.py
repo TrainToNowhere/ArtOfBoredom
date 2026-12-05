@@ -1,0 +1,473 @@
+"""Learning Orchestrator — the closed loop (CONCEPT_LONG.md §5).
+
+1. QUESTION    generate a falsifiable question about the task
+2. HYPOTHESIS  form a testable answer
+3. RETRIEVAL   look up question + answer + approach in Q-Mem
+4. TEST        verifier checks against reality
+5. CORRECT     on red: correct incrementally until green
+6. REFRAME     on total failure: change the question, do not repeat
+7. CONSOLIDATE on green: store question + answer + approach as durable memory
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+from consolidation import Consolidator
+from memory import QEntry, QuestionMemory, make_canonical
+from reframe import ReframeOperator
+from retrieval import Retriever
+from verifier import VerifyResult, Verifier
+
+
+@dataclass
+class LoopResult:
+    task: str
+    question: str
+    canonical: str
+    hypothesis: str
+    answer: str
+    approach: list[str]
+    status: str  # confirmed | rejected | untested
+    n_attempts: int
+    reframed: bool
+    verify_result: VerifyResult | None = None
+    from_memory: bool = False
+    latency_s: float = 0.0
+
+
+class Orchestrator:
+    def __init__(
+        self,
+        data_dir: str | Path = "data",
+        workspace: str | Path = ".",
+        max_corrections: int = 3,
+        max_reframes: int = 2,
+        verify_memory_hits: bool = False,
+        use_embeddings: bool = True,
+        reasoner: Callable[[str, dict], dict[str, Any]] | None = None,
+        escalate_reasoner: Callable[[str, dict], dict[str, Any]] | None = None,
+        target_file: str | Path | None = None,
+        esc_max_corrections: int = 2,
+    ):
+        self.data_dir = Path(data_dir)
+        self.workspace = Path(workspace).resolve()
+        self.target_file = Path(target_file).resolve() if target_file else None
+        self.esc_max_corrections = esc_max_corrections
+        self.max_corrections = max_corrections
+        self.max_reframes = max_reframes
+        self.verify_memory_hits = verify_memory_hits
+
+        self.memory = QuestionMemory(data_dir)
+        self.retriever = Retriever(self.memory, use_embeddings=use_embeddings)
+        self.verifier = Verifier(cwd=self.workspace)
+        self.reframer = ReframeOperator()
+        self.consolidator = Consolidator(self.memory, embedder=self.retriever.embedder)
+
+        self.reasoner = reasoner or self._default_reasoner
+        self.escalate_reasoner = escalate_reasoner
+        self.history: list[LoopResult] = []
+
+    # ---------------------------------------------------------------- main loop
+
+    def solve(self, task: str) -> LoopResult:
+        t0 = time.time()
+        print(f"[orchestrator] task: {task}")
+
+        # 1. QUESTION & initial context
+        context = self._build_context(task)
+        gen = self.reasoner(task, context)
+        question = gen["question"]
+        hypothesis = gen.get("hypothesis", "")
+        answer = gen.get("answer", "")
+        approach = gen.get("approach", [])
+        tests = gen.get("tests", [])
+        canonical = make_canonical(question)
+
+        print(f"[orchestrator] question: {question}")
+        print(f"[orchestrator] canonical: {canonical}")
+
+        # 3. RETRIEVAL — seen before?
+        cached = self.retriever.best(question)
+        if cached is not None and cached.status == "confirmed":
+            print(f"[orchestrator] memory hit: {cached.id} (n_confirmed={cached.n_confirmed})")
+            if not self.verify_memory_hits:
+                res = LoopResult(
+                    task=task,
+                    question=cached.question,
+                    canonical=cached.canonical,
+                    hypothesis=cached.hypothesis,
+                    answer=cached.answer,
+                    approach=cached.approach,
+                    status="confirmed",
+                    n_attempts=0,
+                    reframed=False,
+                    verify_result=None,
+                    from_memory=True,
+                    latency_s=round(time.time() - t0, 3),
+                )
+                self.history.append(res)
+                return res
+
+            # Proof Thesis (CONCEPT_LONG §5 step 4): a memory hit is a hypothesis,
+            # not a fact. Write the stored artifact and verify it against reality.
+            if cached.code and tests:
+                self._write_code(cached.code)
+                vr = self._run_tests(tests)
+            else:
+                # No stored artifact: let the reasoner regenerate from memory, then test.
+                gen = self.reasoner(task, {**context, "memory_hits": [{
+                    "question": cached.question,
+                    "hypothesis": cached.hypothesis,
+                    "answer": cached.answer,
+                    "approach": cached.approach,
+                    "status": cached.status,
+                }]})
+                vr = self._run_tests(gen.get("tests", tests))
+            if vr.ok:
+                self.memory.confirm(cached.id, n=1)
+                self._capture_code(cached.id)
+                self.retriever.refresh()
+                res = LoopResult(
+                    task=task,
+                    question=cached.question,
+                    canonical=cached.canonical,
+                    hypothesis=cached.hypothesis,
+                    answer=cached.answer,
+                    approach=cached.approach,
+                    status="confirmed",
+                    n_attempts=1,
+                    reframed=False,
+                    verify_result=vr,
+                    from_memory=True,
+                    latency_s=round(time.time() - t0, 3),
+                )
+                self.history.append(res)
+                return res
+            else:
+                print(f"[orchestrator] memory hit failed verification -> burdening {cached.id}")
+                self.memory.reject(cached.id, n=1)
+                self.retriever.refresh()
+
+        # 2+4+5. HYPOTHESIS → TEST → CORRECT loop
+        n_corrections = 0
+        n_reframes = 0
+        current_question = question
+        current_hypothesis = hypothesis
+        current_answer = answer
+        current_approach = approach
+        current_tests = tests
+        verify_result: VerifyResult | None = None
+
+        while True:
+            # 4. TEST
+            print(f"[orchestrator] verifying (attempt {n_corrections + 1})...")
+            verify_result = self._run_tests(current_tests)
+            print(
+                f"[orchestrator] verify: {'GREEN' if verify_result.ok else 'RED'} "
+                f"({verify_result.passed}/{verify_result.total} passed)"
+            )
+
+            if verify_result.ok:
+                # 7. CONSOLIDATE — store as durable memory
+                entry = QEntry(
+                    id=f"q_{int(time.time() * 1000)}",
+                    question=current_question,
+                    canonical=make_canonical(current_question),
+                    hypothesis=current_hypothesis,
+                    answer=current_answer,
+                    approach=current_approach,
+                    tests=current_tests,
+                    verifier=current_tests[0] if current_tests else "",
+                    status="confirmed",
+                    n_confirmed=1,
+                    source="loop",
+                )
+                entry.canonical = self.consolidator.assign_canonical(entry)
+                self.memory.add(entry)
+                self._capture_code(entry.id)
+                self.retriever.refresh()
+                self.consolidator.run()
+
+                print(f"[orchestrator] CONFIRMED: {entry.id}")
+                res = LoopResult(
+                    task=task,
+                    question=current_question,
+                    canonical=entry.canonical,
+                    hypothesis=current_hypothesis,
+                    answer=current_answer,
+                    approach=current_approach,
+                    status="confirmed",
+                    n_attempts=n_corrections + 1,
+                    reframed=n_reframes > 0,
+                    verify_result=verify_result,
+                    latency_s=round(time.time() - t0, 3),
+                )
+                self.history.append(res)
+                return res
+
+            # RED — try to correct
+            n_corrections += 1
+            if n_corrections < self.max_corrections:
+                print(f"[orchestrator] correcting ({n_corrections}/{self.max_corrections})...")
+                gen = self.reasoner(
+                    task,
+                    {
+                        "question": current_question,
+                        "hypothesis": current_hypothesis,
+                        "error": verify_result.output,
+                        "previous_attempts": n_corrections,
+                        "negatives": self.memory.negatives_for(current_question),
+                    },
+                )
+                current_hypothesis = gen.get("hypothesis", current_hypothesis)
+                current_answer = gen.get("answer", current_answer)
+                current_approach = gen.get("approach", current_approach)
+                current_tests = gen.get("tests", current_tests)
+                continue
+
+            # Max corrections reached — try reframe
+            if n_reframes < self.max_reframes:
+                print(f"[orchestrator] stuck after {n_corrections} corrections -> reframing")
+                plan = self.reframer.reframe(
+                    question=current_question,
+                    hypothesis=current_hypothesis,
+                    failure_reason=verify_result.output,
+                    memory=self.memory,
+                )
+                print(f"[orchestrator] reframe axis: {plan.axis}")
+                print(f"[orchestrator] new question: {plan.new_question}")
+
+                current_question = plan.new_question
+                n_corrections = 0
+                n_reframes += 1
+                # Ask reasoner with the reframed question + negative archive
+                gen = self.reasoner(
+                    task,
+                    {
+                        "question": current_question,
+                        "reframed_from": plan.axis,
+                        "error": verify_result.output,
+                        "negatives": self.memory.negatives_for(plan.new_question)
+                        + self.memory.negatives_for(question),
+                    },
+                )
+                current_hypothesis = gen.get("hypothesis", "")
+                current_answer = gen.get("answer", "")
+                current_approach = gen.get("approach", [])
+                current_tests = gen.get("tests", current_tests)
+                continue
+
+            # Total failure on primary reasoner -> try escalation if configured
+            if self.escalate_reasoner is not None:
+                print("[orchestrator] escalating to specialist/teacher model...")
+                esc_q = current_question
+                esc_hyp = current_hypothesis
+                esc_answer = current_answer
+                esc_approach = current_approach
+                esc_tests = current_tests
+                esc_vr: VerifyResult | None = None
+                esc_err = verify_result.output if verify_result else ""
+                # The teacher gets the same learning loop, with a stronger prior
+                # (deterministic low temperature), plus error feedback after RED.
+                for esc_attempt in range(self.esc_max_corrections):
+                    esc_gen = self.escalate_reasoner(
+                        task,
+                        {
+                            "question": esc_q if esc_attempt == 0 else esc_gen.get("question", esc_q),
+                            "hypothesis": esc_hyp,
+                            "error": esc_err,
+                            "negatives": self.memory.negatives_for(esc_q)
+                            + self.memory.negatives_for(question),
+                        },
+                    )
+                    esc_tests = esc_gen.get("tests", current_tests)
+                    esc_vr = self._run_tests(esc_tests)
+                    print(
+                        f"[orchestrator] escalated verify ({esc_attempt + 1}): "
+                        f"{'GREEN' if esc_vr.ok else 'RED'} "
+                        f"({esc_vr.passed}/{esc_vr.total} passed)"
+                    )
+                    if esc_vr.ok:
+                        break
+                    esc_err = esc_vr.output
+                    esc_q = esc_gen.get("question", esc_q)
+                    esc_hyp = esc_gen.get("hypothesis", esc_hyp)
+                    esc_answer = esc_gen.get("answer", esc_answer)
+                    esc_approach = esc_gen.get("approach", esc_approach)
+                if esc_vr is not None and esc_vr.ok:
+                    esc_q = esc_gen.get("question", current_question)
+                    entry = QEntry(
+                        id=f"q_{int(time.time() * 1000)}",
+                        question=esc_q,
+                        canonical=make_canonical(esc_q),
+                        hypothesis=esc_gen.get("hypothesis", ""),
+                        answer=esc_gen.get("answer", ""),
+                        approach=esc_gen.get("approach", []),
+                        tests=esc_tests,
+                        verifier=esc_tests[0] if esc_tests else "",
+                        status="confirmed",
+                        n_confirmed=1,
+                        source="escalated",
+                    )
+                    entry.canonical = self.consolidator.assign_canonical(entry)
+                    self.memory.add(entry)
+                    self._capture_code(entry.id)
+                    self.retriever.refresh()
+                    self.consolidator.run()
+                    print(f"[orchestrator] CONFIRMED via escalation: {entry.id}")
+                    res = LoopResult(
+                        task=task,
+                        question=esc_q,
+                        canonical=entry.canonical,
+                        hypothesis=entry.hypothesis,
+                        answer=entry.answer,
+                        approach=entry.approach,
+                        status="confirmed",
+                        n_attempts=n_corrections + 1,
+                        reframed=n_reframes > 0,
+                        verify_result=esc_vr,
+                        latency_s=round(time.time() - t0, 3),
+                    )
+                    self.history.append(res)
+                    return res
+
+            # Total failure — store as rejected
+            print(
+                f"[orchestrator] REJECTED: could not solve after "
+                f"{n_corrections} corrections + {n_reframes} reframes"
+            )
+            entry = QEntry(
+                id=f"q_{int(time.time() * 1000)}",
+                question=current_question,
+                canonical=make_canonical(current_question),
+                hypothesis=current_hypothesis,
+                answer=current_answer,
+                approach=current_approach,
+                tests=current_tests,
+                status="rejected",
+                n_rejected=1,
+                source="loop",
+            )
+            entry.canonical = self.consolidator.assign_canonical(entry)
+            self.memory.add(entry)
+            self.memory.add_negative(
+                question=current_question,
+                hypothesis=current_hypothesis,
+                reason=verify_result.output if verify_result else "unknown",
+                parent_id=None,
+            )
+            self.retriever.refresh()
+
+            res = LoopResult(
+                task=task,
+                question=current_question,
+                canonical=entry.canonical,
+                hypothesis=current_hypothesis,
+                answer=current_answer,
+                approach=current_approach,
+                status="rejected",
+                n_attempts=n_corrections + 1,
+                reframed=n_reframes > 0,
+                verify_result=verify_result,
+                latency_s=round(time.time() - t0, 3),
+            )
+            self.history.append(res)
+            return res
+
+    # ---------------------------------------------------------------- helpers
+
+    def _write_code(self, code: str) -> None:
+        """Write a stored verified artifact to the target file."""
+        if not code or not self.target_file:
+            return
+        self.target_file.write_text(code, encoding="utf-8")
+
+    def _capture_code(self, entry_id: str | None = None) -> None:
+        """Store the current target file as the verified artifact payload."""
+        if not self.target_file or not self.target_file.exists():
+            return
+        try:
+            code = self.target_file.read_text(encoding="utf-8")
+        except OSError:
+            return
+        if entry_id is not None:
+            entry = self.memory.get(entry_id)
+            if entry is not None:
+                entry.code = code
+                self.memory._rewrite()
+
+    def _run_tests(self, tests: list[str]) -> VerifyResult:
+        if not tests:
+            return VerifyResult(
+                ok=False, passed=0, failed=0, total=0,
+                output="no tests provided",
+                command="", duration=0.0, returncode=-2,
+            )
+        cmd = " && ".join(tests)
+        return self.verifier.run(cmd)
+
+    def _build_context(self, task: str) -> dict[str, Any]:
+        candidates = self.retriever.retrieve(task, top_k=3)
+        negatives = self.memory.negatives_for(task)
+        return {
+            "task": task,
+            "memory_hits": [
+                {
+                    "question": e.question,
+                    "hypothesis": e.hypothesis,
+                    "answer": e.answer,
+                    "approach": e.approach,
+                    "status": e.status,
+                    "n_confirmed": e.n_confirmed,
+                }
+                for e in candidates
+            ],
+            "negatives": negatives,
+        }
+
+    def _default_reasoner(
+        self, task: str, context: dict[str, Any]
+    ) -> dict[str, Any]:
+        return {
+            "question": f"How do I implement: {task}?",
+            "hypothesis": "Implement the function directly and test it.",
+            "answer": "See approach.",
+            "approach": [
+                "1. Write the implementation",
+                "2. Run the tests",
+                "3. Fix failures until green",
+            ],
+            "tests": ["python3 -m unittest -v"],
+        }
+
+    def stats(self) -> dict[str, Any]:
+        confirmed = sum(1 for r in self.history if r.status == "confirmed")
+        pass_at_1 = sum(
+            1 for r in self.history if r.status == "confirmed" and r.n_attempts <= 1
+        )
+        reframed = sum(1 for r in self.history if r.reframed)
+        hits = sum(1 for r in self.history if r.from_memory)
+        n = len(self.history)
+        return {
+            "memory": self.memory.stats(),
+            "loops_run": n,
+            "pass_rate": round(confirmed / n, 3) if n else 0.0,
+            "pass_at_1": round(pass_at_1 / n, 3) if n else 0.0,
+            "reframe_rate": round(reframed / n, 3) if n else 0.0,
+            "memory_hit_rate": round(hits / n, 3) if n else 0.0,
+        }
+
+
+def save_result(result: LoopResult, path: str | Path = "data/results.jsonl") -> None:
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    record = asdict(result)
+    if result.verify_result is not None:
+        record["verify_result"] = result.verify_result.to_dict()
+    with p.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")

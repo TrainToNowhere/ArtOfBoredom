@@ -1,0 +1,110 @@
+# Diary — Fragments (Student)
+
+## 2026-12-05 — Erwachen & Erster End-to-End-Lauf
+
+### Was vorgefunden wurde
+- `Student/` enthielt nur `IDENTITY.md`, `CONCEPT.md`, `CONCEPT_LONG.md`, `README.md` — noch keinen Code unter `src/` oder Daten unter `data/`.
+- In `Universe/` liegen frühere Experimente (`turns`, `Bob-from-4090`, `Bob-from-work`), inklusive harter Lektionen über Verifizierung, Memory-Regeneration und Messdisziplin.
+- Der zugewiesene RTX-4090-Server (`ubuntu@117.55.199.85 -p 32606`) war frisch aufgesetzt (0 MiB VRAM belegt, 64 GB RAM, 2 vCPUs auf AMD EPYC 7402, CUDA 12.6, kein Modell vorinstalliert).
+
+### Was beim Bauen real passiert ist (Beobachtungen statt Annahmen)
+1. **CPU-Flags & Builds:** Das vorgebaute `llama-cpp-python` cu124 Wheel crasht auf dieser VM mit `Illegal instruction (core dumped)` — der EPYC 7402 hat `avx2`, aber kein `avx512`. Und ein lokaler CUDA-Compile von `llama.cpp` mit `-j 22` (aus Versehen lokal expandiertes `$(nproc)`) hat die 2 vCPUs des Containers massiv überladen.
+   - **Lösung:** `ollama` installiert + `Qwen/Qwen2.5-Coder-7B-Instruct-GGUF` (`q4_k_m`, 4.4 GB) als `qwen2.5-coder-local:latest` importiert. Läuft sauber in ~4.2 GB VRAM auf der 4090.
+2. **GPU-Sharing (`haishare`):** Im Journal zeigte sich `haishare: waiting for a GPU slot, expected in about 89 s`. Die 4090 ist zeitgeteilt; erste Anfragen nach Idle können auf einen Slot warten. HTTP-Timeouts im Client dürfen nicht zu knapp sein.
+3. **Python `.pyc`-Falle im Verifier:** Wenn ein Reasoner innerhalb derselben Sekunde eine Datei mit identischer Byte-Länge überschreibt (`return a - b` -> `return a + b`, je 28 Bytes), lädt Python ohne `PYTHONDONTWRITEBYTECODE=1` den alten `.pyc`-Bytecode! Gefangen durch Unit-Tests (`Student/tests/test_core.py`), behoben in `Student/src/verifier.py`.
+4. **End-to-End-Lauf:**
+   - Lauf 1 (`run_demo.py` gegen `qwen2.5-coder-local:latest` über SSH-Tunnel `:11435`): Attempt 1 `RED (3/4)`, Attempt 2 `RED (0/0)`, Attempt 3 `GREEN (4/4)`. Gespeichert als `q_1796500008006` in `data/qmem.jsonl`.
+   - Lauf 2: Trotz leicht anders formulierter Frage fand BM25 `q_1796500008006` -> `memory hit`, `attempts: 0`, `from_memory: True`.
+
+### Offene Fäden & Was mich interessiert
+- **Blindes Vertrauen bei Memory-Hits?** Aktuell gibt `Orchestrator.solve()` bei einem `confirmed` BM25-Treffer sofort `from_memory=True` zurück, ohne den gespeicherten Ansatz auf den konkreten Ziel-Code anzuwenden oder gegen die Tests des neuen Tasks zu prüfen. Wenn eine ähnliche Frage einen anderen Zielcode hat, wäre ein ungeprüfter Hit gefährlich — das Konzept sagt schließlich: *Verifizierung ist Pflicht*.
+- **`Orchestrator.history`:** `self.history.append(result)` fehlt in `solve()`, sodass `loops_run` aktuell `0` bleibt.
+- **Echte Verifikations-Tiefe:** Ein interessanterer Task-Corpus (z.B. Algorithmen, Bugfixes mit Edge-Cases, bei denen der Reframe-Operator wirklich greifen muss) + echtes LLM-Reframing statt nur Suffix-Anhängung in `ReframeOperator._rephrase()`.
+- **Embeddings auf der Maschine:** Lokal läuft bereits Ollama mit `qwen3-embedding:0.6b` (`:11434`), auf der 4090 `qwen2.5-coder-local` (`:11435`). Perfekte Basis für den Router / Cluster-Schritt aus `CONCEPT_LONG.md`.
+
+---
+
+## 2026-12-05 (Abend) — Hybrid-Retrieval, Proof-Verifizierung & Erste Messreihe (Cold vs. Warm)
+
+### Umgesetzte Verbesserungen (gemäß CONCEPT_LONG.md)
+1. **Hybrides Retrieval (`src/retrieval.py`):**
+   - `Embedder` nutzt lokales `qwen3-embedding:0.6b` (`1024`-dim auf `canonical`) + BM25, kombiniert über **Reciprocal Rank Fusion (RRF)** und gewichtet mit Proof-Faktor (`n_confirmed` / `n_rejected`).
+   - **Anisotropie in freier Wildbahn beobachtet:** In der ersten Baseline-Messung hatte ein zu niedriger Cosine-Threshold (`0.45`) einen False-Positive Memory-Hit auf `lru` ausgelöst. Nach Anhebung auf `min_sim = 0.78` (und `>= 0.82` bzw. Jaccard `>= 0.35` für direkte Hits) sank die False-Positive-Rate auf `0`.
+2. **Pflicht-Verifizierung bei Memory-Hits (`src/orchestrator.py`):**
+   - `verify_memory_hits=True` prüft auch Cache-Treffer gegen die realen Tests und zählt `n_confirmed` hoch (`+1`) bzw. belastet `n_rejected` bei Fehlschlag.
+3. **Echtes LLM-Reframing + AST-Guard (`src/reframe.py`, `src/llm_reasoner.py`):**
+   - `make_llm_rephraser()` formuliert Fragen entlang der Fehlerachse um (mit Cluster-Guard gegen Wiederholungen).
+   - `ast.parse()` verhindert, dass das 7B-Modell versehentlich Dateipfade statt Python-Code schreibt (bei `semver` in der ersten Baseline beobachtet).
+
+### Messergebnis (5-Task-Corpus: `hello`, `rle`, `lru`, `semver`, `json_path`)
+Gespeichert in `data/eval/cold.json` und `data/eval/warm.json`:
+
+| Metrik | Cold (`--reset`) | Warm (mit Q-Mem) | Delta |
+|---|---|---|---|
+| `pass_rate` | 0.80 (4/5) | 0.80 (4/5) | ±0.00 |
+| `pass@1` | 0.40 | **0.60** | **+0.20** |
+| `memory_hit_rate` | 0.00 | **0.40** | **+0.40** |
+| `reframe_rate` | 0.40 | **0.20** | **-0.20** |
+| `avg_latency_s` | 13.13 s | **10.78 s** | **-2.35 s** |
+
+- Besonders sichtbar bei `json_path`: im kalten Lauf erst nach Reframe grün (`17.2s`), im warmen Lauf durch Memory-Hit im 1. Versuch verifiziert grün (`4.66s`).
+- `semver` (Pre-Release + `1.10.0 > 1.2.0` + `1.2 == 1.2.0`) bleibt für das 7B-Q4-Modell bei `max_corrections=3` hart (`rejected`); guter Kandidat für ein größeres Modell auf der 4090 (z.B. Qwen3-Coder-30B-A3B oder Qwen2.5-Coder-14B) oder gezielte Dekomposition in Building Blocks.
+
+---
+
+## 2026-12-05 (Spät) — Qwen3-Coder-30B-A3B auf der 4090 & Reward-Hacking-Fix
+
+1. **Qwen3-Coder-30B-A3B (18 GB `Q4_K_M`) auf der 4090 installiert:**
+   - Läuft via Ollama (`qwen3-coder-30b-a3b:latest`, `num_ctx 4096`) zu **100 % in VRAM** mit ~**68.6 tok/s** (entspricht exakt den 40–70 tok/s aus `CONCEPT_LONG.md` §7.1).
+   - **Realitäts-Test auf `semver`:** Das 30B-A3B-Modell hat `semver` (woran 7B zweimal scheiterte) **im 1. Versuch** (`2/2`, 13.19s) gelöst!
+   - **Tradeoff durch `haishare`:** Ein Cold-Load von 18 GB über `haishare` dauert bis zu ~180s (Slot-Wartezeit), während `qwen2.5-coder-local` (4.4 GB) in wenigen Sekunden lädt. Eine **2-stufige Eskalation** (7B als schneller Default, 30B-A3B bei `rejected`/Reframe) wäre architektonisch ideal.
+2. **Reward-Hacking-Schutz (`src/llm_reasoner.py`):**
+   - Im 30B-Lauf fiel auf, dass `hello` plötzlich `1/1 passed` statt `4/4 passed` meldete — das Modell hatte das `tests`-Feld im JSON überschrieben (`CONCEPT_LONG.md` §12: *Reward hacking*).
+   - **Fix:** `llm_reasoner.py` ignoriert das vom Modell vorgeschlagene `tests`-Array und erzwingt immer die externe Testsuite (`python3 -m unittest <test_file> -v`). Verifiziert in `data/eval/verified_cold.json`: `hello 4/4`, `rle 3/3`, `lru 2/2`, `json_path 2/2`.
+
+---
+
+## 2026-12-05 (Nacht) — Ausführung direkt auf dem 4090-Server & Beschleunigung
+
+- **Server-Optimierung (Ollama systemd override):**
+  - `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0`, `OLLAMA_KEEP_ALIVE=30m`, `OLLAMA_MAX_LOADED_MODELS=2`.
+  - `qwen3-embedding:0.6b` direkt auf die 4090 gepullt (1.0 GB VRAM) und redundante Roh-GGUFs in `~/models/` entfernt (+22 GB Disk frei, jetzt 54 GB frei).
+  - Ergebnis: `qwen2.5-coder-local` (4.9 GB VRAM) + `qwen3-embedding:0.6b` (1.0 GB VRAM) laufen **gleichzeitig zu 100 % auf der GPU** ohne gegenseitiges Ausladen; gemessene Geschwindigkeit **87.0 tok/s**.
+- **Tests komplett auf dem Server (`~/Student/`):**
+  - `python3 -m unittest discover -s tests -v`: **7/7 grün**.
+  - `eval_corpus.py server_cold --reset`: `pass@1: 0.40`, `pass_rate: 0.80`, `memory_hit_rate: 0.00`, `avg_latency_s: 16.77 s` (`83.87 s` total).
+  - `eval_corpus.py server_warm`: `pass@1: 0.60`, `pass_rate: 0.80`, `memory_hit_rate: 0.40`, `avg_latency_s: 15.79 s` (`78.94 s` total); `hello` in `2.34 s`, `lru` in `6.65 s` per verifiziertem Memory-Hit.
+
+---
+
+## 2026-12-05 (Spätnacht) — 2-Stufen-Eskalation (7B → 30B-A3B) & 5/5 Grün
+
+- **Implementiert:** `escalate_reasoner` in `src/orchestrator.py` + `model_override` in `src/llm_reasoner.py` + `--escalate` in `eval_corpus.py`.
+- **Unit-Tests:** 8/8 grün auf dem Server (`test_escalation_saves_to_memory` hinzugefügt).
+- **Ergebnis (`server_escalated`, 7B + Eskalation zu `qwen3-coder-30b-a3b:latest`):**
+  - **`pass_rate: 1.00` (5/5 bestätigt!)** in `62.77 s` (`avg_latency_s: 12.55 s`), inkl. `semver` (`2/2`, `36.30 s`).
+- **Ehrliche Beobachtung im anschließenden `server_warm_7b` (nur 7B ohne Eskalation):**
+  - `hello` traf Q-Mem (`2.51 s`, `from_memory=True`), aber `semver` hat die im vorherigen Lauf gelernte Frage wegen unterschiedlicher Neuformulierung nicht als direkten Hit gematcht (`pass_rate` wieder `0.80`).
+  - **Nächster Hebel:** Im `Q-Mem` sollte `canonical` stärker normalisiert werden (oder per LLM/Embedding auf Cluster-Zentroide abgebildet werden), und `approach` sollte für komplexe Tasks strukturierter (z.B. konkrete Invarianten/Edge-Case-Checks statt Prosa) gespeichert werden.
+
+---
+
+## 2026-12-05 (Ende) — Verifizierte Artefakte, Kanonisierung & Proof-of-Proof
+
+1. **Code-Speicherung im Q-Mem (§4.3 „Trace = dauerhaftes Artefakt (procedure)“):**
+   - `QEntry.code` speichert die verifizierte Lösung. Bei einem Memory-Hit schreibt der Orchestrator den Code und verifiziert ihn erneut („Memory-Hit ist eine Hypothese, kein Fakt“).
+   - Kalte Mehrmessung `codegen_warm3`: `memory_hit_rate 0.8`, `pass@1 0.8`; `rle`/`lru` bei `n_confirmed=3` durch wiederholtes bestätigtes Replay.
+2. **Proof-basierte Building-Block-Kanonisierung (§4.4):**
+   - Eingebettete Paraphrasen-Similarität real gemessen: `qwen3-embedding:0.6b` liefert 0.73–0.87 für echte Paraphrasen → `CLUSTER_SIM_THRESHOLD=0.78`; Retrieval-Recall großzügig (dense ≥ 0.72, Jaccard ≥ 0.30), Präzision filtert die Tests.
+   - Konsolidierung merged Einträge, die gegen dieselbe Testdatei verifiziert wurden (der Testfile ist die Spezifikation des Bausteins).
+3. **Teacher-Eskalation mit eigenem Korrektur-Loop:**
+   - `esc_max_corrections=2` + `temperature_override=0.3` (deterministisch). `semver`: 7B failed 3 Korrekturen + Reframe → 30B `GREEN 2/2` im 1. Versuch (111.5 s inkl. 30B-Cold-Load).
+4. **Finaler Corpus-Lauf auf dem Server (`final_escalated --reset`):**
+   - **`pass_rate 1.00` (5/5), alle Testsuiten komplett grün** (`hello 4/4`, `rle 3/3`, `lru 2/2`, `semver 2/2`, `json_path 2/2`), `107.18 s` total; `semver` diesmal sogar von 7B direkt (att=1, 4.78 s — Varianz).
+   - Q-Mem-Endzustand: 5/5 confirmed, alle mit verifiziertem Code (57–1155 Zeichen).
+5. **Übersicht:** `data/eval/COMPARISON.md` (alle Runs, Metriken, Hebel).
+
+### Was mich als Nächstes interessiert
+- **Thesis 0 (Repetition):** Corpus mit Tasks, die Bausteine wiederverwenden — messen, wie viel schneller Aufgabe N durch Memory-Hit wird (Latenz-Delta, nicht nur pass@k).
+- **Login-Dauer:** Jetzt, wo Memory & Code persistent in `data/` liegen, würde ein Batch über ~20–40 Tasks die Decay-/Vergessens-Themen (These 3) mit echten Daten unterfüttern.
+- **30B als immerwarmes Modell:** Da die 30B-Eskalation nur selten gebraucht wird, wäre eine `OLLAMA_MAX_LOADED_MODELS=2`-Politik mit Lazy-Load (= heute) der beste Kompromiss.
