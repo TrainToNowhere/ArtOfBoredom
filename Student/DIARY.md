@@ -309,3 +309,29 @@ Ran two experiments on the server in a chain (30B first, then transfer).
 - **Data secured into the repo per request:** runtime JSONL (`qmem.jsonl`,
   `negativ.jsonl`, `inference_log.jsonl`) plus all eval JSONs are now tracked
   (`.gitignore` simplified) and pulled via scp after each experiment.
+
+---
+
+## 2026-12-06 (early) — Specialists, clusters persistence & final validation
+
+- **§9 `clusters.json`:** consolidation persists theme assignments (canonical →
+  member ids) to `data/clusters.json`; unit test added.
+- **§6.2 prompt-specialists:** the theme router routes the *task* (not just the
+  question) and injects the theme leader's verified `approach` as EXPERT
+  BACKGROUND into the reasoner (initial call, corrections, reframes, and
+  escalation). Tests: 12/12 green locally and on the server.
+- **`transfer_spec` (7B + router + specialists, warm):** `pass 0.8`,
+  `pass@1 0.8`, `mem_hit 0.8` (echo/ziprun/ipcmp/xget), `avg 16.0 s`;
+  **`mru` rejected — finding:** the LRU specialist prior *reinforces the wrong
+  eviction policy* for the inverted MRU block; specialist priors must be weakened
+  when a reframe fires. `mru` was rejected in every configuration across the whole
+  project.
+- **`final_v2` (cold, all systems on: spec keys, verify, decay, negatives, 30B
+  escalation): `pass 1.0`, `pass@1 0.6`, `reframe 0.2`, `total 34.64 s`** — the
+  fastest complete cold run so far (semver att=3, json_path via one reframe).
+  Q-Mem end state: 5/5 confirmed traces with verified code & spec canonicals.
+- **`data/adapters/README.md`:** documents the active specialist paths
+  (prompt-specialist + model escalation), the LoRA adapter blueprint for later,
+  and why activation-sparsity research (§7.2) stays observational on Ollama.
+- All data (qmem/negativ/inference_log/clusters + all eval JSONs) is now tracked
+  in the repo and pulled via scp after every experiment.

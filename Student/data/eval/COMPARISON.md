@@ -57,3 +57,10 @@ Trade-off (per §13): the 30B substrate alone gives the best single-pass quality
 (pass@1 0.8, zero reframes) at ~6x the wall time of the 7B+escalation pipeline
 (pass 1.0 in 107 s). `mru` (MRU inversion) is the only unsolved block across all
 configurations.
+
+| `final_v2` (cold, everything on) | 7B + 30B esc. | **1.00** | 0.60 | 0.00 | 0.20 | 6.93 | **34.64** | fastest full cold run; semver att=3, json_path reframed |
+
+Specialist note: the router+prompt specialist helps normal transfer (mem_hit 0.8)
+but *hurts* `mru` (the LRU expert prior reinforces the wrong eviction policy;
+`mru` was rejected in every configuration). Specialist priors must be weakened on
+reframe.
