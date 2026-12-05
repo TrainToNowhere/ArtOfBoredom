@@ -140,3 +140,20 @@ Gespeichert in `data/eval/cold.json` und `data/eval/warm.json`:
   - Transfer-Treffer: grüne Lösung → eigener neuer Eintrag (Evidenz pro Baustein), keine Fremd-Kreditierung/Kein Burn fremder Einträge; Replay nur bei identischer Testdatei.
   - Bug gefixt: `make_llm_canonicalizer` las `TURNS_BASE_URL` nicht (Provider `custom` → None).
 - **QMem-Endzustand lokale Kopie:** 11 Einträge (9 confirmed mit Code, 1 rejected, Quellen `loop`/`transfer`/`escalated`), mehrere Kanonik-Strings geteilt → Building-Block-Cluster sichtbar.
+
+---
+
+## 2026-12-05 (Spätnacht III) — Decay (These 3) & Pflicht-Ablationen (§10)
+
+- **Decay in `src/consolidation.py` implementiert (These 3, §4.4):**
+  - `QEntry.last_used` (Touch bei Memory-Hit / Confirm / Reject); injizierbare Uhr (`now_fn`) für Testbarkeit.
+  - Vergessen: mehrfach widerlegte Einträge (`n_rejected >= 3`) **und** bestätigte Einträge mit `n_confirmed <= 1`, die `forget_days` (2.0) unbenutzt waren — „Forget (delete) after time + lack of use“.
+  - Deprioritisieren statt Löschen für unbenutzte `untested`-Einträge („Unconfirmed is not false“).
+  - **Unit-Test deterministisch grün** (`test_consolidator_decay_forgets_unused_low_proof_keeps_untested` mit festgefrorener Uhr): niedrig-bewiesener unbenutzter Eintrag wird vergessen, stark bewiesener (`n_confirmed=5`) überlebt, untested wird nur deprioritisiert. **9/9 Tests grün.**
+- **Ablations-Harness `eval_ablations.py` (CONCEPT_LONG §10 „verpflichtend, nicht optional“):**
+  - Schalter: `verify_memory_hits` (These 2), `decay` (These 3), `use_negatives` (These 4), `canonicalizer` (These 1/4.1); frisches Memory pro Konfiguration.
+  - Einzelstichproben-Lauf (kalt, 7B, 5 Tasks):
+    `full 0.8/0.6`, `no_proof 0.8/0.8`, `no_decay 0.6/0.4`, `no_negatives 1.0/0.2`, `no_speckeys 0.8/0.2` (pass/pass@1).
+  - **Ehrliche Einordnung:** n=5 pro Konfiguration, eine Stichprobe, hohe 7B-Varianz (semver flippt zwischen `rejected` und `att=1` grün) → Werte explorativ, nicht attributierbar. Korrekter nächster Schritt: Multiseed-Design (z. B. 3 Samen × 5 Konfigurationen, Mittelwerte + Std).
+  - Auffällig trotz Rauschen: `no_speckeys` hatte `pass@1 0.2` (vs full `0.6`) — der Kanonisierer hilft In-Run-Transfers; `no_negatives` erreichte `pass 1.0` aber `pass@1 0.2` (langsamer pro Task, reframe=0).
+- **Offen notiert (Tagebuch):** In-Run-Fehl-Treffer beobachtet (im `full`-Lauf traf `lru` den `rle`-Eintrag, wurde aber durch Regeneration+Tests korrekt gelöst) — Retrieval-Precision@k bleibt Thema; der Proof-Kanal (Tests) macht Fehltreffer unschädlich.

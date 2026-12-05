@@ -38,6 +38,10 @@ class QEntry:
     parent_id: str | None = None  # for reframed questions
     reframe_axis: str | "" = ""  # api | version | dtype | assumption
     code: str = ""  # verified artifact payload (durable, per CONCEPT_LONG §4.3)
+    last_used: str = field(default_factory=lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+
+    def touch(self) -> None:
+        self.last_used = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -127,6 +131,7 @@ class QuestionMemory:
             return
         entry.status = "confirmed"
         entry.n_confirmed += n
+        entry.touch()
         self._rewrite()
 
     def reject(self, qid: str, n: int = 1) -> None:
@@ -135,6 +140,7 @@ class QuestionMemory:
             return
         entry.status = "rejected"
         entry.n_rejected += n
+        entry.touch()
         self._rewrite()
 
     def mark_untested(self, qid: str) -> None:

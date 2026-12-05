@@ -1,0 +1,52 @@
+{
+  "cfg": "no_speckeys",
+  "tag": "abl",
+  "ts": "2026-12-05T22:10:14Z",
+  "pass_rate": 0.8,
+  "pass_at_1": 0.2,
+  "reframe_rate": 0.2,
+  "avg_latency_s": 8.443,
+  "total_time_s": 42.22,
+  "tasks": [
+    {
+      "name": "hello",
+      "status": "confirmed",
+      "n_attempts": 2,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 2.987
+    },
+    {
+      "name": "rle",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 3.174
+    },
+    {
+      "name": "lru",
+      "status": "confirmed",
+      "n_attempts": 2,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 10.978
+    },
+    {
+      "name": "semver",
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 20.12
+    },
+    {
+      "name": "json_path",
+      "status": "confirmed",
+      "n_attempts": 2,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 4.956
+    }
+  ]
+}

@@ -143,6 +143,32 @@ class TestReframeAndConsolidation(unittest.TestCase):
             self.assertIsNotNone(mem.get("q_untested"))
             self.assertIsNone(mem.get("q_rej"))
 
+    def test_consolidator_decay_forgets_unused_low_proof_keeps_untested(self):
+        from datetime import datetime, timedelta, timezone
+        import consolidation as cons_mod
+
+        now = datetime.now(timezone.utc)
+        old = now - timedelta(days=10)
+        old_ts = old.strftime("%Y-%m-%dT%H:%M:%SZ")
+        with tempfile.TemporaryDirectory() as tmp:
+            mem = QuestionMemory(tmp)
+            mem.add(QEntry(id="q_low", question="L?", canonical="low", hypothesis="H",
+                           status="confirmed", n_confirmed=1, last_used=old_ts))
+            mem.add(QEntry(id="q_strong", question="S?", canonical="strong", hypothesis="H",
+                           status="confirmed", n_confirmed=5, last_used=old_ts))
+            mem.add(QEntry(id="q_unused_untested", question="U?", canonical="unt", hypothesis="H",
+                           status="untested", last_used=old_ts))
+            c = cons_mod.Consolidator(mem, now_fn=lambda: now, forget_days=2.0, deprioritize_days=1.0)
+            stats = c.run()
+            # low-proof confirmed, unused > forget_days -> forgotten
+            self.assertIsNone(mem.get("q_low"))
+            # strong proof survives even when unused
+            self.assertIsNotNone(mem.get("q_strong"))
+            # untested: never deleted, but counted as deprioritized
+            self.assertIsNotNone(mem.get("q_unused_untested"))
+            self.assertEqual(stats["forgotten"], 1)
+            self.assertEqual(stats["deprioritized"], 1)
+
 
 class TestOrchestratorLoop(unittest.TestCase):
     def test_correction_then_confirm_then_memory_hit(self):

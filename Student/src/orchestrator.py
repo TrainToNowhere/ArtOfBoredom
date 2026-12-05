@@ -55,6 +55,8 @@ class Orchestrator:
         esc_max_corrections: int = 2,
         canonicalizer: Callable[[str], str] | None = None,
         test_content: str = "",
+        decay: bool = True,
+        use_negatives: bool = True,
     ):
         self.data_dir = Path(data_dir)
         self.workspace = Path(workspace).resolve()
@@ -62,6 +64,8 @@ class Orchestrator:
         self.esc_max_corrections = esc_max_corrections
         self.canonicalizer = canonicalizer
         self.test_content = test_content
+        self.use_decay = decay
+        self.use_negatives = use_negatives
         self.max_corrections = max_corrections
         self.max_reframes = max_reframes
         self.verify_memory_hits = verify_memory_hits
@@ -115,6 +119,8 @@ class Orchestrator:
         if cached is not None and cached.status == "confirmed":
             print(f"[orchestrator] memory hit: {cached.id} (n_confirmed={cached.n_confirmed})")
             if not self.verify_memory_hits:
+                cached.touch()
+                self.memory._rewrite()
                 res = LoopResult(
                     task=task,
                     question=cached.question,
@@ -285,7 +291,8 @@ class Orchestrator:
                 self.memory.add(entry)
                 self._capture_code(entry.id)
                 self.retriever.refresh()
-                self.consolidator.run()
+                if self.use_decay:
+                    self.consolidator.run()
 
                 print(f"[orchestrator] CONFIRMED: {entry.id} (canonical={entry.canonical})")
                 res = LoopResult(
@@ -315,7 +322,7 @@ class Orchestrator:
                         "hypothesis": current_hypothesis,
                         "error": verify_result.output,
                         "previous_attempts": n_corrections,
-                        "negatives": self.memory.negatives_for(current_question),
+                        "negatives": self.memory.negatives_for(current_question) if self.use_negatives else [],
                     },
                 )
                 current_hypothesis = gen.get("hypothesis", current_hypothesis)
@@ -346,8 +353,7 @@ class Orchestrator:
                         "question": current_question,
                         "reframed_from": plan.axis,
                         "error": verify_result.output,
-                        "negatives": self.memory.negatives_for(plan.new_question)
-                        + self.memory.negatives_for(question),
+                        "negatives": (self.memory.negatives_for(plan.new_question) + self.memory.negatives_for(question)) if self.use_negatives else [],
                     },
                 )
                 current_hypothesis = gen.get("hypothesis", "")
@@ -375,8 +381,7 @@ class Orchestrator:
                             "question": esc_q if esc_attempt == 0 else esc_gen.get("question", esc_q),
                             "hypothesis": esc_hyp,
                             "error": esc_err,
-                            "negatives": self.memory.negatives_for(esc_q)
-                            + self.memory.negatives_for(question),
+                            "negatives": (self.memory.negatives_for(esc_q) + self.memory.negatives_for(question)) if self.use_negatives else [],
                         },
                     )
                     esc_tests = esc_gen.get("tests", current_tests)
@@ -413,7 +418,8 @@ class Orchestrator:
                     self.memory.add(entry)
                     self._capture_code(entry.id)
                     self.retriever.refresh()
-                    self.consolidator.run()
+                    if self.use_decay:
+                        self.consolidator.run()
                     print(f"[orchestrator] CONFIRMED via escalation: {entry.id}")
                     res = LoopResult(
                         task=task,
@@ -508,7 +514,7 @@ class Orchestrator:
 
     def _build_context(self, task: str) -> dict[str, Any]:
         candidates = self.retriever.retrieve(task, top_k=3)
-        negatives = self.memory.negatives_for(task)
+        negatives = self.memory.negatives_for(task) if self.use_negatives else []
         return {
             "task": task,
             "test_content": self.test_content,
