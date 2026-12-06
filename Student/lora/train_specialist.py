@@ -46,6 +46,10 @@ def main() -> None:
     ap.add_argument("--out", default=str(ROOT / "data" / "adapters" / "coder-r8"))
     ap.add_argument("--dataset", default="",
                     help="dir with train.jsonl/dev.jsonl from lora/build_dataset.py")
+    ap.add_argument("--no-quantize", action="store_true",
+                    help="load the base in bf16 instead of 4-bit. Needed for MoE bases: bnb"
+                         " 4-bit does NOT quantize the routed experts, so the model stays ~60 GB"
+                         " and prepare_model_for_kbit_training's fp32 upcast OOMs (T7 finding)")
     ap.add_argument("--targets", default="",
                     help="comma list of LoRA target modules; default: attention-only on a"
                          " MoE base, full MLP set on a dense base (CONCEPT_LONG §6.3)")
@@ -97,13 +101,25 @@ def main() -> None:
     from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
     from datasets import Dataset
 
-    bnb = BitsAndBytesConfig(
-        load_in_4bit=True, bnb_4bit_use_double_quant=True,
-        bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16)
-    model = AutoModelForCausalLM.from_pretrained(
-        args.base, quantization_config=bnb, device_map="auto",
-        torch_dtype=torch.bfloat16, attn_implementation="sdpa")
-    model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
+    if args.no_quantize:
+        # bf16 base, no bnb. For MoE bases bnb leaves the routed experts in bf16
+        # (~60 GB) and the fp32 upcast of prepare_model_for_kbit_training OOMs.
+        model = AutoModelForCausalLM.from_pretrained(
+            args.base, device_map="auto", torch_dtype=torch.bfloat16,
+            attn_implementation="sdpa")
+        try:
+            model.gradient_checkpointing_enable()
+            model.enable_input_require_grads()
+        except Exception:  # noqa: BLE001
+            pass
+    else:
+        bnb = BitsAndBytesConfig(
+            load_in_4bit=True, bnb_4bit_use_double_quant=True,
+            bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16)
+        model = AutoModelForCausalLM.from_pretrained(
+            args.base, quantization_config=bnb, device_map="auto",
+            torch_dtype=torch.bfloat16, attn_implementation="sdpa")
+        model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
     tokenizer = AutoTokenizer.from_pretrained(args.base, trust_remote_code=True)
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token

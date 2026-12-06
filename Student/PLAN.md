@@ -64,3 +64,7 @@ repo change (+ tests). Lanes run in parallel.
 - 2026-12-06 — **T9 done**: expert packing analysis (`tools/moe_analyze.py`) →
   `data/expert_core.json` (6 consensus experts; semver 17 specific).
 - 2026-12-06 — **T10 done**: `logs/activations.jsonl` emitted by the T8 probe.
+
+- 2026-12-06 — **T7 finding**: bnb-4bit does not quantize MoE experts (59.7 GB bf16
+  footprint) and `prepare_model_for_kbit_training` OOMs on the fp32 upcast. Added
+  `--no-quantize` (bf16 MoE + attention-only LoRA); T7b retry running.

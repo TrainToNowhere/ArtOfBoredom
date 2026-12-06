@@ -640,6 +640,17 @@ Deterministic, and one hit more than the LLM-canonicalizer scale run (0.778).
   now end-to-end: `serve_adapter.py` + `model_router.py` + colibri canonicalizer.
 
 
+### 7j. MoE specialist (T7): bnb does NOT quantize the experts -> `--no-quantize`
+First T7 attempt OOM'd. `BitsAndBytesConfig` 4-bit quantized only the attention
+(`q_proj` -> `Linear4bit`) while the **Qwen3MoE routed experts stayed bf16**:
+`model.get_memory_footprint()` = **59.7 GB**, not ~17 GB. Then
+`prepare_model_for_kbit_training` upcasts the model's bf16 params to fp32, doubling
+that -> CUDA OOM at 81/91 GB. (The haishare vGPU reports 91.47 GB usable.)
+Fix: `--no-quantize` loads the MoE base in **bf16** (no bnb) and applies LoRA to
+**attention only** (CONCEPT_LONG §6.3) with gradient checkpointing. T7b retry in
+progress. Lesson: for MoE bases, verify `get_memory_footprint()` before trusting
+"4-bit".
+
 ### 7i. MoE expert profiling (T8) — `semver` is expert-distinct, easy blocks share a core
 Loaded Qwen3-Coder-30B-A3B-Instruct (57 GB) and hooked every router
 (`layers.N.mlp.gate`, top-8) over the 9 building-block specs; wrote 9
