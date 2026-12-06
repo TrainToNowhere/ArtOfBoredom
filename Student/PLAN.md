@@ -21,17 +21,17 @@ repo change (+ tests). Lanes run in parallel.
 |---|---|---|
 | T4 | **Reranker** (cross-encoder) after RRF; measure p@1 | **done — top-1 0.80 -> 1.00** |
 | T5 | **Confidence-gated verification** | deferred — contradicts §5/§12 (proof mandatory); n=4 weak |
-| T6 | Context 2-4k + measure latency | todo |
+| T6 | Context 2-4k + measure latency | **done — -26% latency, -3.7GB VRAM** |
 | T7 | **MoE substrate specialist** (§6.3) | **done (T7b) — pass 0.8, semver green** |
 | T8 | **Expert profiling of the MoE** | **done — semver expert-distinct** |
 | T9 | **Expert selection / packing** | **done — 6 consensus, semver 17 specific** |
 | T10 | **Activation logging** | **done** (`logs/activations.jsonl`) |
-| T11 | per-theme adapters + automatic hot-swap | todo |
-| T12 | **Corpus (Phase 0)** ~100 verified tasks | todo |
+| T11 | per-theme adapters + automatic hot-swap | **done — numeric adapter 0.667->1.0; multi-adapter serve** |
+| T12 | **Corpus (Phase 0)** ~100 verified tasks | **done — 65 verified pairs** |
 | T13 | Speculative decoding (0.5B draft) | attempted, tooling-blocked |
-| T14 | Expert pruning (whole experts, router importance) | todo (after T8/T9) |
+| T14 | Expert pruning (whole experts, router importance) | **done — 50% prune = +9% perplexity** |
 | T15 | train/valid/test split (+ human sample) | **done (split tool); human sample todo** |
-| T16 | Test-author specialist (independent) | todo |
+| T16 | Test-author specialist (independent) | **done — accepted 14-test suite** |
 
 ## Model-fit decision (user question)
 

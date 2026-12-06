@@ -62,6 +62,8 @@ def main() -> None:
     ap.add_argument("--per-task", type=int, default=4)
     ap.add_argument("--out", default=str(ROOT / "data" / "lora"))
     ap.add_argument("--seed-temp", type=float, default=0.8)
+    ap.add_argument("--escalate", default="",
+                    help="teacher model for red tasks (Ollama tag); raises verified yield")
     args = ap.parse_args()
 
     base_url = _env("TURNS_BASE_URL", "http://127.0.0.1:11434/v1")
@@ -94,6 +96,11 @@ def main() -> None:
             paraphrase = next((ln.strip() for ln in paraphrase if ln.strip()), spec)
             _reset(data_dir, target)
             reasoner = make_llm_reasoner(str(target), test)
+            esc = (
+                make_llm_reasoner(str(target), test, model_override=args.escalate,
+                                  temperature_override=0.3)
+                if args.escalate else None
+            )
             orch = Orchestrator(
                 data_dir=data_dir,
                 workspace=tdir,
@@ -101,6 +108,8 @@ def main() -> None:
                 max_reframes=0,
                 use_embeddings=False,
                 reasoner=reasoner,
+                escalate_reasoner=esc,
+                esc_max_corrections=2,
                 target_file=target,
                 canonicalizer=None,
                 test_content="",
