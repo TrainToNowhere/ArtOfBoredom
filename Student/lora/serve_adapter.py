@@ -27,6 +27,9 @@ from peft import PeftModel
 
 BASE_MODEL = os.environ.get("BASE_MODEL", str(Path.home() / "moe_base"))
 ADAPTER = os.environ.get("ADAPTER", "")
+# T11: multiple per-theme adapters on one base, selected per request via `model`.
+# ADAPTERS is JSON {"theme": "path", ...}; the served list also exposes "base".
+ADAPTERS = json.loads(os.environ.get("ADAPTERS", "{}"))
 SERVED_NAME = os.environ.get("SERVED_NAME", "specialist")
 PORT = int(os.environ.get("PORT", "8001"))
 
@@ -36,7 +39,13 @@ if tokenizer.pad_token_id is None:
     tokenizer.pad_token = tokenizer.eos_token
 model = AutoModelForCausalLM.from_pretrained(
     BASE_MODEL, torch_dtype=torch.bfloat16, device_map="auto", trust_remote_code=True)
-if ADAPTER:
+if ADAPTERS:
+    names = list(ADAPTERS)
+    model = PeftModel.from_pretrained(model, ADAPTERS[names[0]], adapter_name=names[0])
+    for n in names[1:]:
+        model.load_adapter(ADAPTERS[n], adapter_name=n)
+    print(f"[serve] adapters: {names} (+ 'base')", flush=True)
+elif ADAPTER:
     model = PeftModel.from_pretrained(model, ADAPTER)
     model = model.merge_and_unload()
 model.eval()
@@ -58,8 +67,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         if self.path.rstrip("/").endswith("/v1/models"):
+            ids = [SERVED_NAME] + list(ADAPTERS) + (["base"] if ADAPTERS else [])
             self._json(200, {"object": "list", "data": [
-                {"id": SERVED_NAME, "object": "model", "owned_by": "local"}]})
+                {"id": i, "object": "model", "owned_by": "local"} for i in ids]})
         else:
             self._json(404, {"error": "not found"})
 
@@ -71,6 +81,14 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(n).decode("utf-8"))
         messages = body.get("messages", [])
         max_new = int(body.get("max_tokens", 1024))
+        # T11 hot-swap: pick the per-theme adapter named by the request's `model`.
+        if ADAPTERS:
+            req_model = body.get("model", "")
+            if req_model in ADAPTERS:
+                model.set_adapter(req_model)
+                model.enable_adapter_layers()
+            else:
+                model.disable_adapter_layers()
         text = tokenizer.apply_chat_template(
             messages, tokenize=False, add_generation_prompt=True)
         ids = tokenizer(text, return_tensors="pt").to(model.device)
