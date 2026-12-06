@@ -79,6 +79,20 @@ python3 eval_ablations.py abl_seeded '' 3
 - Infra: `FRICTIONS.md` (measured bottlenecks); `haishare` slot waits came from
   our own idle model arenas → `ollama stop` before heavy GPU jobs.
 
+### 2026-12-06 — plan T1–T16 worked through (see `PLAN.md`)
+- **Retrieval:** cross-encoder reranker lifts top-1 **0.80 → 1.00** (§4.5).
+- **Perf:** context 32768→4096 = **−26 % latency, −3.7 GB VRAM**. Speculative
+  decoding acceptance 38 %, ~3.3× fewer big-model forwards (direct bench).
+- **Specialists:** per-theme (`numeric`) adapter **0.667 → 1.000**; multi-adapter
+  serving with hot-swap per request (`serve_adapter.py`, `ADAPTERS`).
+- **MoE / §7.2–§8:** router-hook profiles show **`semver` is expert-distinct**;
+  50 % expert pruning costs **+9 % perplexity**; attention-only LoRA on the
+  30B-A3B works (§6.3).
+- **Tools:** `fragments.py` (CLI agent), `tools/test_author.py` (non-vacuous,
+  independent), `tools/make_split.py`, `tools/human_review_sample.py`,
+  `tools/model_router.py`, `tools/expert_profile.py`, `tools/moe_analyze.py`,
+  `tools/moe_prune_plan.py`, `tools/prune_moe_experts.py`.
+
 ## Tools (added 2026-12-06)
 
 ```

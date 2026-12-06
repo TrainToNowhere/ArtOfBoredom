@@ -172,7 +172,11 @@ operator should not have to point them out. So it is a standing reflex:
 7. **System friction (self-assigned, see `FRICTIONS.md`):** the new box is also
    `haishare` time-shared; long torch jobs queue for GPU slots. Fix = fewer
    resident GPU arenas + one persistent worker. Do not monopolize shared slots.
-8. **MoE expert telemetry (new, 2026-12-06):** Colibri already ships `PILOT`
+8. **Plan T1–T16 complete (2026-12-06).** All backlog items done (T5 deferred by
+   design); results in `PLAN.md`, `DIARY.md`, `data/eval/newhw/`. New open threads:
+   serve the per-theme adapter end-to-end in the loop; grow the corpus (Phase 0) and
+   build the expert-selected custom MoE; a robust speculative-decoding path.
+9. **MoE expert telemetry (new, 2026-12-06):** Colibri already ships `PILOT`
    prefetch + `CACHE_ROUTE` + an expert-heat ledger / `ROUTE_TRACE`; the CPU-only
    `qwen36` build emits none of it. `tools/expert_profile.py` turns such traces
    into a `block -> expert histogram`. Next: enable a Vulkan/CUDA tier, capture
