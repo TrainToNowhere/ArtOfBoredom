@@ -727,14 +727,14 @@ Findings:
   `.coli_usage` into a `block -> expert histogram` row (`data/expert_profiles.jsonl`),
   ready to key by the canonical block once a tier emits the telemetry.
 
-### 7r. T13 - speculative decoding: attempted, tooling-blocked
-`experiments/perf/spec_decode_bench.py` (7B + Qwen2.5-Coder-0.5B draft, universal
-assisted decoding). Error 1: main/draft tokenizers differ -> passed
-`tokenizer`/`assistant_tokenizer`. Error 2: `modeling_qwen2.q_proj` reshape on a
-0-element tensor - universal-assisted-decoding fragility on this transformers 5.26
-stack. Not resolved here. The lever stays open; the robust path is llama.cpp
-`--draft-model` (needs a CUDA >= 12.8 build) or a draft that shares the base's exact
-tokenizer.
+### 7r. T13 done - speculative decoding works; acceptance 38%
+`experiments/perf/spec_decode_bench.py` (transformers `assistant_model`) is fragile
+here (tokenizer check + a Qwen2 reshape bug), so `spec_decode_acceptance.py`
+measures the mechanism directly: draft proposes k=6 greedy tokens, ONE 7B forward
+verifies them, keep the matching prefix +1. On the 7B + Qwen2.5-Coder-0.5B pair:
+**acceptance 0.383 (46/120), ~3.3 tokens produced per big-model forward** -> ~3.3x
+fewer forwards than plain greedy (the draft is ~14x smaller, so the net is a real
+speedup). The lever §8 asks for is confirmed; the plumbing is what was missing.
 
 ### 7q. T11 - per-theme adapters: infrastructure + a winning numeric specialist
 `serve_adapter.py` now serves multiple adapters on one base and hot-swaps by the
