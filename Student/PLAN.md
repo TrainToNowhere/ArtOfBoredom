@@ -17,21 +17,21 @@ repo change (+ tests). Lanes run in parallel.
 
 ## Next (ordered by effect)
 
-| ID | Task | Lane | Serves | Note |
-|---|---|---|---|---|
-| T4 | **Reranker** (cross-encoder) after RRF; measure p@1 | [GPU] | §4.5 | §4.5 calls it the largest precision lever |
-| T5 | **Confidence-gated verification** (only verify when similarity/confidence is low) | [code] | §5, §10 | n=4 ablation: `no_proof 0.90 ≥ full 0.80` |
-| T6 | Context 2–4k + measure latency vs 32k | [code] | §8 | concept §8 item 4 |
-| T7 | **MoE substrate specialist**: QLoRA on Qwen3-Coder-30B-A3B **shared layers** + router | [GPU] | §6.1/§6.3, §7.1 | the real §6.3 test; 7B is dense |
-| T8 | **Expert profiling of the MoE** on our task suite (hook router logits in HF transformers) | [GPU] | §7.2, MoE idea | basis for the user's "extract/pack experts" |
-| T9 | **Expert selection / herding**: pick the per-block expert subset from T8 → pruned/custom MoE candidate | [GPU] | §8, §7.2 | follow-on to T8; deeper research |
-| T10 | **Activation logging** (`logs/activations.jsonl`) via the HF hook | [GPU] | §9, §7.2 | reuses T8's hook |
-| T11 | per-theme adapters + automatic hot-swap in the loop | [GPU]+[code] | §6.1 | needs a few trained adapters |
-| T12 | **Corpus (Phase 0)**: grow to ~100 tasks via self-distillation (verified) | [GPU] | §10 | makes training meaningful |
-| T13 | Speculative decoding (0.5B draft) | [GPU] | §8 | perf |
-| T14 | Expert pruning (whole experts, router importance) | [GPU] | §8 | heavy; after T8/T9 |
-| T15 | Self-distillation countermeasures: proper train/valid/test split + human sample | [code] | §12, §10 | anti-collapse |
-| T16 | Test-author specialist (independent from code generator) | [GPU] | §6, §12 | reward-hacking care |
+| ID | Task | Status |
+|---|---|---|
+| T4 | **Reranker** (cross-encoder) after RRF; measure p@1 | **done — top-1 0.80 -> 1.00** |
+| T5 | **Confidence-gated verification** | deferred — contradicts §5/§12 (proof mandatory); n=4 weak |
+| T6 | Context 2-4k + measure latency | todo |
+| T7 | **MoE substrate specialist** (§6.3) | **done (T7b) — pass 0.8, semver green** |
+| T8 | **Expert profiling of the MoE** | **done — semver expert-distinct** |
+| T9 | **Expert selection / packing** | **done — 6 consensus, semver 17 specific** |
+| T10 | **Activation logging** | **done** (`logs/activations.jsonl`) |
+| T11 | per-theme adapters + automatic hot-swap | todo |
+| T12 | **Corpus (Phase 0)** ~100 verified tasks | todo |
+| T13 | Speculative decoding (0.5B draft) | todo |
+| T14 | Expert pruning (whole experts, router importance) | todo (after T8/T9) |
+| T15 | train/valid/test split (+ human sample) | **done (split tool); human sample todo** |
+| T16 | Test-author specialist (independent) | todo |
 
 ## Model-fit decision (user question)
 
