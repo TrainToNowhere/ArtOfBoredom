@@ -392,6 +392,40 @@ class TestColibriCanonicalizer(unittest.TestCase):
         self.assertEqual(calls["n"], 1)
 
 
+class TestFragmentsCLI(unittest.TestCase):
+    """`fragments solve` assembles the loop and runs it (offline mock reasoner)."""
+
+    def test_build_orchestrator_and_solve(self):
+        import sys as _sys
+        import tempfile
+        from pathlib import Path as _P
+        root = _P(__file__).resolve().parent.parent
+        _sys.path.insert(0, str(root))
+        import fragments
+        with tempfile.TemporaryDirectory() as tmp:
+            d = _P(tmp) / "hello"
+            d.mkdir(parents=True)
+            (d / "hello.py").write_text("def greet(n): raise NotImplementedError\n")
+            (d / "test_hello.py").write_text(
+                "import unittest\nfrom hello import greet\n"
+                "class T(unittest.TestCase):\n"
+                "    def test(self): self.assertEqual(greet('x'), 'Hello, x!')\n")
+
+            def mock(task, ctx):
+                (d / "hello.py").write_text("def greet(n): return 'Hello, ' + n + '!'\n")
+                return {"question": "q", "hypothesis": "h", "answer": "a",
+                        "approach": ["s"], "canonical": "string-formatting",
+                        "tests": ["python3 -m unittest test_hello.py"], "code": ""}
+
+            orch = fragments.build_orchestrator(
+                task_dir=str(d), target="hello.py", test="test_hello.py",
+                data_dir=str(_P(tmp) / "data"), use_embeddings=False,
+                use_canonicalizer=False, reasoner=mock)
+            res = orch.solve("Implement greet(name)")
+            self.assertEqual(res.status, "confirmed")
+            self.assertEqual(res.n_attempts, 1)
+
+
 class TestExpertProfile(unittest.TestCase):
     """MoE expert-routing telemetry parsers (tools/expert_profile.py)."""
 
