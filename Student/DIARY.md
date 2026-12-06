@@ -640,6 +640,17 @@ Deterministic, and one hit more than the LLM-canonicalizer scale run (0.778).
   now end-to-end: `serve_adapter.py` + `model_router.py` + colibri canonicalizer.
 
 
+### 7k. T7 done — MoE-substrate specialist (CONCEPT_LONG §6.3) works
+Trained an **attention-only LoRA (13.4 M params, 0.044 %)** on Qwen3-Coder-30B-A3B
+in bf16 (150 steps, loss 0.27, ~21 min), served it (`serve_adapter.py`, `:8002`),
+and ran the loop cold: **pass_rate 0.8, pass@1 0.6** — hello 4/4, lru 2/2,
+**semver 2/2**, json_path 2/2; rle rejected (0/3), 6 JSON fallbacks. So §6.3 is
+realised end-to-end: adapters on the MoE's **attention**, not the routed experts.
+Notably the 30B MoE solved `semver` WITHOUT the explicit semver enrichment the
+dense 7B needed — consistent with T8 (semver has its own expert signature: a
+bigger substrate carries it). It did not beat the enriched dense 7B (pass 1.0)
+here; this is a substrate demonstration, not yet a quality win (`specialist_moe`).
+
 ### 7j. MoE specialist (T7): bnb does NOT quantize the experts -> `--no-quantize`
 First T7 attempt OOM'd. `BitsAndBytesConfig` 4-bit quantized only the attention
 (`q_proj` -> `Linear4bit`) while the **Qwen3MoE routed experts stayed bf16**:

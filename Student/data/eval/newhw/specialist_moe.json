@@ -1,0 +1,63 @@
+{
+  "tag": "specialist_moe",
+  "ts": "2026-12-06T15:00:55Z",
+  "n_tasks": 5,
+  "pass_rate": 0.8,
+  "pass_at_1": 0.6,
+  "reframe_rate": 0.2,
+  "memory_hit_rate": 0.0,
+  "avg_latency_s": 62.455,
+  "total_time_s": 312.28,
+  "tasks": [
+    {
+      "name": "hello",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 10.51,
+      "passed": 4,
+      "total": 4
+    },
+    {
+      "name": "rle",
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 165.872,
+      "passed": 0,
+      "total": 3
+    },
+    {
+      "name": "lru",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 31.382,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "semver",
+      "status": "confirmed",
+      "n_attempts": 2,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 78.531,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "json_path",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 25.978,
+      "passed": 2,
+      "total": 2
+    }
+  ]
+}

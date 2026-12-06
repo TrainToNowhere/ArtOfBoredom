@@ -68,3 +68,6 @@ repo change (+ tests). Lanes run in parallel.
 - 2026-12-06 — **T7 finding**: bnb-4bit does not quantize MoE experts (59.7 GB bf16
   footprint) and `prepare_model_for_kbit_training` OOMs on the fp32 upcast. Added
   `--no-quantize` (bf16 MoE + attention-only LoRA); T7b retry running.
+- 2026-12-06 — **T7 done (T7b)**: attention-only LoRA (13.4 M) on Qwen3-Coder-30B-A3B
+  bf16, served and evaluated cold: pass 0.8, pass@1 0.6 (semver green without
+  enrichment). Adapter `data/adapters/moe-r16` (26.8 MB bf16).
