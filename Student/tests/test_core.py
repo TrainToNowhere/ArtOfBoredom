@@ -525,6 +525,17 @@ class TestFragmentsCLI(unittest.TestCase):
             self.assertEqual(res.status, "confirmed")
             self.assertEqual(res.n_attempts, 1)
 
+    def test_reasoner_honours_test_cmd(self):
+        import os
+        _sys_path = __import__("sys")
+        from pathlib import Path as _P
+        _sys_path.path.insert(0, str(_P(__file__).resolve().parent.parent / "src"))
+        os.environ["TURNS_PROVIDER"] = "custom"
+        os.environ.pop("TURNS_BASE_URL", None)
+        from llm_reasoner import make_llm_reasoner
+        r = make_llm_reasoner("x.py", "test_x.py", test_cmd="pytest -q")
+        self.assertEqual(r("do it", {})["tests"], ["pytest -q"])
+
 
 class TestExpertProfile(unittest.TestCase):
     """MoE expert-routing telemetry parsers (tools/expert_profile.py)."""

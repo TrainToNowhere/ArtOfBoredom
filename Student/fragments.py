@@ -34,7 +34,8 @@ def build_orchestrator(
     *,
     task_dir: str | Path,
     target: str,
-    test: str,
+    test: str | None = None,
+    test_cmd: str | None = None,
     data_dir: str,
     model: str | None = None,
     escalate: str | None = None,
@@ -45,16 +46,19 @@ def build_orchestrator(
     max_reframes: int = 1,
     reasoner=None,
 ) -> Orchestrator:
-    """Assemble the loop for (task_dir/target) verified by (task_dir/test)."""
+    """Assemble the loop verified by (task_dir/test) or an arbitrary `test_cmd`
+    (e.g. `pytest -q`, `make test`) for real repos."""
     task_dir = Path(task_dir)
     target_path = (task_dir / target).resolve()
-    test_path = task_dir / test
+    test_name = test or f"{target_path.stem}.py"
+    test_path = task_dir / test_name
     test_content = test_path.read_text(encoding="utf-8") if test_path.exists() else ""
 
-    r = reasoner or make_llm_reasoner(str(target_path), test, model_override=model)
+    r = reasoner or make_llm_reasoner(str(target_path), test_name,
+                                      model_override=model, test_cmd=test_cmd)
     esc = (
-        make_llm_reasoner(str(target_path), test, model_override=escalate,
-                          temperature_override=0.3)
+        make_llm_reasoner(str(target_path), test_name, model_override=escalate,
+                          temperature_override=0.3, test_cmd=test_cmd)
         if escalate else None
     )
     canon = make_llm_canonicalizer() if use_canonicalizer else None
@@ -110,6 +114,54 @@ def cmd_solve(args: argparse.Namespace) -> int:
     return 0 if res.status == "confirmed" else 1
 
 
+def cmd_fix(args: argparse.Namespace) -> int:
+    """Solve one task in a real repo, verified by an arbitrary test command,
+    with a report and an optional revert of the target on failure."""
+    if args.base_url:
+        os.environ["TURNS_BASE_URL"] = args.base_url
+    if args.model:
+        os.environ["TURNS_MODEL"] = args.model
+    os.environ.setdefault("TURNS_PROVIDER", args.provider)
+    if args.canonicalizer == "colibri":
+        os.environ["TURNS_CANONICALIZER"] = "colibri"
+
+    cwd = Path(args.cwd).resolve()
+    target = cwd / args.target
+    backup = target.read_text(encoding="utf-8") if target.exists() else None
+
+    orch = build_orchestrator(
+        task_dir=cwd, target=args.target, test_cmd=args.test_cmd, data_dir=args.data_dir,
+        model=args.model, escalate=args.escalate, use_router=args.router,
+        use_canonicalizer=args.canonicalizer != "none",
+        use_embeddings=not args.no_embeddings,
+        max_corrections=args.corrections, max_reframes=args.reframes,
+    )
+    res = orch.solve(args.task)
+
+    import subprocess
+    proc = subprocess.run(args.test_cmd, shell=True, cwd=str(cwd), capture_output=True,
+                          text=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+    suite_ok = proc.returncode == 0
+    reverted = False
+    if not suite_ok and not args.keep and backup is not None:
+        target.write_text(backup, encoding="utf-8")
+        reverted = True
+
+    report = {
+        "task": args.task, "cwd": str(cwd), "target": args.target,
+        "test_cmd": args.test_cmd, "status": res.status, "n_attempts": res.n_attempts,
+        "reframed": res.reframed, "from_memory": res.from_memory,
+        "latency_s": res.latency_s, "suite_ok": suite_ok, "reverted": reverted,
+        "canonical": res.canonical,
+    }
+    if args.report:
+        rp = Path(args.report)
+        rp.parent.mkdir(parents=True, exist_ok=True)
+        rp.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(json.dumps(report, indent=2))
+    return 0 if suite_ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="fragments",
                                  description="Fragments learning loop as a coding agent")
@@ -130,6 +182,24 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--corrections", type=int, default=3)
     s.add_argument("--reframes", type=int, default=1)
     s.set_defaults(fn=cmd_solve)
+
+    f = sub.add_parser("fix", help="solve in a repo against an arbitrary test command")
+    f.add_argument("task")
+    f.add_argument("--cwd", required=True, help="repo/working directory")
+    f.add_argument("--target", required=True, help="target file, relative to --cwd")
+    f.add_argument("--test-cmd", required=True, help="shell command that verifies the repo")
+    f.add_argument("--data-dir", default=str(ROOT / "data"))
+    f.add_argument("--provider", default="custom")
+    f.add_argument("--base-url", default="")
+    f.add_argument("--model", default="")
+    f.add_argument("--escalate", default="")
+    f.add_argument("--router", action="store_true")
+    f.add_argument("--canonicalizer", choices=["llm", "colibri", "none"], default="llm")
+    f.add_argument("--no-embeddings", action="store_true")
+    f.add_argument("--keep", action="store_true", help="do not revert the target on failure")
+    f.add_argument("--report", default="")
+    f.set_defaults(fn=cmd_fix)
+
     args = ap.parse_args(argv)
     return args.fn(args)
 

@@ -280,8 +280,15 @@ def make_llm_reasoner(
     test_file: str,
     model_override: str | None = None,
     temperature_override: float | None = None,
+    test_cmd: str | None = None,
 ) -> Callable[[str, dict], dict[str, Any]]:
-    """Factory: returns a reasoner(task, context) -> dict that uses an LLM."""
+    """Factory: returns a reasoner(task, context) -> dict that uses an LLM.
+
+    `test_cmd` overrides the fixed `python3 -m unittest <test_file>` command with an
+    arbitrary shell command (e.g. `pytest -q`, `make test`) so the loop verifies a
+    real repo, not just one file's unittest suite.
+    """
+    tests_cmd = [test_cmd] if test_cmd else [f"python3 -m unittest {test_file} -v"]
     provider = _env("TURNS_PROVIDER", "local")
     base_url = _env("TURNS_BASE_URL")
     api_key = _env("TURNS_API_KEY")
@@ -374,9 +381,7 @@ Reply with ONLY the JSON object."""
                     "2. Run tests",
                     "3. Fix until green",
                 ],
-                "tests": [
-                    f"python3 -m unittest {test_file} -v"
-                ],
+                "tests": tests_cmd,
                 "code": "",
             }
 
@@ -410,7 +415,7 @@ Reply with ONLY the JSON object."""
                 "approach": data.get("approach", []),
                 # Verifier independence (CONCEPT_LONG.md §12): always run the
                 # fixed external test suite, never let the model pick its own tests.
-                "tests": [f"python3 -m unittest {test_file} -v"],
+                "tests": tests_cmd,
             }
         except (json.JSONDecodeError, RuntimeError, KeyError) as exc:
             print(f"[llm_reasoner] LLM failed ({exc}), using fallback")
@@ -419,7 +424,7 @@ Reply with ONLY the JSON object."""
                 "hypothesis": "Fallback: write a simple implementation.",
                 "answer": "See approach.",
                 "approach": ["1. Write implementation", "2. Run tests"],
-                "tests": [f"python3 -m unittest {test_file} -v"],
+                "tests": tests_cmd,
                 "code": "",
             }
 
