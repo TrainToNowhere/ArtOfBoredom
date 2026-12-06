@@ -777,6 +777,15 @@ in the calibration set. So whole-expert pruning (keep ~50-75 %) is a real §8 le
 with the caveat that a broader calibration corpus is needed before trusting it.
 `data/expert_prune_plan.json`.
 
+### 7t. Router-selected specialist end-to-end in the loop (§6.1) - 0.8 -> 1.0
+`make_theme_reasoner` + `TURNS_BLOCK_MODELS` let the loop pick the served adapter per
+building block. Served the generalist (`coder-r16-json`, which fails semver) and the
+numeric specialist on one base via `serve_adapter.py` (`ADAPTERS`). Cold base corpus:
+- generalist only: **pass 0.8** (semver rejected 1/2).
+- routed (`version-compare -> numeric`): **pass 1.0, pass@1 1.0**, semver 2/2.
+The concept's "router selects the specialist" step is now real end-to-end, not just an
+A/B.
+
 ### 7s. T15 done - human-review sample for the self-distilled corpus (§12)
 `tools/human_review_sample.py` surfaces a deterministic, task-stratified sample of
 the corpus as `data/corpus/human_review.md` + `.jsonl` for human inspection — the

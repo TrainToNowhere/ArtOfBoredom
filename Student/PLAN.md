@@ -82,3 +82,6 @@ repo change (+ tests). Lanes run in parallel.
 - 2026-12-06 — **T13 attempted, tooling-blocked**: universal assisted decoding fails
   on the transformers 5.26 / Qwen2 stack (tokenizer + reshape errors). Bench tool
   committed; robust path is llama.cpp `--draft-model`.
+- 2026-12-06 — **post-plan**: per-theme specialist selection end-to-end
+  (`make_theme_reasoner`, `TURNS_BLOCK_MODELS`): generalist 0.8 -> routed 1.0
+  (semver fixed by the numeric adapter). Thread 1 of the new backlog done.
