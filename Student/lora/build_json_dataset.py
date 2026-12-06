@@ -14,7 +14,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from train_specialist import SPECS as _SPECS  # noqa: E402
+
+SPEC_TEXT = dict(_SPECS)
 
 CANON = {
     "hello": "string-formatting",
@@ -52,10 +58,26 @@ def to_contract(row: dict) -> dict:
     ], "task": task}
 
 
+def extra_row(task: str, code_path: str) -> dict | None:
+    p = Path(code_path)
+    if not p.exists():
+        print(f"[json-build] extra {task}: missing {p}"); return None
+    code = p.read_text(encoding="utf-8")
+    if "raise NotImplementedError" in code or not code.strip():
+        print(f"[json-build] extra {task}: still a stub ({p})"); return None
+    spec = SPEC_TEXT.get(task, task)
+    row = to_contract({"messages": [{"role": "user", "content": spec},
+                                    {"role": "assistant", "content": code}], "task": task})
+    print(f"[json-build] extra {task}: +1 verified from {p}")
+    return row
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", default=str(Path.home() / "lora_data"))
     ap.add_argument("--out", default=str(Path.home() / "lora_json"))
+    ap.add_argument("--extra", action="append", default=[],
+                    help="name=path of an additionally verified module to add to train")
     args = ap.parse_args()
     src = Path(args.src)
     out = Path(args.out)
@@ -68,6 +90,13 @@ def main() -> None:
             for line in fp.read_text(encoding="utf-8").splitlines():
                 if line.strip():
                     rows.append(to_contract(json.loads(line)))
+        # verified extras go to TRAIN (self-distillation enrichment)
+        if split == "train":
+            for spec in args.extra:
+                name, _, path = spec.partition("=")
+                row = extra_row(name, path)
+                if row is not None:
+                    rows.append(row)
         (out / f"{split}.jsonl").write_text(
             "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
         print(f"[json-build] {split}: {len(rows)} rows")
