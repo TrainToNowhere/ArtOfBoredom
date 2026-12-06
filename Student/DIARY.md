@@ -567,3 +567,10 @@ on `127.0.0.1:8000/v1` with `capabilities: ["chat", "systemone"]`. `systemone`
 latency ≈ 4–5 s per test file. A CUDA-12.8 install would move it to the 103 GB
 VRAM and off the CPU.
 
+
+### 9. Senior as the canonicalizer+reasoner (`newhw/senior_transfer.json`)
+`qwen3.8:27b` on the transfer corpus (warm memory): pass 0.8, pass@1 0.6,
+**memory_hit 0.4** — *lower* than the 7B's 0.8. A stronger reasoner does not
+automatically give better transfer hits: its canonicalizer emits different keys,
+so retrieval suffers. Memory quality is about canonical consistency, not raw
+model strength — another point for colibri's deterministic canonicalizer.
