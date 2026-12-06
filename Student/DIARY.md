@@ -916,3 +916,17 @@ Coverage curve of the hint (mean fraction of a layer's activation mass the top-K
 experts capture): `top-8 42%`, `top-16 59%`, `top-32 78%`, `top-64 97%`. So a
 residency/prefetch hint should carry ~32 experts/layer to cover ~80% of the mass;
 the 16/layer `block_experts.json` is the cheap version.
+
+### 8c. HANDOVER (2026-12-06, uptime ~10:50) - spec_hash fix + autonomy state
+Server handed over at the next full UPTIME hour (up 11:00). Secured:
+- **Fix landed:** `spec_hash` (exact test-body key) beside the coarse canonical in
+  `memory.py`/`orchestrator.py`; fixes the lru/mru collision that blocked the `mru`
+  self-cure (30/30 tests). Not yet re-validated end-to-end (the validating run
+  `sc_fix` was killed at handover; its partial growth is in `data/autonomy/sc_fix.jsonl`).
+- **Autonomy drivers:** `autonomy.py` (ACT/REFLECT/PRACTICE/MEASURE) and `selfcure.py`
+  (per-block failure history, windowed trigger, teacher-primary practice + merge +
+  warm verify, capability metric). Findings in `data/autonomy/*.jsonl` and 8a/8b:
+  repetition learning is robust (mem .11->.89); failure-reflection cures distinct
+  blocks (semver) but `mru` was blocked by the canonical collision (now fixed).
+- **Resume:** re-run `selfcure.py` with the fix and watch the `mru` trajectory
+  (`grep '\[act\] mru\|\[cure\] mru'`); if mru passes from memory in e2, the fix works.
