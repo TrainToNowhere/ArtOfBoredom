@@ -417,6 +417,36 @@ class TestColibriCanonicalizer(unittest.TestCase):
         self.assertEqual(calls["n"], 1)
 
 
+class TestThemeReasoner(unittest.TestCase):
+    """Router-selected specialist: pick the served model by building block (§6.1)."""
+
+    def test_picks_model_by_block(self):
+        import sys as _sys
+        import tempfile
+        from pathlib import Path as _P
+        _sys.path.insert(0, str(_P(__file__).resolve().parent.parent / "src"))
+        from llm_reasoner import make_theme_reasoner
+        captured = {}
+
+        def factory(target_file, test_file, model_override=None, temperature_override=None):
+            captured["model"] = model_override
+            return lambda t, c: {}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            d = _P(tmp)
+            (d / "x.py").write_text("def f(): pass\n")
+            (d / "test_x.py").write_text("import unittest\n")
+            make_theme_reasoner(str(d / "x.py"), "test_x.py",
+                                {"version-compare": "numeric"}, default_model="generalist",
+                                canonicalizer=lambda tc: "version-compare",
+                                reasoner_factory=factory)
+            self.assertEqual(captured["model"], "numeric")
+            make_theme_reasoner(str(d / "x.py"), "test_x.py", {}, default_model="generalist",
+                                canonicalizer=lambda tc: "string-formatting",
+                                reasoner_factory=factory)
+            self.assertEqual(captured["model"], "generalist")
+
+
 class TestHumanReviewSample(unittest.TestCase):
     def test_stratified_sample_is_bounded(self):
         import sys as _sys

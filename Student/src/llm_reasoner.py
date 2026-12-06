@@ -248,6 +248,33 @@ def _clean_canonical(raw: str) -> str:
     return key
 
 
+def make_theme_reasoner(
+    target_file: str,
+    test_file: str,
+    block_to_model: dict[str, str],
+    default_model: str = "",
+    canonicalizer: Callable[[str], str] | None = None,
+    temperature_override: float | None = None,
+    reasoner_factory: Callable[..., Callable[[str, dict], dict]] | None = None,
+) -> Callable[[str, dict], dict]:
+    """Pick the SERVED model (specialist) per building block (CONCEPT_LONG §6.1).
+
+    The test file is the block's spec; the canonicalizer names the block; a map
+    selects the adapter served for that block (e.g. version-compare -> the numeric
+    specialist), else `default_model`. This is the router-selected-specialist step
+    done at the reasoner, end-to-end in the loop.
+    """
+    from pathlib import Path as _P
+    test_path = _P(target_file).parent / test_file
+    test_content = test_path.read_text(encoding="utf-8") if test_path.exists() else ""
+    canon = canonicalizer if canonicalizer is not None else make_llm_canonicalizer()
+    block = canon(test_content) if (canon is not None and test_content) else ""
+    model = block_to_model.get(block, default_model) if block else default_model
+    factory = reasoner_factory or make_llm_reasoner
+    return factory(target_file, test_file, model_override=(model or None),
+                   temperature_override=temperature_override)
+
+
 def make_llm_reasoner(
     target_file: str,
     test_file: str,

@@ -9,7 +9,27 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
-from llm_reasoner import make_llm_canonicalizer, make_llm_reasoner, make_llm_rephraser
+import os as _os
+
+from llm_reasoner import (make_llm_canonicalizer, make_llm_reasoner,
+                         make_llm_rephraser, make_theme_reasoner)
+
+
+def _reasoner_for(target_file: str, test_file: str):
+    """Per-theme specialist selection (§6.1) when TURNS_BLOCK_MODELS is set.
+
+    TURNS_BLOCK_MODELS is JSON {canonical_block: served_model}; unlisted blocks use
+    TURNS_MODEL. The served models are adapters on one base (lora/serve_adapter.py
+    ADAPTERS). Otherwise the plain reasoner is used.
+    """
+    import json as _json
+    spec = _os.environ.get("TURNS_BLOCK_MODELS", "")
+    if spec:
+        block_to_model = _json.loads(spec)
+        return make_theme_reasoner(
+            target_file, test_file, block_to_model,
+            default_model=_os.environ.get("TURNS_MODEL", ""))
+    return make_llm_reasoner(target_file, test_file)
 from orchestrator import Orchestrator, save_result
 
 TASKS = [
@@ -74,7 +94,7 @@ def run_suite(
         target_path = tdir / item["target"]
         target_path.write_text(item["stub"], encoding="utf-8")
 
-        reasoner = make_llm_reasoner(str(target_path), item["test"])
+        reasoner = _reasoner_for(str(target_path), item["test"])
         esc_reasoner = (
             make_llm_reasoner(
                 str(target_path),
