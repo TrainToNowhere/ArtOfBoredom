@@ -1,12 +1,12 @@
 {
   "cfg": "full",
-  "tag": "abl",
-  "ts": "2026-12-05T22:07:26Z",
-  "pass_rate": 0.8,
+  "tag": "abl_seeded",
+  "ts": "2026-12-05T22:14:44Z",
+  "pass_rate": 1.0,
   "pass_at_1": 0.6,
-  "reframe_rate": 0.4,
-  "avg_latency_s": 9.324,
-  "total_time_s": 46.63,
+  "reframe_rate": 0.2,
+  "avg_latency_s": 5.737,
+  "total_time_s": 28.69,
   "tasks": [
     {
       "name": "hello",
@@ -14,7 +14,7 @@
       "n_attempts": 1,
       "reframed": false,
       "from_memory": false,
-      "latency_s": 1.811
+      "latency_s": 1.885
     },
     {
       "name": "rle",
@@ -22,23 +22,23 @@
       "n_attempts": 1,
       "reframed": false,
       "from_memory": false,
-      "latency_s": 3.444
+      "latency_s": 3.852
     },
     {
       "name": "lru",
       "status": "confirmed",
       "n_attempts": 1,
       "reframed": false,
-      "from_memory": true,
-      "latency_s": 6.987
+      "from_memory": false,
+      "latency_s": 3.95
     },
     {
       "name": "semver",
-      "status": "rejected",
-      "n_attempts": 4,
-      "reframed": true,
+      "status": "confirmed",
+      "n_attempts": 2,
+      "reframed": false,
       "from_memory": false,
-      "latency_s": 22.282
+      "latency_s": 7.177
     },
     {
       "name": "json_path",
@@ -46,7 +46,7 @@
       "n_attempts": 2,
       "reframed": true,
       "from_memory": false,
-      "latency_s": 12.097
+      "latency_s": 11.821
     }
   ]
 }

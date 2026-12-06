@@ -382,3 +382,37 @@ Ran two experiments on the server in a chain (30B first, then transfer).
 - QMem grew to 16 entries (incl. safety rejects), negatives 10 — the archive now
   carries genuine learning history.
 
+---
+
+## 2026-12-06 (close of day) — QLoRA specialist pipeline proven end-to-end (negative result)
+
+**The last big block of CONCEPT_LONG §6 was built and executed on the 4090:**
+
+1. **Base & stack:** installed torch 2.15+cu132, transformers, peft, bitsandbytes;
+   pulled `unsloth/Qwen2.5-Coder-7B-Instruct-bnb-4bit` (5.2 GB).
+2. **Data (self-distillation, §12-clean):** the 9 verified tasks from the question
+   memory became instruction pairs (prompt → verified code); `semver`+`fib` held out
+   as dev.
+3. **Training (`lora/train_specialist.py`):** QLoRA rank 8 on the shared base,
+   120 steps on the 4090 (20.7 GB VRAM, ~5 it/s), adapter saved
+   `data/adapters/coder-r8` (20.1 M trainable, 0.26%).
+4. **Conversion & serving:** `convert_lora_to_gguf.py` → `coder-r8.gguf-lora`
+   (40.4 MB); **ollama 0.40 removed `ADAPTER` support** → built CPU `llama-server`
+   and served base+LoRA on :8002 (slow on 2 vCPUs, correct).
+5. **A/B (`data/eval/lora_ab.json`), sandbox memory, fixed verifier:**
+   BASE (ollama): rle 3/3, ziprun 2/2, fib 2/2 — all confirmed.
+   SPEC (LoRA): RLE **rejected 0/3** — the under-trained adapter (7 examples,
+   padding-in-label loss) *degraded* the theme.
+
+**Honest interpretation:** this is a genuine negative result, exactly what the
+verifier-driven design is for — the `ADAPTER` path (model decides) was judged by
+the same tests as everything else, and it lost. Next incarnations: mask padding
+labels (ignore_index=-100), many more verified examples per theme, epochs + dev-
+driven early stop, and per-theme adapters selected by the existing router.
+The MoE-substrate goal now has a *proven pipeline* (base→distill→QLoRA→GGUF→
+route→verify) ready for a larger data run.
+
+**End of day wrap:** all server data secured into the repo via rsync/scp
+(qmem, negatives, inference log, clusters, every eval JSON, both LoRA artifacts,
+checkpoint, lora train/dev sets); test servers stopped; everything committed.
+
