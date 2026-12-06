@@ -64,3 +64,31 @@ Specialist note: the router+prompt specialist helps normal transfer (mem_hit 0.8
 but *hurts* `mru` (the LRU expert prior reinforces the wrong eviction policy;
 `mru` was rejected in every configuration). Specialist priors must be weakened on
 reframe.
+
+---
+
+## 2026-12-06 — RTX PRO 6000 Blackwell: specialist wins, `mru` falls, canonicalization solved
+
+Full tables in `METRICS.md` ("New server" + "Specialist") and
+`newhw/SERVER.md`. Headlines:
+
+- **Hardware:** 30B-A3B 5-task cold 625 s → **43 s**; 7B warm **14 s**.
+- **Specialist (QLoRA) turned positive.** Fair shared-contract A/B base 0.778 →
+  adapter **0.889** (+0.111). Served through the real loop: raw-code adapter
+  pass 0.6 (9 JSON fallbacks) → **JSON-contract-trained adapter pass 0.8,
+  pass@1 0.6 cold, fallbacks 2**; `json_path` solved. Best pass@1 of any cold run
+  so far (7B+esc 0.4; 30B 0.8 at ~6× the time).
+- **`mru` is not a boundary.** `qwen3.8:27b` solves the MRU inversion **3/3 cold**;
+  the 7B/30B-coder rejections were a model-scale limit, and a worked trace even
+  hurts the capable model. The earlier "genuine boundary" reading is retired.
+- **Canonicalization solved (Thread #6).** A deterministic `choice` via colibri
+  `POST /v1/systemone` (`make_colibri_canonicalizer`) classifies **14/14** test
+  files at confidence 1.00, with descriptions that map disguised reuses to their
+  base block (`ipcmp → version-compare`, `xget → json-path-lookup`). Scale warm:
+  **pass 1.0, mem_hit 0.889** — deterministic, one hit more than the LLM run.
+- **Attribution (n=4):** `no_proof 0.90` ≥ `full 0.80`; `no_decay 0.75` is the
+  clearest negative.
+- **Method note:** the temp-0 LLM canonicalizer drifts under GPU concurrency
+  (`transfer_warm_first` mem_hit 0.20 vs 0.80 in three clean replications).
+  Measure canonicalizer-dependent rates with controlled concurrency, or use the
+  colibri canonicalizer.
