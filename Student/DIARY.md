@@ -491,6 +491,19 @@ checkpoint, lora train/dev sets); test servers stopped; everything committed.
 
 ## 2026-12-06 (day II) — full utilization: the specialist wins, `mru` is not a boundary
 
+### 7d. The adapter SERVED through the real loop (`data/eval/newhw/specialist_contract.json`)
+`lora/serve_adapter.py` (transformers+peft, OpenAI `/v1/chat/completions` on
+`:8001`, GPU) serves base+adapter without llama.cpp/GGUF. Running `eval_corpus`
+against it (cold, `TURNS_MODEL=specialist`, colibri canonicalizer): **pass 0.6,
+pass@1 0.6** — `hello` 4/4, `rle` 3/3, `lru` 2/2 confirmed; `semver` and
+`json_path` rejected. The adapter DOES emit the project's JSON (the loop logs its
+`canonical` fields, e.g. `greet-function`, `run-length-encoding`), so the raw-model
+JSON contract is attainable — but **9 parse fallbacks** occurred (it was trained on
+raw code, not the JSON schema). Next: build the dataset as MCP-spec -> JSON
+(question/canonical/hypothesis/answer/approach/tests/code) and retrain so the
+contract is reliable, then add router per-theme selection + 30B escalation for
+`semver`.
+
 With the box warm, several experiments ran at once (GPU hit **99%**, ~49 GB VRAM
 in flight). All artifacts are pulled into `data/eval/`.
 

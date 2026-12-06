@@ -142,9 +142,11 @@ operator should not have to point them out. So it is a standing reflex:
    With one shared code-only contract for base and adapter (`lora_ab_fair.json`)
    the delta halves from the +0.222 of the no-contract run: half was interface
    discipline, half is real (adapter fixes `hello` 3/4→4/4, faster). **+0.111 on
-   `lora_ab_fair.json` is the number to beat.** Next: serve the adapter (GGUF
-   `llama-server` or colibri) with router per-theme selection and beat it
-   end-to-end in the real loop; both still fail `semver`.
+   `lora_ab_fair.json` is the number to beat.** The adapter now **serves** through
+   the real loop (`lora/serve_adapter.py`, OpenAI endpoint; `specialist_contract`:
+   pass 0.6 cold, hello/rle/lru confirmed) but had **9 JSON parse fallbacks** — it
+   was trained on raw code, not the reasoner's JSON schema. Next: retrain on the
+   JSON contract, add router per-theme selection + 30B escalation for `semver`.
 2. **`mru` (Most-Recently-Used inversion) — NOT a boundary (2026-12-06):**
    `qwen3.8:27b` solves it **3/3 cold**; 7B/30B-coder rejections were a model-
    scale limit, and the few-shot trace hurts a capable model. Remaining question:
