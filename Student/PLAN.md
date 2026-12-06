@@ -11,8 +11,8 @@ repo change (+ tests). Lanes run in parallel.
 
 | ID | Task | Lane | Serves | Status |
 |---|---|---|---|---|
-| T1 | Close `semver`: harvest verified semver solutions, enrich the JSON dataset, retrain + serve + eval | [GPU] | §6, §10 | running (chain `semver_chain`) |
-| T2 | CLI wrapper `fragments solve` → usable as a coding agent (target file + test command) | [code] | §5, §10 | todo |
+| T1 | Close `semver`: harvest verified semver solutions, enrich the JSON dataset, retrain + serve + eval | [GPU] | §6, §10 | **done — pass@1 1.0** (`specialist_json2`) |
+| T2 | CLI wrapper `fragments solve` → usable as a coding agent (target file + test command) | [code] | §5, §10 | **done + test** |
 | T3 | `PLAN.md` + task distribution | [code] | — | done |
 
 ## Next (ordered by effect)
@@ -49,3 +49,18 @@ repo change (+ tests). Lanes run in parallel.
 - Every task lands as a committed artifact (JSON/MD/tool/test) + a DIARY line.
 - Measurement rules: canonicalizer-dependent rates under controlled concurrency
   (or colibri); before heavy GPU jobs `ollama stop` (FRICTIONS F1); pull data back.
+
+## Progress log
+
+- 2026-12-06 — **T1 done**: served specialist `specialist_json2` pass@1 1.0 (semver closed).
+- 2026-12-06 — **T2 done**: `fragments.py solve` CLI + test.
+- 2026-12-06 — **T3 done**: this file.
+- 2026-12-06 — **T4 code done**: optional cross-encoder reranker in `Retriever` (+tests);
+  measurement harness `experiments/retrieval/eval_retrieval.py` (run queued).
+- 2026-12-06 — **T7 running**: MoE-aware trainer (attention-only targets), QLoRA on
+  Qwen3-Coder-30B-A3B; serve + eval pending.
+- 2026-12-06 — **T8 done**: MoE router profiling (`tools/moe_router_probe.py`) →
+  `data/expert_profiles.jsonl`; semver expert-distinct.
+- 2026-12-06 — **T9 done**: expert packing analysis (`tools/moe_analyze.py`) →
+  `data/expert_core.json` (6 consensus experts; semver 17 specific).
+- 2026-12-06 — **T10 done**: `logs/activations.jsonl` emitted by the T8 probe.
