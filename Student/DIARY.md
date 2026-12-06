@@ -818,6 +818,15 @@ Findings:
   (haishare time-slicing); pass rates stay the signal, latency is not comparable
   across parallel runs.
 
+
+**Extended (epochs 3-4):** the failure cure is **unstable** - `aut_transfer_fix`
+cured `json_path` at e2 (.929) but regressed at e3 (.786, json_path+semver+mru fail);
+`aut_transfer_np` (no practice) bounces .786-.857 with failures persisting; the
+boundary blocks (`mru`, `semver`) resisted in every run. So: **memory-repeat learning
+is robust; failure-reflection is real but fragile and does not crack the hard blocks.**
+The weak link is the practice/consolidation policy, not the organs. Parallelism cost:
+five runs inflated latency 23 -> 92 s (haishare); pass is the comparable signal.
+
 Net: the organs (memory, verifier, reframe, consolidation) now run unattended and
 the machine visibly improves from repetition, and sometimes from its own failures.
 It does NOT yet self-cure the boundary blocks, and the "practice" policy is the weak
