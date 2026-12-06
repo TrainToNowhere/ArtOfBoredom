@@ -79,6 +79,23 @@ python3 eval_ablations.py abl_seeded '' 3
 - Infra: `FRICTIONS.md` (measured bottlenecks); `haishare` slot waits came from
   our own idle model arenas → `ollama stop` before heavy GPU jobs.
 
+## Tools (added 2026-12-06)
+
+```
+tools/summarize_results.py     one-screen table of every data/eval/*.json   (make summary)
+experiments/mru/attack.py      mru boundary attack: baseline vs few-shot trace
+experiments/canonicalizer/     colibri /v1/systemone deterministic canonicalizer probe
+lora/build_dataset.py          self-distillation spec->code, test-verified only
+lora/build_json_dataset.py     same pairs, rewritten to the reasoner's JSON schema
+lora/train_specialist.py       QLoRA trainer (padding-masked labels, --dataset)
+lora/eval_adapter.py           in-process base-vs-adapter A/B (shared contract)
+lora/serve_adapter.py          OpenAI /v1/chat/completions server for base+LoRA (GPU)
+tools/model_router.py          one endpoint, route by model name (specialist + teacher)
+```
+
+Deterministic canonicalizer: `TURNS_CANONICALIZER=colibri` with colibri on
+`:8000` (no GPU slot, cost 0) replaces the temp-0 LLM canonicalizer.
+
 ## Restart / boot (read first, every awakening)
 
 1. `SELF.md` — who I am, working style, load-bearing discoveries, open threads,

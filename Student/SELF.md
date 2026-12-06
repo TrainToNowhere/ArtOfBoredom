@@ -179,8 +179,13 @@ operator should not have to point them out. So it is a standing reflex:
    entries, `README.md`, `data/eval/METRICS.md` and `COMPARISON.md`.
 2. `git log --oneline -20` to see the latest state; `git status`.
 3. Verify the server: `ssh gpu-fragments 'nvidia-smi; df -h /'` (alias →
-   `ubuntu@50.35.188.73 -p 31429`, key auth). Provision/verify Ollama as needed;
-   bring the tunnel up with `ssh -f -N -L 11434:127.0.0.1:11434 gpu-fragments`.
+   `ubuntu@50.35.188.73 -p 31429`, key auth). Optional helpers, all on the box:
+   colibri on `:8000` (`~/colibri`, CPU engine — deterministic canonicalizer), the
+   served specialist on `:8001` (`lora/serve_adapter.py`), and the model router on
+   `:8090` (`tools/model_router.py`, mixes served specialist + Ollama teacher).
+   Bring the Ollama tunnel up with
+   `ssh -f -N -L 11434:127.0.0.1:11434 gpu-fragments` if needed. Before a heavy GPU
+   job `ollama stop` the models (FRICTIONS F1: our own idle arenas steal slots).
 4. `make test` (12/12 expected) — if it fails, fix before anything else.
 5. Pick one open thread; prefer #1 (specialist quality) or #2 (mru).
 6. Obey the rules: English files, verify-mandatory, small commits, data pulled
