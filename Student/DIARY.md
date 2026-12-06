@@ -726,3 +726,11 @@ Findings:
 - **Deliverable:** `tools/expert_profile.py` (+ tests) parses `ROUTE_TRACE` /
   `.coli_usage` into a `block -> expert histogram` row (`data/expert_profiles.jsonl`),
   ready to key by the canonical block once a tier emits the telemetry.
+
+### 7m. T14 prep — expert pruning opportunity quantified (§8)
+`tools/moe_prune_plan.py` on the T8 router-importance profiles: per layer, the top
+**50 %** of experts carry a mean **90.9 %** of the activation mass over our 9-block
+calibration corpus; the top 75 % carry 98.7 %. **10.5 % of experts are never seen**
+in the calibration set. So whole-expert pruning (keep ~50-75 %) is a real §8 lever,
+with the caveat that a broader calibration corpus is needed before trusting it.
+`data/expert_prune_plan.json`.
