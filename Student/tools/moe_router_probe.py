@@ -94,9 +94,9 @@ def main() -> None:
     specs = [json.loads(l) for l in Path(args.spec).read_text(encoding="utf-8").splitlines() if l.strip()]
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    act_f = open(args.activations, "a", encoding="utf-8") if args.activations else None
-    if act_f:
+    if args.activations:
         Path(args.activations).parent.mkdir(parents=True, exist_ok=True)
+    act_f = open(args.activations, "a", encoding="utf-8") if args.activations else None
 
     rows_out = []
     for spec in specs:
