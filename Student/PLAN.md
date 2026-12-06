@@ -28,9 +28,9 @@ repo change (+ tests). Lanes run in parallel.
 | T10 | **Activation logging** | **done** (`logs/activations.jsonl`) |
 | T11 | per-theme adapters + automatic hot-swap | **done — numeric adapter 0.667->1.0; multi-adapter serve** |
 | T12 | **Corpus (Phase 0)** ~100 verified tasks | **done — 65 verified pairs** |
-| T13 | Speculative decoding (0.5B draft) | attempted, tooling-blocked |
+| T13 | Speculative decoding (0.5B draft) | **done - acceptance 38%, ~3.3x fewer forwards** |
 | T14 | Expert pruning (whole experts, router importance) | **done — 50% prune = +9% perplexity** |
-| T15 | train/valid/test split (+ human sample) | **done (split tool); human sample todo** |
+| T15 | train/valid/test split (+ human sample) | **done - split tool + human-review sample** |
 | T16 | Test-author specialist (independent) | **done — accepted 14-test suite** |
 
 ## Model-fit decision (user question)
