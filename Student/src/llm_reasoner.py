@@ -71,7 +71,119 @@ def _env(name: str, default: str = "") -> str:
     return v.strip() if v else default
 
 
+# Building-block vocabulary (label -> description). Disguised reuses must land
+# on the SAME label as their base (ipcmp -> version-compare, xget ->
+# json-path-lookup), so descriptions describe the BLOCK's behavior, not the
+# surface words of the test.
+CANONICAL_LABELS: dict[str, str] = {
+    "string-formatting": "build a small formatted string from inputs, e.g. a greeting",
+    "run-length-compression": "encode/decode runs of repeated characters with digit run counts",
+    "cache-eviction": "fixed-capacity key-value cache with a recency-based eviction policy (LRU or MRU)",
+    "version-compare": "compare dotted numeric/version strings segment by segment (version numbers or IP-like dots)",
+    "json-path-lookup": "resolve a dotted path into nested dict/list data (JSON or dict lookups)",
+    "palindrome-check": "test whether a string reads the same forwards and backwards",
+    "temperature-conversion": "convert between Celsius and Fahrenheit",
+    "anagram-check": "test whether two strings are anagrams",
+    "fibonacci": "compute Fibonacci numbers",
+    "sorting": "sort a collection",
+    "arithmetic": "basic numeric arithmetic",
+    "other": "none of the above",
+}
+_CANON_INSTR = (
+    "Which single reusable coding building block does this unit-test file define? "
+    "Judge by behavior, not by the words in the test (a disguised reuse must land "
+    "on its base block's name)."
+)
+
+
+def _systemone_choice(
+    base_url: str, state: str, instructions: str, criteria: dict,
+    model: str = "", timeout: float = 60.0,
+) -> dict | None:
+    payload = {
+        "state": state[:6000],
+        "questions": {"block": {"type": "choice",
+                                  "instructions": instructions,
+                                  "criteria": criteria}},
+    }
+    if model:
+        payload["model"] = model
+    req = urllib.request.Request(
+        base_url.rstrip("/") + "/v1/systemone",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    return (body.get("answers") or {}).get("block")
+
+
+def make_colibri_canonicalizer(
+    base_url: str | None = None,
+    model: str = "",
+    confidence_floor: float = 0.6,
+    ask_fn: Callable[[str, str, dict], dict | None] | None = None,
+    fallback: Callable[[str], str] | None = None,
+) -> Callable[[str], str]:
+    """Deterministic canonicalizer via a decision endpoint (colibri `/v1/systemone`).
+
+    colibri answers a `choice` over CANONICAL_LABELS with a softmax + confidence
+    and generates no text (cost 0). When the endpoint is down, the choice is
+    "other", or the confidence is below `confidence_floor`, we fall back to
+    `fallback` (usually the LLM canonicalizer), so the loop still runs.
+    """
+    if not base_url:
+        base_url = _env("COLI_BASE_URL", "http://127.0.0.1:8000")
+    if not model:
+        model = _env("COLI_MODEL", "")
+    _cache: dict[str, str] = {}
+
+    def _ask(state: str) -> dict | None:
+        if ask_fn is not None:
+            return ask_fn(state, _CANON_INSTR, CANONICAL_LABELS)
+        return _systemone_choice(base_url, state, _CANON_INSTR, CANONICAL_LABELS, model)
+
+    def canonicalizer(test_content: str) -> str:
+        key = hashlib.sha256(test_content.encode("utf-8")).hexdigest()[:16]
+        if key in _cache:
+            return _cache[key]
+        ans: dict | None = None
+        try:
+            ans = _ask(test_content)
+        except Exception:  # noqa: BLE001  (endpoint down -> fallback)
+            ans = None
+        choice = (ans or {}).get("choice")
+        conf = float((ans or {}).get("confidence") or 0.0)
+        canon = choice if (choice and choice != "other" and conf >= confidence_floor) else None
+        if canon is None and fallback is not None:
+            canon = fallback(test_content)
+        if not canon:
+            canon = f"bf:{key}"
+        _cache[key] = canon
+        return canon
+
+    return canonicalizer
+
+
 def make_llm_canonicalizer(
+    base_url: str | None = None,
+    api_key: str = "",
+    model: str = "",
+    timeout: float = 60.0,
+) -> Callable[[str], str] | None:
+    """Factory: canonicalizer(test_content) -> building-block key.
+
+    Dispatches to the deterministic colibri decision channel when
+    `TURNS_CANONICALIZER=colibri`, with the LLM canonicalizer as fallback;
+    otherwise the LLM canonicalizer alone (the historical behavior).
+    """
+    llm = _make_llm_canonicalizer_impl(
+        base_url=base_url, api_key=api_key, model=model, timeout=timeout)
+    if _env("TURNS_CANONICALIZER", "") == "colibri":
+        return make_colibri_canonicalizer(fallback=llm)
+    return llm
+
+
+def _make_llm_canonicalizer_impl(
     base_url: str | None = None,
     api_key: str = "",
     model: str = "",

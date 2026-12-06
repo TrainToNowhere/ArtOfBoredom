@@ -345,5 +345,52 @@ class TestOrchestratorLoop(unittest.TestCase):
             self.assertEqual(entry.source, "escalated")
 
 
+class TestColibriCanonicalizer(unittest.TestCase):
+    """Deterministic decision-channel canonicalizer (colibri /v1/systemone)."""
+
+    def test_vocabulary_has_building_blocks(self):
+        from llm_reasoner import CANONICAL_LABELS
+        for key in ("string-formatting", "run-length-compression", "cache-eviction",
+                    "version-compare", "json-path-lookup", "other"):
+            self.assertIn(key, CANONICAL_LABELS)
+            self.assertTrue(CANONICAL_LABELS[key])
+
+    def test_confident_choice_is_used(self):
+        from llm_reasoner import make_colibri_canonicalizer
+        c = make_colibri_canonicalizer(
+            ask_fn=lambda s, i, cr: {"choice": "version-compare", "confidence": 0.99},
+            fallback=lambda s: "llm-key")
+        self.assertEqual(c("test_a"), "version-compare")
+
+    def test_low_confidence_falls_back(self):
+        from llm_reasoner import make_colibri_canonicalizer
+        c = make_colibri_canonicalizer(
+            ask_fn=lambda s, i, cr: {"choice": "other", "confidence": 0.99},
+            fallback=lambda s: "llm-key")
+        self.assertEqual(c("test_b"), "llm-key")
+
+    def test_endpoint_down_falls_back(self):
+        from llm_reasoner import make_colibri_canonicalizer
+
+        def boom(s, i, cr):
+            raise RuntimeError("endpoint down")
+
+        c = make_colibri_canonicalizer(ask_fn=boom, fallback=lambda s: "llm-key")
+        self.assertEqual(c("test_c"), "llm-key")
+
+    def test_cache_avoids_second_call(self):
+        from llm_reasoner import make_colibri_canonicalizer
+        calls = {"n": 0}
+
+        def ask(s, i, cr):
+            calls["n"] += 1
+            return {"choice": "fibonacci", "confidence": 1.0}
+
+        c = make_colibri_canonicalizer(ask_fn=ask)
+        self.assertEqual(c("same_body"), "fibonacci")
+        self.assertEqual(c("same_body"), "fibonacci")
+        self.assertEqual(calls["n"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

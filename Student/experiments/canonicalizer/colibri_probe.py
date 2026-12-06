@@ -23,15 +23,25 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BASE = os.environ.get("COLI_BASE_URL", "http://127.0.0.1:8000")
 
-# The canonical vocabulary (from src/llm_reasoner.py) plus the scale blocks.
-LABELS = [
-    "string-formatting", "run-length-compression", "cache-eviction",
-    "version-compare", "json-path-lookup", "ip-comparison",
-    "dotted-path-lookup", "palindrome-check", "temperature-conversion",
-    "anagram-check", "fibonacci", "sorting", "arithmetic", "other",
-]
+# The canonical vocabulary = BUILDING BLOCKS, not surface features. A disguised
+# reuse (ipcmp is semver in disguise; xget is json_path in disguise) must land on
+# the SAME label as its base, so descriptions talk about the block's semantics.
+LABELS = {
+    "string-formatting": "build a small formatted string from inputs, e.g. a greeting",
+    "run-length-compression": "encode/decode runs of repeated characters with digit run counts",
+    "cache-eviction": "fixed-capacity key-value cache with a recency-based eviction policy (LRU or MRU)",
+    "version-compare": "compare dotted numeric/version strings segment by segment (version numbers or IP-like dots)",
+    "json-path-lookup": "resolve a dotted path into nested dict/list data (JSON or dict lookups)",
+    "palindrome-check": "test whether a string reads the same forwards and backwards",
+    "temperature-conversion": "convert between Celsius and Fahrenheit",
+    "anagram-check": "test whether two strings are anagrams",
+    "fibonacci": "compute Fibonacci numbers",
+    "sorting": "sort a collection",
+    "arithmetic": "basic numeric arithmetic",
+    "other": "none of the above",
+}
 
-# (task, dir, test file, expected canonical)
+# (task, dir, test file, expected BUILDING-BLOCK canonical)
 CASES = [
     ("hello", "hello", "test_hello.py", "string-formatting"),
     ("rle", "rle", "test_rle.py", "run-length-compression"),
@@ -40,8 +50,8 @@ CASES = [
     ("json_path", "json_path", "test_json_path.py", "json-path-lookup"),
     ("echo", "echo", "test_echo.py", "string-formatting"),
     ("ziprun", "ziprun", "test_ziprun.py", "run-length-compression"),
-    ("ipcmp", "ipcmp", "test_ipcmp.py", "ip-comparison"),
-    ("xget", "xget", "test_xget.py", "dotted-path-lookup"),
+    ("ipcmp", "ipcmp", "test_ipcmp.py", "version-compare"),
+    ("xget", "xget", "test_xget.py", "json-path-lookup"),
     ("mru", "mru", "test_mru.py", "cache-eviction"),
     ("palin", "palin", "test_palin.py", "palindrome-check"),
     ("tempconv", "tempconv", "test_tempconv.py", "temperature-conversion"),
@@ -65,8 +75,11 @@ def ask(test_text: str, question: dict) -> dict:
 def main() -> None:
     q = {"block": {
         "type": "choice",
-        "instructions": "What single reusable coding building block does this unit-test file define?",
-        "criteria": {label: None for label in LABELS},
+        "instructions": ("Which single reusable coding building block does this "
+                         "unit-test file define? Judge by behavior, not by the "
+                         "words in the test (a disguised reuse must land on its "
+                         "base block's name)."),
+        "criteria": LABELS,
     }}
     n_correct = 0
     for name, d, test, expected in CASES:
