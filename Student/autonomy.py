@@ -100,9 +100,18 @@ def reflect_practice(data_dir: Path, escalate: str | None, failed: list[dict],
             variant = reps(item["task"], "restate the task in other words", "", []) or item["task"]
         target = tdir / item["target"]
         target.write_text(item["stub"], encoding="utf-8")
-        reasoner = make_llm_reasoner(str(target), item["test"])
-        esc = (make_llm_reasoner(str(target), item["test"], model_override=escalate,
-                                 temperature_override=0.3) if escalate else None)
+        if mode == "original" and escalate:
+            # Use the teacher as the PRIMARY reasoner (this is how it solved the
+            # mru boundary cold); only escalating to it with 2 corrections was not
+            # enough. This is the machine learning the block it keeps failing.
+            reasoner = make_llm_reasoner(str(target), item["test"],
+                                         model_override=escalate,
+                                         temperature_override=0.3)
+            esc = None
+        else:
+            reasoner = make_llm_reasoner(str(target), item["test"])
+            esc = (make_llm_reasoner(str(target), item["test"], model_override=escalate,
+                                     temperature_override=0.3) if escalate else None)
         orch = Orchestrator(
             data_dir=prac_dir, workspace=tdir, max_corrections=3, max_reframes=3,
             verify_memory_hits=True, use_embeddings=True, reasoner=reasoner,
