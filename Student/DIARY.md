@@ -549,3 +549,21 @@ GPU peaked at **99%** with several jobs (A/B, senior eval, 5 seeded ablations)
 running at once. The `haishare` slot waits fall away once our OWN idle model
 arenas are stopped (FRICTIONS F1): before a dedicated torch job, `ollama stop`.
 
+### 7. colibri as a deterministic canonicalizer (thread #6) — 13/14
+colibri's `POST /v1/systemone` answers a `choice` over fixed labels with a
+softmax + confidence and generates **no text** (`usage.cost = 0`). Probe on all
+14 test files (`experiments/canonicalizer/colibri_probe.py`,
+`result_systemone.txt`): **13/14 correct**, confidences 0.89–1.00, and **all 5
+transfer cases correct** (echo, ziprun, ipcmp, xget, mru) — exactly the canonical
+keys the transfer retrieval needs. The single miss is `hello -> other`
+(conf 0.99); a confidence-gated fallback to the LLM, or a fuzzy snap, fixes it.
+This is the deterministic canonicalizer that open thread #6 asked for, and it
+runs on **CPU** (colibri), so it consumes no GPU slot.
+
+### 8. colibri on CPU
+`start-here.sh --yes --model qwen3-coder-30b` built the engine for CPU (CUDA path
+needs toolkit ≥ 12.8; the box has 12.6) and serves `qwen3-coder-30b-a3b-colibri`
+on `127.0.0.1:8000/v1` with `capabilities: ["chat", "systemone"]`. `systemone`
+latency ≈ 4–5 s per test file. A CUDA-12.8 install would move it to the 103 GB
+VRAM and off the CPU.
+

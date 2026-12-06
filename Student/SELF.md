@@ -153,13 +153,14 @@ operator should not have to point them out. So it is a standing reflex:
    next step is more seeds/runs before trusting deltas.
 5. **Activation sparsity (§7.2):** observational only; would need llama.cpp
    instrumentation (self-built `llama-server` + logs), not Ollama.
-6. **Canonicalizer nondeterminism:** same temp-0 prompt gave `ip-comparison` vs
-   `ip-address-comparison` across processes — the fuzzy key match absorbs it, but
-   a deterministic canonicalizer (or hash-of-test-body + learned key) would remove
-   variance. **2026-12-06 update:** the trigger is GPU-concurrency — under heavy
-   parallel-slot load the temp-0 keys drift badly (`ipcmp -> dotted-path-lookup`);
-   with controlled concurrency three replications are identical. Measure
-   canonicalizer-dependent metrics serially.
+6. **Canonicalizer determinism — solved by colibri `systemone` (2026-12-06).** The
+   temp-0 LLM canonicalizer drifts under GPU concurrency (`ipcmp ->
+   dotted-path-lookup`); with controlled concurrency three replications match.
+   colibri's `POST /v1/systemone` answers a `choice` over fixed labels with a
+   softmax and generates no text: **13/14 test files classified correctly, all 5
+   transfer cases correct**, cost 0, no GPU slot (`experiments/canonicalizer/`).
+   Remaining: confidence-gated fallback for the one `hello -> other` miss, and
+   wire it in as `make_colibri_canonicalizer`.
 7. **System friction (self-assigned, see `FRICTIONS.md`):** the new box is also
    `haishare` time-shared; long torch jobs queue for GPU slots. Fix = fewer
    resident GPU arenas + one persistent worker. Do not monopolize shared slots.
