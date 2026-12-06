@@ -417,6 +417,19 @@ class TestColibriCanonicalizer(unittest.TestCase):
         self.assertEqual(calls["n"], 1)
 
 
+class TestHumanReviewSample(unittest.TestCase):
+    def test_stratified_sample_is_bounded(self):
+        import sys as _sys
+        from pathlib import Path as _P
+        _sys.path.insert(0, str(_P(__file__).resolve().parent.parent / "tools"))
+        import human_review_sample as hr
+        rows = ([{"task": "a", "messages": [{"content": "p"}, {"content": "c"}]}] * 4
+                + [{"task": "b", "messages": [{"content": "p"}, {"content": "c"}]}] * 3)
+        out = hr.sample(rows, 5, 1)
+        self.assertEqual(len(out), 5)
+        self.assertEqual(hr.sample(rows, 5, 1), out)  # deterministic
+
+
 class TestTestAuthor(unittest.TestCase):
     """T16 test-author non-vacuity check (§12)."""
 

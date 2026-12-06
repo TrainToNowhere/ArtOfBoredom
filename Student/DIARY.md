@@ -776,3 +776,9 @@ calibration corpus; the top 75 % carry 98.7 %. **10.5 % of experts are never see
 in the calibration set. So whole-expert pruning (keep ~50-75 %) is a real §8 lever,
 with the caveat that a broader calibration corpus is needed before trusting it.
 `data/expert_prune_plan.json`.
+
+### 7s. T15 done - human-review sample for the self-distilled corpus (§12)
+`tools/human_review_sample.py` surfaces a deterministic, task-stratified sample of
+the corpus as `data/corpus/human_review.md` + `.jsonl` for human inspection — the
+§12 countermeasure against self-referential collapse. (The split tool from T15 is
+already committed; the human channel now exists as a readable artifact.)
