@@ -640,6 +640,14 @@ Deterministic, and one hit more than the LLM-canonicalizer scale run (0.778).
   now end-to-end: `serve_adapter.py` + `model_router.py` + colibri canonicalizer.
 
 
+### 7l. T4 done — the cross-encoder reranker lifts top-1 from 0.8 to 1.0
+`experiments/retrieval/eval_retrieval.py` over 10 labeled natural-language queries
+(transfer paraphrases -> base block): RRF (BM25 + dense + proof) top-1 **0.80**;
+adding the cross-encoder `BAAI/bge-reranker-v2-m3` to rerank the RRF candidates ->
+**1.00**. CONCEPT_LONG §4.5's "largest precision lever" is confirmed on our data.
+Note: the first attempt silently kept RRF order because the harness ran on system
+Python (no sentence-transformers); reranker-dependent runs must use the venv.
+
 ### 7k. T7 done — MoE-substrate specialist (CONCEPT_LONG §6.3) works
 Trained an **attention-only LoRA (13.4 M params, 0.044 %)** on Qwen3-Coder-30B-A3B
 in bf16 (150 steps, loss 0.27, ~21 min), served it (`serve_adapter.py`, `:8002`),

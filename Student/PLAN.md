@@ -71,3 +71,5 @@ repo change (+ tests). Lanes run in parallel.
 - 2026-12-06 — **T7 done (T7b)**: attention-only LoRA (13.4 M) on Qwen3-Coder-30B-A3B
   bf16, served and evaluated cold: pass 0.8, pass@1 0.6 (semver green without
   enrichment). Adapter `data/adapters/moe-r16` (26.8 MB bf16).
+- 2026-12-06 — **T4 done**: cross-encoder reranker lifts retrieval top-1 0.80 -> 1.00
+  on 10 labeled queries (`data/eval/newhw/retrieval_{rrf,rerank}.json`).
