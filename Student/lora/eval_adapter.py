@@ -47,10 +47,21 @@ def run_suite(name: str) -> tuple[bool, int, int]:
     return p.returncode == 0, passed, total
 
 
-def generate(model, tokenizer, spec: str, max_new_tokens: int, greedy: bool) -> str:
+# One shared output contract for BOTH variants, so the A/B measures capability,
+# not formatting discipline (the earlier run's base 0/0 were prose-wrapped).
+SYSTEM_CODE = (
+    "You are a coding assistant. Reply with ONLY the complete Python source code "
+    "for the requested module, with no explanations, no prose and no markdown "
+    "fences. Define exactly the function(s)/class(es) the task names."
+)
+
+
+def generate(model, tokenizer, spec: str, max_new_tokens: int, greedy: bool,
+             use_system: bool = True) -> str:
     import torch
 
-    messages = [{"role": "user", "content": spec}]
+    messages = ([{"role": "system", "content": SYSTEM_CODE}] if use_system else []) + \
+               [{"role": "user", "content": spec}]
     text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
     ids = tokenizer(text, return_tensors="pt").to(model.device)
     with torch.no_grad():
@@ -103,12 +114,15 @@ def main() -> None:
     ap.add_argument("--tasks", nargs="*", default=None)
     ap.add_argument("--max-new-tokens", type=int, default=512)
     ap.add_argument("--greedy", action="store_true")
+    ap.add_argument("--no-system", action="store_true",
+                    help="omit the shared code-only system contract")
     ap.add_argument("--out", default="")
     args = ap.parse_args()
 
     tasks = args.tasks or [n for n, _ in SPECS]
     results = {"base": {}, "adapter": {}, "meta": {
         "base": args.base, "adapter": args.adapter, "greedy": args.greedy,
+        "shared_system_contract": not args.no_system,
         "tasks": tasks, "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }}
 
@@ -121,7 +135,8 @@ def main() -> None:
             if target.exists():
                 target.unlink()
             t0 = time.time()
-            code = generate(model, tokenizer, SPEC_MAP[name], args.max_new_tokens, args.greedy)
+            code = generate(model, tokenizer, SPEC_MAP[name], args.max_new_tokens,
+                            args.greedy, use_system=not args.no_system)
             target.write_text(code, encoding="utf-8")
             ok, passed, total = run_suite(name)
             results[variant][name] = {

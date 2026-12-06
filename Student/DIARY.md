@@ -549,6 +549,19 @@ GPU peaked at **99%** with several jobs (A/B, senior eval, 5 seeded ablations)
 running at once. The `haishare` slot waits fall away once our OWN idle model
 arenas are stopped (FRICTIONS F1): before a dedicated torch job, `ollama stop`.
 
+### 7a. Specialist — a FAIR A/B with a shared contract (`data/eval/lora_ab_fair.json`)
+The +0.222 in `lora_ab_inproc.json` was partly interface discipline (base wraps
+code in prose). Giving BOTH variants the same code-only system contract:
+
+| | base | adapter |
+|---|---|---|
+| pass | 0.778 (7/9) | **0.889 (8/9)** |
+| fails | semver, hello (3/4) | semver |
+
+**delta +0.111.** The remaining gain is real: the adapter fixes `hello` to 4/4
+and is 1.3–2× faster per spec. Both still fail `semver`. +0.111 is the number to
+beat end-to-end (served adapter + router).
+
 ### 7b. colibri canonicalizer wired in and measured clean (thread #6 solved)
 `make_colibri_canonicalizer` (env `TURNS_CANONICALIZER=colibri`, `src/llm_reasoner.py`)
 uses `/v1/systemone` with block **descriptions** and a confidence-gated LLM

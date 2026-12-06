@@ -138,11 +138,13 @@ operator should not have to point them out. So it is a standing reflex:
 
 ## Open threads (pull-ranked)
 
-1. **Specialist: won the in-process A/B (0.667→0.889) — now make it deploy and
-   win end-to-end:** serve the adapter (GGUF `llama-server` or colibri), router
-   per-theme selection, and a fair A/B that shares one output contract (kill the
-   interface-discipline confound). The delta in `lora_ab_inproc.json` is the
-   number to beat.
+1. **Specialist: fair A/B win (0.778→0.889, +0.111) — now deploy end-to-end.**
+   With one shared code-only contract for base and adapter (`lora_ab_fair.json`)
+   the delta halves from the +0.222 of the no-contract run: half was interface
+   discipline, half is real (adapter fixes `hello` 3/4→4/4, faster). **+0.111 on
+   `lora_ab_fair.json` is the number to beat.** Next: serve the adapter (GGUF
+   `llama-server` or colibri) with router per-theme selection and beat it
+   end-to-end in the real loop; both still fail `semver`.
 2. **`mru` (Most-Recently-Used inversion) — NOT a boundary (2026-12-06):**
    `qwen3.8:27b` solves it **3/3 cold**; 7B/30B-coder rejections were a model-
    scale limit, and the few-shot trace hurts a capable model. Remaining question:
