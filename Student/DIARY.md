@@ -727,6 +727,15 @@ Findings:
   `.coli_usage` into a `block -> expert histogram` row (`data/expert_profiles.jsonl`),
   ready to key by the canonical block once a tier emits the telemetry.
 
+### 7r. T13 - speculative decoding: attempted, tooling-blocked
+`experiments/perf/spec_decode_bench.py` (7B + Qwen2.5-Coder-0.5B draft, universal
+assisted decoding). Error 1: main/draft tokenizers differ -> passed
+`tokenizer`/`assistant_tokenizer`. Error 2: `modeling_qwen2.q_proj` reshape on a
+0-element tensor - universal-assisted-decoding fragility on this transformers 5.26
+stack. Not resolved here. The lever stays open; the robust path is llama.cpp
+`--draft-model` (needs a CUDA >= 12.8 build) or a draft that shares the base's exact
+tokenizer.
+
 ### 7q. T11 - per-theme adapters: infrastructure + a winning numeric specialist
 `serve_adapter.py` now serves multiple adapters on one base and hot-swaps by the
 request's `model` (ADAPTERS JSON). First numeric attempt trained only tempconv

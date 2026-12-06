@@ -28,7 +28,7 @@ repo change (+ tests). Lanes run in parallel.
 | T10 | **Activation logging** | **done** (`logs/activations.jsonl`) |
 | T11 | per-theme adapters + automatic hot-swap | todo |
 | T12 | **Corpus (Phase 0)** ~100 verified tasks | todo |
-| T13 | Speculative decoding (0.5B draft) | todo |
+| T13 | Speculative decoding (0.5B draft) | attempted, tooling-blocked |
 | T14 | Expert pruning (whole experts, router importance) | todo (after T8/T9) |
 | T15 | train/valid/test split (+ human sample) | **done (split tool); human sample todo** |
 | T16 | Test-author specialist (independent) | todo |
@@ -79,3 +79,6 @@ repo change (+ tests). Lanes run in parallel.
 - 2026-12-06 — **T12 done**: corpus grown to 65 verified pairs (`lora_data_v3`, 55/10 JSON).
 - 2026-12-06 — **T11 done**: multi-adapter serve (hot-swap per request model) + a
   numeric theme adapter beating base 0.667 -> 1.000 on semver/tempconv/fib.
+- 2026-12-06 — **T13 attempted, tooling-blocked**: universal assisted decoding fails
+  on the transformers 5.26 / Qwen2 stack (tokenizer + reshape errors). Bench tool
+  committed; robust path is llama.cpp `--draft-model`.
