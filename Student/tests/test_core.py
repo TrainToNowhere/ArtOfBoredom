@@ -461,6 +461,16 @@ class TestThemeReasoner(unittest.TestCase):
             self.assertEqual(captured["model"], "generalist")
 
 
+class TestIndexRepo(unittest.TestCase):
+    def test_imported_modules(self):
+        import sys as _sys
+        from pathlib import Path as _P
+        _sys.path.insert(0, str(_P(__file__).resolve().parent.parent / "tools"))
+        import index_repo as ir
+        src = "import os\nfrom calc import add\nfrom a.b import c\nimport unittest\n"
+        self.assertEqual(ir.imported_modules(src), ["a", "calc", "os", "unittest"])
+
+
 class TestHumanReviewSample(unittest.TestCase):
     def test_stratified_sample_is_bounded(self):
         import sys as _sys

@@ -792,6 +792,14 @@ the corpus as `data/corpus/human_review.md` + `.jsonl` for human inspection — 
 §12 countermeasure against self-referential collapse. (The split tool from T15 is
 already committed; the human channel now exists as a readable artifact.)
 
+### 7y. Repo memory (#4): index a repo's own tests -> warm start
+`tools/index_repo.py` scans a repo for GREEN test files, canonicalizes each (colibri),
+and stores a Q-Mem entry whose spec is the test file, `code` is the module under test
+and `tests` is the verifying command. Demo: a 2-module repo indexed (2/2 entries:
+arithmetic, string-formatting) -> stubbing `mathmod.py` and running `fragments fix`
+gave **from_memory true, n_attempts 1, suite_ok, 4.8 s** (vs ~20 s cold); it replayed
+the verified code. On a new repo the memory is no longer empty - the loop starts warm.
+
 ### 7x. Reliability (#2): robust JSON extractor kills the parse fallbacks
 - `_extract_json` (balanced-brace, string-aware, handles prose/fences) replaced the
   naive fence-strip in the reasoner.
