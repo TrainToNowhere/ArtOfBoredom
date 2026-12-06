@@ -93,6 +93,19 @@ python3 eval_ablations.py abl_seeded '' 3
   `tools/model_router.py`, `tools/expert_profile.py`, `tools/moe_analyze.py`,
   `tools/moe_prune_plan.py`, `tools/prune_moe_experts.py`.
 
+## Best known configuration (2026-12-06)
+
+- **Retrieval:** colibri deterministic canonicalizer (`TURNS_CANONICALIZER=colibri`,
+  `:8000`) + cross-encoder reranker (`RERANK_MODEL=BAAI/bge-reranker-v2-m3`).
+- **Specialists:** one base, several adapters served together
+  (`lora/serve_adapter.py` `ADAPTERS`), selected per building block by
+  `make_theme_reasoner` / `TURNS_BLOCK_MODELS` → generalist 0.8 → routed **1.0**
+  (semver fixed by the numeric adapter).
+- **Server:** `OLLAMA_CONTEXT_LENGTH=4096`; before a heavy GPU job `ollama stop`
+  (FRICTIONS F1); `EMBED_BASE_URL` on a dead port when dense retrieval is not needed.
+- **Runner:** `python3 fragments.py solve "<task>" --dir <task dir> --target X.py
+  --test test_X.py` (coding-agent entry point).
+
 ## Tools (added 2026-12-06)
 
 ```
