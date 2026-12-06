@@ -49,6 +49,8 @@ def jaccard(a: set, b: set) -> float:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--top", type=int, default=20)
+    ap.add_argument("--consensus", type=int, default=7,
+                    help="how many of the blocks must share an expert to call it consensus")
     ap.add_argument("--profiles", default=str(PROFILES))
     args = ap.parse_args()
     prof = load(Path(args.profiles))
@@ -77,7 +79,27 @@ def main() -> None:
     union = set.union(*tops.values())
     print(f"\ncore (in every top set): {len(core)}   union: {len(union)}   "
           f"core/union = {len(core)/max(len(union),1):.3f}")
-    print("=> high overlap means experts are not task-selective; low overlap means a signature")
+
+    # T9: per-block expert packs. A "consensus" expert is hot in >= floor blocks;
+    # a "specific" expert is hot in exactly one block (that block's own pack).
+    from collections import Counter
+    presence = Counter()
+    for b in blocks:
+        for k in tops[b]:
+            presence[k] += 1
+    consensus = {k for k, n in presence.items() if n >= args.consensus}
+    specific = {b: {k for k in tops[b] if presence[k] == 1} for b in blocks}
+    print(f"\nconsensus experts (hot in >= {args.consensus}/{len(blocks)} blocks): {len(consensus)}")
+    for b in blocks:
+        print(f"  {b:12s} specific (only here): {len(specific[b])}"
+              + (f"  e.g. {sorted(specific[b])[:4]}" if specific[b] else ""))
+    pack = {"top_n": args.top, "consensus": sorted(consensus),
+            "specific": {b: sorted(v) for b, v in specific.items()}}
+    outpack = ROOT / "data" / "expert_core.json"
+    outpack.write_text(json.dumps(pack, indent=2), encoding="utf-8")
+    print(f"\nwrote {outpack}")
+    print("=> pack plan: keep the consensus set resident + per-block packs; the"
+          " block with many specific experts (e.g. semver) is the one that needs its own")
 
 
 if __name__ == "__main__":
