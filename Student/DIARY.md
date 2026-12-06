@@ -798,3 +798,8 @@ already committed; the human channel now exists as a readable artifact.)
 uses): a retrieval hit can now carry an expert-prefetch hint ("this block lights
 these (layer, expert) cells"). This is the concrete RAG<->experts link; the consumer
 is a prefetch hint to the streaming engine (colibri) or an expert-residency plan.
+
+Coverage curve of the hint (mean fraction of a layer's activation mass the top-K
+experts capture): `top-8 42%`, `top-16 59%`, `top-32 78%`, `top-64 97%`. So a
+residency/prefetch hint should carry ~32 experts/layer to cover ~80% of the mass;
+the 16/layer `block_experts.json` is the cheap version.
