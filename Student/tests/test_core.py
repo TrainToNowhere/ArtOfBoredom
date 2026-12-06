@@ -417,6 +417,23 @@ class TestColibriCanonicalizer(unittest.TestCase):
         self.assertEqual(calls["n"], 1)
 
 
+class TestTestAuthor(unittest.TestCase):
+    """T16 test-author non-vacuity check (§12)."""
+
+    def test_non_vacuous_vs_vacuous(self):
+        import sys as _sys
+        from pathlib import Path as _P
+        _sys.path.insert(0, str(_P(__file__).resolve().parent.parent / "tools"))
+        import test_author as ta
+        ref = "def fib(n):\n    a, b = 0, 1\n    for _ in range(n): a, b = b, a + b\n    return a\n"
+        stub = "raise NotImplementedError\n"
+        good = ("import unittest\nfrom fib import fib\n"
+                "class T(unittest.TestCase):\n    def test(self): self.assertEqual(fib(5), 5)\n")
+        self.assertTrue(ta.validate_test(good, "fib", "T", ref, stub)["non_vacuous"])
+        vacuous = "import unittest\nclass T(unittest.TestCase):\n    def test(self): pass\n"
+        self.assertFalse(ta.validate_test(vacuous, "fib", "T", ref, stub)["non_vacuous"])
+
+
 class TestMakeSplit(unittest.TestCase):
     """Deterministic 60/20/20 split (CONCEPT_LONG §9/§12)."""
 
