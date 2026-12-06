@@ -37,6 +37,7 @@ class LLMClient:
         messages: list[dict[str, str]],
         temperature: float = 0.7,
         max_tokens: int = 1024,
+        json_mode: bool = False,
     ) -> str:
         payload = {
             "model": self.model,
@@ -45,6 +46,10 @@ class LLMClient:
             "max_tokens": max_tokens,
             "stream": False,
         }
+        if json_mode:
+            # Ollama constrains decoding to valid JSON; OpenAI-compatible servers
+            # that understand response_format ignore the extra Ollama key.
+            payload["format"] = "json"
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             f"{self.base_url}/chat/completions",
@@ -238,6 +243,40 @@ def _make_llm_canonicalizer_impl(
     return canonicalizer
 
 
+def _extract_json(raw: str) -> str:
+    """Return the first balanced JSON object in `raw` (handles prose + fences)."""
+    s = raw.strip()
+    if s.startswith("```"):
+        s = s.split("\n", 1)[1] if "\n" in s else s
+        if s.rstrip().endswith("```"):
+            s = s.rstrip()[:-3]
+    start = s.find("{")
+    if start == -1:
+        return s
+    depth = 0
+    in_str = False
+    esc = False
+    for i in range(start, len(s)):
+        c = s[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+        else:
+            if c == '"':
+                in_str = True
+            elif c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    return s[start:i + 1]
+    return s[start:]
+
+
 def _clean_canonical(raw: str) -> str:
     """Normalize a model-provided building-block name into a usable canonical key."""
     if not raw or not isinstance(raw, str):
@@ -298,6 +337,7 @@ def make_llm_reasoner(
         if temperature_override is not None
         else float(_env("TURNS_TEMPERATURE", "0.7") or "0.7")
     )
+    json_mode = _env("TURNS_JSON_MODE", "") in ("1", "true", "yes")
 
     if not base_url:
         if provider == "local":
@@ -386,16 +426,8 @@ Reply with ONLY the JSON object."""
             }
 
         try:
-            raw = client.chat(messages, temperature=temperature)
-            raw = raw.strip()
-            if raw.startswith("```json"):
-                raw = raw[7:]
-            if raw.startswith("```"):
-                raw = raw[3:]
-            if raw.endswith("```"):
-                raw = raw[:-3]
-            raw = raw.strip()
-            data = json.loads(raw)
+            raw = client.chat(messages, temperature=temperature, json_mode=json_mode)
+            data = json.loads(_extract_json(raw))
 
             code = data.get("code", "")
             if code and isinstance(code, str):

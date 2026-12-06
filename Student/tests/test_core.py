@@ -417,6 +417,20 @@ class TestColibriCanonicalizer(unittest.TestCase):
         self.assertEqual(calls["n"], 1)
 
 
+class TestJsonExtract(unittest.TestCase):
+    """Robust JSON extraction from prose/fenced model output (§2 reliability)."""
+
+    def test_extract_from_prose_fence_and_strings(self):
+        import sys as _sys
+        from pathlib import Path as _P
+        _sys.path.insert(0, str(_P(__file__).resolve().parent.parent / "src"))
+        from llm_reasoner import _extract_json
+        self.assertEqual(_extract_json('answer: {"a": 1} ok'), '{"a": 1}')
+        self.assertEqual(_extract_json('```json\n{"a": {"b": 2}}\n```'), '{"a": {"b": 2}}')
+        # a brace inside a string must not close the object
+        self.assertEqual(_extract_json('{"s": "}", "n": 2}'), '{"s": "}", "n": 2}')
+
+
 class TestThemeReasoner(unittest.TestCase):
     """Router-selected specialist: pick the served model by building block (§6.1)."""
 
