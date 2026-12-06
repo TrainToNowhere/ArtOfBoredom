@@ -77,6 +77,36 @@ class Embedder:
             return None
 
 
+class Reranker:
+    """Optional cross-encoder reranker (CONCEPT_LONG §4.5: the largest precision
+    lever). Loaded lazily from sentence-transformers; OFF unless RERANK_MODEL is
+    set, so the core stays dependency-free.
+
+    Rerank only the RRF candidates (embedding is for recall, the cross-encoder for
+    precision). Returns None when unavailable, so the caller keeps the RRF order.
+    """
+
+    def __init__(self, model_name: str | None = None, device: str | None = None):
+        self.model_name = model_name or os.environ.get("RERANK_MODEL", "")
+        self.device = device or os.environ.get("RERANK_DEVICE") or None
+        self._model = None
+        self._available: bool | None = None
+
+    def rerank(self, query: str, docs: list[str]) -> list[float] | None:
+        if not self.model_name or not docs or self._available is False:
+            return None
+        try:
+            if self._model is None:
+                from sentence_transformers import CrossEncoder  # lazy, optional
+                self._model = CrossEncoder(self.model_name, device=self.device)
+            scores = self._model.predict([(query, d) for d in docs])
+            self._available = True
+            return [float(s) for s in scores]
+        except Exception:  # noqa: BLE001  (model missing/broken -> keep RRF order)
+            self._available = False
+            return None
+
+
 class BM25:
     """Tiny BM25 implementation over a list of documents."""
 
@@ -132,6 +162,9 @@ class Retriever:
         self.use_embeddings = use_embeddings
         self.embedder = embedder or (Embedder() if use_embeddings else None)
         self.use_router = use_router
+        self.reranker: Reranker | None = (
+            Reranker() if os.environ.get("RERANK_MODEL") else None)
+        self.rerank_top_n = int(os.environ.get("RERANK_TOP_N", "20"))
         self.router: Router | None = None
         if use_router and self.embedder is not None:
             self.router = Router(self.embedder, route_threshold=route_threshold)
@@ -235,7 +268,18 @@ class Retriever:
             final_scored.append((idx, base_score * proof_factor))
 
         final_scored.sort(key=lambda x: x[1], reverse=True)
-        return [self._entries[idx] for idx, _ in final_scored[:top_k]]
+        final = [self._entries[idx] for idx, _ in final_scored[:top_k]]
+
+        # §4.5: RRF+proof gives recall; the cross-encoder reranks the candidates
+        # for precision. Absent a reranker, the RRF order is kept.
+        if self.reranker is not None and len(final_scored) > 1:
+            cand = [self._entries[idx] for idx, _ in final_scored[: self.rerank_top_n]]
+            scores = self.reranker.rerank(
+                question, [f"{e.question} {e.canonical}" for e in cand])
+            if scores is not None:
+                order = sorted(range(len(cand)), key=lambda i: scores[i], reverse=True)
+                final = [cand[i] for i in order][:top_k]
+        return final
 
     def best_canonical(self, key: str, sim_threshold: float = 0.72) -> QEntry | None:
         """Return the entry whose canonical building-block key matches.

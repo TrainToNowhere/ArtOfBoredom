@@ -89,6 +89,31 @@ class TestMemoryAndRetrieval(unittest.TestCase):
         self.assertTrue(len(hits2) >= 1)
         self.assertEqual(hits2[0].id, "q_10")
 
+    def test_reranker_off_by_default(self):
+        import os
+        from retrieval import Reranker
+        os.environ.pop("RERANK_MODEL", None)
+        self.assertIsNone(Reranker().rerank("q", ["a", "b"]))
+
+    def test_reranker_reorders_candidates(self):
+        from retrieval import Retriever
+        with tempfile.TemporaryDirectory() as tmp:
+            mem = QuestionMemory(tmp)
+            mem.add(QEntry(id="q1", question="How do I parse JSON in Python?",
+                           canonical="json-parsing", hypothesis="H", status="confirmed", n_confirmed=1))
+            mem.add(QEntry(id="q2", question="How do I serialize JSON in Python?",
+                           canonical="json-serializing", hypothesis="H", status="confirmed", n_confirmed=1))
+            r = Retriever(mem, use_embeddings=False)
+            self.assertGreaterEqual(len(r.retrieve("handle JSON in Python", top_k=5)), 2)
+
+            class FakeRerank:
+                def rerank(self, q, docs):
+                    return [1.0 if "serialize" in d else 0.0 for d in docs]
+
+            r.reranker = FakeRerank()
+            hits = r.retrieve("handle JSON in Python", top_k=5)
+            self.assertEqual(hits[0].id, "q2")
+
 
 class TestVerifier(unittest.TestCase):
     def test_unittest_pass_and_fail(self):
