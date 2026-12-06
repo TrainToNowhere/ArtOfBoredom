@@ -61,7 +61,7 @@ def act_epoch(data_dir: Path, escalate: str | None, order: list[dict],
               max_reframes: int) -> list[dict]:
     rows = []
     for item in order:
-        tdir = ROOT / "tasks" / item["dir"]
+        tdir = ROOT / item["dir"]
         orch = _orch(item, tdir, data_dir, escalate, max_reframes)
         t0 = time.time()
         res = orch.solve(item["task"])
@@ -80,7 +80,7 @@ def reflect_practice(data_dir: Path, escalate: str | None,
     reps = make_llm_rephraser()
     practiced = []
     for item in failed:
-        tdir = ROOT / "tasks" / item["dir"]
+        tdir = ROOT / item["dir"]
         variant = None
         if reps is not None:
             variant = reps(item["task"], "restate the task in other words", "", [])
