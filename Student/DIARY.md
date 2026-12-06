@@ -727,6 +727,17 @@ Findings:
   `.coli_usage` into a `block -> expert histogram` row (`data/expert_profiles.jsonl`),
   ready to key by the canonical block once a tier emits the telemetry.
 
+### 7o. T14 done - expert pruning quantified (CONCEPT_LONG §8)
+`tools/prune_eval_inmemory.py` loads Qwen3-Coder-30B-A3B on the GPU, computes LM loss
+on the 55 verified corpus pairs, then **prunes each MoE layer to its top-64 experts**
+(router importance from T8) IN PLACE and recomputes: **perplexity 4.83 (full) ->
+5.27 (50% experts)**, loss 1.576 -> 1.663. So halving the experts costs ~+9%
+perplexity — a real but modest §8 lever, and a path to a smaller custom MoE. The
+model surgery (transformers 5.x: slice `experts.gate_up_proj`/`down_proj` and
+`gate.weight` dim 0) is in `tools/prune_moe_experts.py`.
+Friction: saving the pruned model hit a **full disk** (57 GB base + 29 GB pruned vs
+34 GB free); the in-memory eval avoids the write.
+
 ### 7n. T16 done - independent test-author with a non-vacuity guard
 `tools/test_author.py` writes a unittest suite from a reference + task and ACCEPTS it
 only if it passes on the reference AND fails on a stub. Demonstrated: the 7B produced
