@@ -6,7 +6,7 @@ TEACHER ?= qwen3-coder-30b-a3b:latest
 BASE ?= http://127.0.0.1:11434/v1
 ENV = TURNS_PROVIDER=custom TURNS_BASE_URL=$(BASE) TURNS_MODEL=$(MODEL)
 
-.PHONY: test cold warm transfer metrics ablations eval help
+.PHONY: test cold warm transfer metrics ablations eval summary canon-probe help
 
 test:            ## run the unit test suite (no server needed)
 	python3 -m unittest discover -s tests -v
@@ -30,6 +30,12 @@ scale:           ## memory-growth corpus; e.g. make scale MODE=warm
 	$(ENV) python3 eval_scale.py $(MODE)
 
 eval: test metrics ## run everything verifiable locally
+
+summary:         ## one-screen summary of every data/eval/*.json
+	python3 tools/summarize_results.py
+
+canon-probe:     ## colibri deterministic canonicalizer probe (needs colibri :8000)
+	python3 experiments/canonicalizer/colibri_probe.py
 
 help:            ## show this help
 	@grep -E '^[a-zA-Z_-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*##' '{printf "  %-12s %s\n", $$1, $$2}'
