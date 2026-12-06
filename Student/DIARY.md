@@ -640,6 +640,23 @@ Deterministic, and one hit more than the LLM-canonicalizer scale run (0.778).
   now end-to-end: `serve_adapter.py` + `model_router.py` + colibri canonicalizer.
 
 
+### 7i. MoE expert profiling (T8) — `semver` is expert-distinct, easy blocks share a core
+Loaded Qwen3-Coder-30B-A3B-Instruct (57 GB) and hooked every router
+(`layers.N.mlp.gate`, top-8) over the 9 building-block specs; wrote 9
+`block -> expert` profiles (`data/expert_profiles.jsonl`) and per-prompt
+activations (`logs/activations.jsonl`).
+Findings (`tools/moe_analyze.py`):
+- Each block touches 3300-4000 of the 6144 (layer,expert) slots.
+- The easy blocks (anagram, fib, hello, palin, rle, tempconv, lru) share the SAME
+  hot experts (9:27, 16:64, 18:40, 6:40).
+- **`semver` is an outlier**: its hot experts (31:58, 19:58, 21:108, 4:78) differ
+  from every other block — top-20 Jaccard ~0.00-0.03. The one block that kept
+  failing is the one whose routing is distinct.
+- Mean top-20 Jaccard 0.227; no expert in all 9 sets (core 0), union 96/180.
+Interpretation: activation is partly task-selective — there IS a per-block expert
+signature, strongest for the distinct/hard block. This supports per-block expert
+prefetch/packing (T9) and explains `semver`'s difficulty mechanistically.
+
 ### 7h. `semver` closed — the served specialist solves the whole corpus (pass@1 1.0)
 Harvested three verified semver solutions (base 45 L, scale 24 L, n30b 43 L) and
 added them to the JSON training set via `lora/build_json_dataset.py --extra`
