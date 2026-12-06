@@ -46,6 +46,9 @@ def main() -> None:
     ap.add_argument("--out", default=str(ROOT / "data" / "adapters" / "coder-r8"))
     ap.add_argument("--dataset", default="",
                     help="dir with train.jsonl/dev.jsonl from lora/build_dataset.py")
+    ap.add_argument("--targets", default="",
+                    help="comma list of LoRA target modules; default: attention-only on a"
+                         " MoE base, full MLP set on a dense base (CONCEPT_LONG §6.3)")
     ap.add_argument("--steps", type=int, default=120)
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--rank", type=int, default=8)
@@ -105,10 +108,25 @@ def main() -> None:
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
 
+    # CONCEPT_LONG §6.3: on a MoE base, adapt attention/shared layers, NOT the
+    # routed experts (they are already specialised). Detect a MoE config and
+    # restrict targets accordingly; a dense base keeps the full MLP target set.
+    _cfg = getattr(model, "config", None)
+    _is_moe = any(getattr(_cfg, a, None) for a in
+                  ("num_experts", "num_local_experts", "n_routed_experts", "moe_intermediate_size")) \
+        if _cfg is not None else False
+    if args.targets:
+        targets = [t.strip() for t in args.targets.split(",") if t.strip()]
+    elif _is_moe:
+        targets = ["q_proj", "k_proj", "v_proj", "o_proj"]
+        print(f"[lora] MoE base detected -> attention-only targets (\u00a76.3): {targets}")
+    else:
+        targets = ["q_proj", "k_proj", "v_proj", "o_proj",
+                   "gate_proj", "up_proj", "down_proj"]
+
     lora = LoraConfig(
         r=args.rank, lora_alpha=args.rank * 2, lora_dropout=0.05,
-        target_modules=["q_proj", "k_proj", "v_proj", "o_proj",
-                        "gate_proj", "up_proj", "down_proj"],
+        target_modules=targets,
         task_type="CAUSAL_LM", bias="none")
     model = get_peft_model(model, lora)
     model.print_trainable_parameters()

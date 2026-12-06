@@ -179,6 +179,12 @@ operator should not have to point them out. So it is a standing reflex:
    real per-block expert sets. **Controlled PILOT A/B (2026-12-06): prefetch does
    not pay when the model fits in RAM** (PILOT=0 48.4 vs PILOT=1 45.4 tok/s on a
    RAM-resident 19 GB model) — it only helps in the true disk-streaming regime.
+   **T8 (2026-12-06) profiling the real routing** (transformers router hook on
+   Qwen3-Coder-30B-A3B, `tools/moe_router_probe.py` + `tools/moe_analyze.py`):
+   activation **is** partly task-selective — `semver` is an expert outlier
+   (top-20 Jaccard ~0.00-0.03 vs every other block) while the easy blocks share
+   hot experts (mean Jaccard 0.227, no common core). Next: T9 (pack/prefetch the
+   per-block expert subset), T7 (30B-A3B attention-only LoRA, §6.3).
 
 ## Restart procedure (what I would do, in order)
 
