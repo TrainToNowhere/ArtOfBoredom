@@ -48,27 +48,30 @@ def main() -> None:
     n_keep = min(len(x) for x in per_layer)
     print(f"[prune] keeping {n_keep} experts/layer (ratio {args.ratio}%)", flush=True)
     tokenizer = AutoTokenizer.from_pretrained(args.moe, trust_remote_code=True)
+    # The full MoE is ~60 GB; the pod has 32 GB RAM, so the model must sit on the
+    # GPU (91 GB usable) for the surgery. Save afterwards, then serve.
     model = AutoModelForCausalLM.from_pretrained(
-        args.moe, torch_dtype=torch.bfloat16, device_map="cpu", trust_remote_code=True)
+        args.moe, torch_dtype=torch.bfloat16, device_map="auto", trust_remote_code=True)
     model.eval()
 
+    # transformers >= 5.x: Qwen3MoeExperts stores experts as 3D tensors
+    # (gate_up_proj [E, 2I, H], down_proj [E, H, I]) and Qwen3MoeTopKRouter has
+    # weight [E, H]. Pruning = slice dim 0 of all three and set num_experts.
     pruned = 0
     for i, layer in enumerate(model.model.layers):
         mlp = getattr(layer, "mlp", None)
         if mlp is None or not hasattr(mlp, "experts"):
             continue
-        ids = per_layer[i] if i < len(per_layer) else list(range(len(mlp.experts)))
-        ids = [j for j in ids if j < len(mlp.experts)][:n_keep]
-        old_gate = mlp.gate
-        mlp.experts = torch.nn.ModuleList([mlp.experts[j] for j in ids])
-        new_gate = torch.nn.Linear(old_gate.in_features, len(ids),
-                                   bias=old_gate.bias is not None,
-                                   dtype=old_gate.weight.dtype)
+        ex, rt = mlp.experts, mlp.gate
+        e_cur = getattr(ex, "num_experts", ex.gate_up_proj.shape[0])
+        ids = per_layer[i] if i < len(per_layer) else list(range(e_cur))
+        ids = [j for j in ids if j < e_cur][:n_keep]
         with torch.no_grad():
-            new_gate.weight.copy_(old_gate.weight[ids])
-            if old_gate.bias is not None:
-                new_gate.bias.copy_(old_gate.bias[ids])
-        mlp.gate = new_gate
+            ex.gate_up_proj = torch.nn.Parameter(ex.gate_up_proj.data[ids].contiguous())
+            ex.down_proj = torch.nn.Parameter(ex.down_proj.data[ids].contiguous())
+            rt.weight = torch.nn.Parameter(rt.weight.data[ids].contiguous())
+        ex.num_experts = len(ids)
+        rt.num_experts = len(ids)
         pruned += 1
     model.config.num_experts = n_keep
     print(f"[prune] patched {pruned} MoE layers -> num_experts={n_keep}", flush=True)
