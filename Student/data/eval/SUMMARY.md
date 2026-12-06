@@ -60,7 +60,10 @@ data/eval/newhw/specialist_esc.json                    0.8       0.6       0.4  
 data/eval/newhw/specialist_json.json                   0.8       0.6       0.2       0.2    65.228    326.14                                        
 data/eval/newhw/specialist_json2.json                  1.0       1.0       0.6       0.0    56.951    284.76                                        
 data/eval/newhw/specialist_moe.json                    0.8       0.6       0.0       0.2    62.455    312.28                                        
+data/eval/newhw/specialist_v4.json                     0.8       0.8       0.6       0.2    24.239     121.2                                        
+data/eval/newhw/theme_generalist.json                  0.8       0.6       0.4       0.2    17.092     85.46                                        
 data/eval/newhw/theme_numeric2_ab.json                                                                           0.667       1.0                    
+data/eval/newhw/theme_routed.json                      1.0       1.0       0.6       0.0    12.695     78.54                                        
 data/eval/newhw/transfer_r1.json                       0.8       0.8       0.8       0.2    13.206     72.13                                        
 data/eval/newhw/transfer_r2.json                       0.8       0.8       0.8       0.2    13.256     72.45                                        
 data/eval/newhw/transfer_r3.json                       0.8       0.8       0.8       0.2    12.995     71.12                                        
