@@ -792,6 +792,16 @@ the corpus as `data/corpus/human_review.md` + `.jsonl` for human inspection — 
 §12 countermeasure against self-referential collapse. (The split tool from T15 is
 already committed; the human channel now exists as a readable artifact.)
 
+### 7x. Reliability (#2): robust JSON extractor kills the parse fallbacks
+- `_extract_json` (balanced-brace, string-aware, handles prose/fences) replaced the
+  naive fence-strip in the reasoner.
+- Served specialist (`coder-r16-v4`): **parse fallbacks 30 -> 0**, pass 0.8 unchanged
+  (semver is out of v4's train by design). So the 30 "LLM failed" lines were
+  prose/fenced JSON the old strip missed, not real parse failures.
+- Ollama `format:"json"` via `TURNS_JSON_MODE=1` (7B reasoner): pass **0.6 -> 0.8**
+  at the same fallback count - constrained decoding improves output quality.
+28/28 tests.
+
 ### 7w. Usability: repo-capable `fragments fix` (what I'd want as a user)
 Built the missing adoption piece: `fragments fix "<task>" --cwd <repo> --target X.py
 --test-cmd "<shell>"` - verifies with an ARBITRARY test command (pytest/make, not
