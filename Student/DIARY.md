@@ -791,3 +791,10 @@ A/B.
 the corpus as `data/corpus/human_review.md` + `.jsonl` for human inspection — the
 §12 countermeasure against self-referential collapse. (The split tool from T15 is
 already committed; the human channel now exists as a readable artifact.)
+
+### 7u. Canonical block -> hot experts (the RAG link for the MoE idea)
+`tools/block_experts.py` turns the T8 per-task router profiles into
+`data/block_experts.json`, keyed by the CANONICAL BUILDING BLOCK (the same key Q-Mem
+uses): a retrieval hit can now carry an expert-prefetch hint ("this block lights
+these (layer, expert) cells"). This is the concrete RAG<->experts link; the consumer
+is a prefetch hint to the streaming engine (colibri) or an expert-residency plan.
