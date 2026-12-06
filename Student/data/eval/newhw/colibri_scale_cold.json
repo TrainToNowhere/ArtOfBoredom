@@ -1,0 +1,105 @@
+{
+  "tag": "scale_cold",
+  "mode": "cold",
+  "use_router": false,
+  "ts": "2026-12-06T12:09:32Z",
+  "n_tasks": 9,
+  "pass_rate": 0.889,
+  "pass_at_1": 0.667,
+  "memory_hit_rate": 0.0,
+  "reframe_rate": 0.222,
+  "avg_latency_s": 53.602,
+  "total_time_s": 482.43,
+  "tasks": [
+    {
+      "name": "hello",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 32.614,
+      "passed": 4,
+      "total": 4
+    },
+    {
+      "name": "rle",
+      "status": "confirmed",
+      "n_attempts": 3,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 103.744,
+      "passed": 3,
+      "total": 3
+    },
+    {
+      "name": "lru",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 26.326,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "semver",
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 91.719,
+      "passed": 0,
+      "total": 2
+    },
+    {
+      "name": "json_path",
+      "status": "confirmed",
+      "n_attempts": 2,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 59.531,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "palin",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 20.856,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "tempconv",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 40.784,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "anagram",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 51.95,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "fib",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 54.896,
+      "passed": 2,
+      "total": 2
+    }
+  ]
+}

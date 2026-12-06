@@ -601,3 +601,9 @@ VRAM and off the CPU.
 automatically give better transfer hits: its canonicalizer emits different keys,
 so retrieval suffers. Memory quality is about canonical consistency, not raw
 model strength — another point for colibri's deterministic canonicalizer.
+
+### 7c. Scale with the colibri canonicalizer (warm 1.0, mem_hit 0.889)
+9-block scale, 7B + colibri: cold pass 0.889; warm with router **pass 1.0,
+pass@1 0.889, memory_hit 0.889 (8/9 exact hits)**, avg 3.9 s (36.75 s total).
+The one non-hit is the block that was rejected cold, so it is solved fresh.
+Deterministic, and one hit more than the LLM-canonicalizer scale run (0.778).
