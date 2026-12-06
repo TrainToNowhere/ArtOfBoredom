@@ -792,6 +792,27 @@ the corpus as `data/corpus/human_review.md` + `.jsonl` for human inspection — 
 §12 countermeasure against self-referential collapse. (The split tool from T15 is
 already committed; the human channel now exists as a readable artifact.)
 
+### 8b. Stable self-cure + CAPABILITY - works for distinct blocks, blocked for mru by a canonical collision
+`selfcure.py`: per-block failure history, windowed trigger, teacher-primary practice +
+merge + warm verify, and a **capability metric** (pass@1 on repeat encounters). Three
+parallel policies (`data/autonomy/sc_*.jsonl`):
+
+| run | e1 | e2 | cured |
+|---|---|---|---|
+| aggressive (min-fail 1) | pass .857, cured semver+mru | .929, cap@1 .86 | re-cures each epoch |
+| conservative (min-fail 2) | .857 | .929, cured mru | progressive |
+| control (no practice) | .857 | .857 | none; semi+mru resistant |
+
+**Key finding - the memory key is too coarse for inverted variants.** The `semver`
+cure works and holds (distinct canonical `version-compare`). The `mru` cure **never
+sticks**, even though the teacher solves it and the entry is merged: `mru` and `lru`
+share the canonical **`cache-eviction`**, so `QuestionMemory.by_canonical` always
+returns the LRU entry and mru's spec-key hit can never resolve to its own solution.
+This - not only model scale - is why `mru` resisted every configuration. Capability
+(repeat-encounter pass@1) rises 0 -> ~.86 in the practice runs; the control drifts by
+variance but keeps semver+mru resistant. **Fix: a finer key for inversions** (put the
+policy in the key, or a test-body hash as a secondary key).
+
 ### 8a. Parallel autonomy experiments - what the machine actually learns on its own
 Five unattended runs (ACT/REFLECT/PRACTICE/MEASURE, each in its own workspace),
 growth curves in `data/autonomy/`:

@@ -1,0 +1,2 @@
+{"epoch": 1, "pass_rate": 0.857, "pass_at_1": 0.643, "memory_hit_rate": 0.214, "capability_repeat_pass@1": 0.0, "avg_latency_s": 69.29, "resistant": [], "cured_this_epoch": ["semver", "mru"], "ts": "2026-12-06T19:42:11Z"}
+{"epoch": 2, "pass_rate": 0.929, "pass_at_1": 0.857, "memory_hit_rate": 0.857, "capability_repeat_pass@1": 0.857, "avg_latency_s": 62.16, "resistant": ["mru"], "cured_this_epoch": ["semver", "mru"], "ts": "2026-12-06T20:06:06Z"}
