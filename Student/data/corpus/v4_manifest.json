@@ -1,0 +1,56 @@
+{
+  "ts": "2026-12-06T16:12:03Z",
+  "per_task": 10,
+  "train_rows": 70,
+  "dev_rows": 15,
+  "total_attempts": 90,
+  "total_verified": 85,
+  "manifest": {
+    "hello": {
+      "attempts": 10,
+      "verified": 10,
+      "dev": false
+    },
+    "rle": {
+      "attempts": 10,
+      "verified": 10,
+      "dev": false
+    },
+    "lru": {
+      "attempts": 10,
+      "verified": 10,
+      "dev": false
+    },
+    "semver": {
+      "attempts": 10,
+      "verified": 5,
+      "dev": true
+    },
+    "json_path": {
+      "attempts": 10,
+      "verified": 10,
+      "dev": false
+    },
+    "palin": {
+      "attempts": 10,
+      "verified": 10,
+      "dev": false
+    },
+    "tempconv": {
+      "attempts": 10,
+      "verified": 10,
+      "dev": false
+    },
+    "anagram": {
+      "attempts": 10,
+      "verified": 10,
+      "dev": false
+    },
+    "fib": {
+      "attempts": 10,
+      "verified": 10,
+      "dev": true
+    }
+  },
+  "wall_s": 495.3
+}

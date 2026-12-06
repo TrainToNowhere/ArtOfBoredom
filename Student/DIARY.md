@@ -792,6 +792,16 @@ the corpus as `data/corpus/human_review.md` + `.jsonl` for human inspection — 
 §12 countermeasure against self-referential collapse. (The split tool from T15 is
 already committed; the human channel now exists as a readable artifact.)
 
+### 7v. v4 corpus (85 verified) + generalist: bigger did not equal better
+Built a larger self-distilled corpus (per-task 10 + teacher escalation): **85 verified
+pairs**, split 60/20/20 (`data/corpus/v4_split`). Trained a generalist (300 steps):
+**pass 0.8** (semver rejected 1/2), **30 JSON fallbacks** - worse than the v2
+specialist (pass 1.0, 2 fallbacks). Cause: `build_dataset` keeps semver in DEV so the
+generalist never trained it, and the wider paraphrase set made the JSON contract
+noisier. Lesson: corpus size alone is not the lever; the split and the contract
+dominate. The best end-to-end config remains **generalist + theme routing**
+(0.8 -> 1.0, §6.1).
+
 ### 7u. Canonical block -> hot experts (the RAG link for the MoE idea)
 `tools/block_experts.py` turns the T8 per-task router profiles into
 `data/block_experts.json`, keyed by the CANONICAL BUILDING BLOCK (the same key Q-Mem
