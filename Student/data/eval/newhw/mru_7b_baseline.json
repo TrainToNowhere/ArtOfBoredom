@@ -1,0 +1,49 @@
+{
+  "experiment": "mru-attack",
+  "mode": "baseline",
+  "model": "(env)",
+  "escalate": null,
+  "ts": "2026-12-06T09:47:57Z",
+  "samples": 3,
+  "pass_rate": 0.0,
+  "pass_at_1": 0.0,
+  "avg_latency_s": 51.198,
+  "rows": [
+    {
+      "sample": 1,
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 65.412,
+      "passed": 0,
+      "total": 2,
+      "question": "How can we implement an MRU Cache that evicts the most recently used item when it overflows? (challenge the underlying assumption)",
+      "hypothesis": "When a key is updated, it should be moved to the most recently used position."
+    },
+    {
+      "sample": 2,
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 72.215,
+      "passed": 0,
+      "total": 2,
+      "question": "How can we implement an MRU Cache with a given capacity that evicts the most recently used item on overflow? (challenge the underlying assumption)",
+      "hypothesis": "Implement MRUCache using a dictionary for quick access and an ordered list to maintain the order of usage."
+    },
+    {
+      "sample": 3,
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 15.966,
+      "passed": 0,
+      "total": 2,
+      "question": "How can we implement an MRUCache that evicts the most recently used key on overflow? (challenge the underlying assumption)",
+      "hypothesis": "The MRUCache should evict the most recently used key when it overflows and update the access time of keys when they are accessed or updated."
+    }
+  ]
+}

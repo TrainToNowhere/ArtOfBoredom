@@ -437,3 +437,115 @@ checkpoint, lora train/dev sets); test servers stopped; everything committed.
   CPU/GPU/core count) — re-measure speeds, VRAM and thresholds from scratch
   here. The constant across servers stays the same: the test suite is the judge.
 
+## 2026-12-06 (day) — Bring-up on Blackwell, re-baseline, and the mru crack attempt
+
+### Provisioned the new box (details in `data/eval/newhw/SERVER.md`)
+- Ollama + models (`qwen2.5-coder:7b`, `qwen3-coder:30b`, `qwen3-embedding:0.6b`),
+  aliases kept (`qwen2.5-coder-local:latest`, `qwen3-coder-30b-a3b:latest`);
+  git/cmake/rsync; venv with `torch 2.11.0+cu128`, CUDA ok, capability **(12,0)**
+  (sm_120), `transformers 5.26`, `peft 0.22`, `bitsandbytes 0.50`.
+- **Context-cap finding:** the 30B-A3B model defaults to a 256k context → it
+  loaded **75 GB** VRAM. `OLLAMA_CONTEXT_LENGTH=32768` dropped it to **25 GB**
+  and freed the box for concurrent models (7B + embed + 30B ≈ 36 GB total).
+- **The box is time-shared too:** `haishare: waiting for a GPU slot` appears for
+  long jobs (training), just like the 4090. Short eval jobs get slots quickly.
+
+### Re-baseline (same code, new hardware; JSONs in `data/eval/newhw/`)
+| Run | pass | pass@1 | reframe | mem_hit | total | note |
+|---|---|---|---|---|---|---|
+| 7B+esc cold (`base_cold`) | 1.00 | 0.40 | 0.40 | 0.00 | 60.7 s | under 3-way concurrency |
+| 7B warm (`base_warm`) | 1.00 | **1.00** | 0.00 | **1.00** | **14.0 s** | all from verified memory |
+| 30B cold (`30b_cold`) | 1.00 | 0.80 | **0.00** | 0.00 | **43.1 s** | **14.5× vs 625 s on the 4090** |
+| scale cold (`scale_cold`) | 0.78 | 0.67 | — | 0.22 | 71.8 s | 9 blocks |
+| scale warm+router | 1.00 | 0.78 | — | 0.78 | 45.7 s | 9 blocks |
+
+### Measurement hygiene (new, load-bearing)
+- The **first** transfer run produced `mem_hit 0.2` and visibly noisy canonicalizer
+  keys (`ipcmp -> dotted-path-lookup`, garbage keys) — it ran under heavy
+  concurrency plus the uncapped 256k 30B. **Three clean replications** all gave
+  `pass 0.8, pass@1 0.8, mem_hit 0.8` (`data/eval/newhw/transfer_r{1,2,3}.json`),
+  matching the old `transfer_r7b` (only `mru` fails).
+- **Rule:** temp-0 LLM canonicalization is only deterministic when requests are
+  not perturbed by parallel-slot batching + a huge-context model. Measure
+  canonicalizer-dependent pass rates with **controlled concurrency** (this is
+  open thread #6, now with a concrete trigger).
+
+### mru boundary attack (`experiments/mru/attack.py`, `data/eval/newhw/mru_*`)
+- Cold, independent samples, original formulation: **7B 0/3, 30B 0/3** rejected.
+- With a worked step-trace of the REQUIRED inverted policy (few-shot in the task
+  text): **7B 1/3, 30B 1/3** confirmed. So the trace occasionally breaks the
+  block, but does not make it reliable — the boundary holds; the formulation
+  matters, but is not sufficient. Honest partial result.
+
+### Specialist pipeline, round 2 (Thread #1)
+- **Root cause fixed:** the negative A/B trained on padding-in-label loss; the
+  trainer now masks padding (`ignore_index=-100`).
+- `lora/build_dataset.py`: self-distillation dataset — paraphrase a verified
+  spec, generate code, keep ONLY pairs whose code passes the fixed suite.
+  Yield: **29/36 verified** (per-block manifest in `data/lora/build_manifest.json`,
+  e.g. `semver` 0/4 — it needs escalation; `palin`/`anagram`/`hello` 4/4).
+- Trainer gains `--dataset`; switched to `bf16` + `sdpa` (Blackwell-safe, no
+  flash-attn build). `lora/eval_adapter.py` does an **in-process A/B**
+  (transformers+peft, no GGUF/`llama-server`), reporting base vs base+adapter
+  pass counts on the same specs.
+
+## 2026-12-06 (day II) — full utilization: the specialist wins, `mru` is not a boundary
+
+With the box warm, several experiments ran at once (GPU hit **99%**, ~49 GB VRAM
+in flight). All artifacts are pulled into `data/eval/`.
+
+### 1. Specialist round 2 — first POSITIVE result (`data/eval/lora_ab_inproc.json`)
+Self-distilled dataset: **25 train / 4 dev** verified pairs (29/36 yield) from
+`lora/build_dataset.py`; padding-masked labels; rank 16, 300 steps, bf16/sdpa.
+In-process A/B (greedy; fenced-code extraction fixed so we measure capability,
+not formatting), 9 blocks:
+
+| block | base | adapter |
+|---|---|---|
+| hello | RED 0/0 | **GREEN 4/4** |
+| json_path | RED 0/2 | **GREEN 2/2** |
+| semver | RED 0/0 | RED 0/2 |
+| fib, rle, lru, palin, tempconv, anagram | GREEN | GREEN |
+
+**base 0.667 → adapter 0.889 (delta +0.222).** The round-1 negative (0/3 vs 3/3)
+is reversed. Honest caveat: part of the delta is interface discipline — the base
+instruct model wraps code in prose (0/0 import errors) while the adapter emits
+usable code straight from the bare spec; but even after extracting the fence,
+base still fails `hello`/`json_path`, which the adapter solves. Next: serve the
+adapter and route per theme.
+
+### 2. `mru` is NOT a capability boundary (`data/eval/newhw/mru_senior_*.json`)
+- 7B & qwen3-coder-30B-A3B: baseline **0/3**, few-shot trace 1/3.
+- **qwen3.8:27b: baseline 3/3 cold** (confirmed, 2–3 attempts), 1/3 with few-shot.
+So the "most-recently-used inversion" block is a limitation of the specific
+7B/30B-coder models, not of the task or the method — and a worked trace even
+*hurts* a capable model. This overturns the earlier "genuine boundary" reading.
+
+### 3. Senior substrate (`data/eval/newhw/senior_scale_cold.json`)
+qwen3.8:27b alone, 9-block scale cold: **pass 1.0, pass@1 0.778, reframe 0.0**
+(456 s under contention). 7B escalating to qwen3.8:27b (`senior_esc_cold`):
+pass 0.8, 148 s — escalation to a modern 27B is not free of variance.
+
+### 4. Attribution with n=4 (`data/eval/abl_seeded_*.json`)
+| cfg | pass mean | pass@1 | per-seed pass |
+|---|---|---|---|
+| full | 0.80 | 0.60 | .8 1.0 .8 .6 |
+| no_proof | **0.90** | 0.80 | .8 1.0 .8 1.0 |
+| no_decay | 0.75 | 0.50 | .8 .8 .6 .8 |
+| no_negatives | 0.80 | 0.60 | .6 .6 1.0 1.0 |
+| no_speckeys | 0.80 | 0.60 | .8 .8 .8 .8 |
+Still small-n, but a real signal: `no_proof` ≥ `full` on the cold 5-task corpus
+(verifying memory hits does not help pass rate there, it costs latency); decay
+removal is the clearest negative (0.75).
+
+### 5. Colibri (user-provided, github.com/JustVugg/colibri)
+Not shipped on the box; cloned and set up. It chose **Qwen3-Coder-30B-A3B int4**
+and builds its engine for **CPU** — the CUDA path needs toolkit ≥ 12.8 (the box
+has 12.6; driver 580 supports 13.0). Running on CPU (16 vCPUs) keeps it off the
+shared GPU; a CUDA-12.8 install would move it to VRAM.
+
+### 6. Utilization / friction
+GPU peaked at **99%** with several jobs (A/B, senior eval, 5 seeded ablations)
+running at once. The `haishare` slot waits fall away once our OWN idle model
+arenas are stopped (FRICTIONS F1): before a dedicated torch job, `ollama stop`.
+

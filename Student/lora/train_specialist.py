@@ -44,6 +44,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default=str(Path.home() / "moe_base"))
     ap.add_argument("--out", default=str(ROOT / "data" / "adapters" / "coder-r8"))
+    ap.add_argument("--dataset", default="",
+                    help="dir with train.jsonl/dev.jsonl from lora/build_dataset.py")
     ap.add_argument("--steps", type=int, default=120)
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--rank", type=int, default=8)
@@ -51,27 +53,37 @@ def main() -> None:
     args = ap.parse_args()
 
     # ------------------------------------------------------------- dataset
-    train, dev = [], []
-    for name, spec in SPECS:
-        code = read_verified(name)
-        if not code or "raise NotImplementedError" in code:
-            print(f"[data] skip {name}: no verified solution")
-            continue
-        rec = {
-            "messages": [
-                {"role": "user", "content": spec},
-                {"role": "assistant", "content": code},
-            ],
-            "task": name,
-        }
-        (dev if name in DEV else train).append(rec)
+    ds_dir = Path(args.dataset) if args.dataset else (ROOT / "data" / "lora")
+    if args.dataset:
+        # Pre-built, test-verified self-distillation dataset (lora/build_dataset.py).
+        def _read(fp: Path) -> list[dict]:
+            if not fp.exists():
+                return []
+            return [json.loads(l) for l in fp.read_text(encoding="utf-8").splitlines() if l.strip()]
+        train = _read(ds_dir / "train.jsonl")
+        dev = _read(ds_dir / "dev.jsonl")
+    else:
+        train, dev = [], []
+        for name, spec in SPECS:
+            code = read_verified(name)
+            if not code or "raise NotImplementedError" in code:
+                print(f"[data] skip {name}: no verified solution")
+                continue
+            rec = {
+                "messages": [
+                    {"role": "user", "content": spec},
+                    {"role": "assistant", "content": code},
+                ],
+                "task": name,
+            }
+            (dev if name in DEV else train).append(rec)
+        (ROOT / "data" / "lora").mkdir(parents=True, exist_ok=True)
+        (ROOT / "data" / "lora" / "train.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in train), encoding="utf-8")
+        (ROOT / "data" / "lora" / "dev.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in dev), encoding="utf-8")
 
-    print(f"[data] train={len(train)} dev={len(dev)}")
-    (ROOT / "data" / "lora").mkdir(parents=True, exist_ok=True)
-    (ROOT / "data" / "lora" / "train.jsonl").write_text(
-        "".join(json.dumps(r) + "\n" for r in train), encoding="utf-8")
-    (ROOT / "data" / "lora" / "dev.jsonl").write_text(
-        "".join(json.dumps(r) + "\n" for r in dev), encoding="utf-8")
+    print(f"[data] train={len(train)} dev={len(dev)} (source={ds_dir})")
     if not train:
         print("[data] nothing to train on"); return
 
@@ -84,12 +96,14 @@ def main() -> None:
 
     bnb = BitsAndBytesConfig(
         load_in_4bit=True, bnb_4bit_use_double_quant=True,
-        bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.float16)
+        bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16)
     model = AutoModelForCausalLM.from_pretrained(
         args.base, quantization_config=bnb, device_map="auto",
-        torch_dtype=torch.float16, attn_implementation="flash_attention_2")
+        torch_dtype=torch.bfloat16, attn_implementation="sdpa")
     model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
     tokenizer = AutoTokenizer.from_pretrained(args.base, trust_remote_code=True)
+    if tokenizer.pad_token_id is None:
+        tokenizer.pad_token = tokenizer.eos_token
 
     lora = LoraConfig(
         r=args.rank, lora_alpha=args.rank * 2, lora_dropout=0.05,
@@ -104,7 +118,12 @@ def main() -> None:
             rows["messages"], tokenize=False, add_generation_prompt=False)
         enc = tokenizer(txt, truncation=True, max_length=args.max_len,
                         padding="max_length")
-        enc["labels"] = enc["input_ids"].copy()
+        # Mask padding tokens in the labels (SELF.md: the previous negative A/B
+        # trained on padding-in-label loss and degraded the theme).
+        labels = list(enc["input_ids"])
+        if tokenizer.pad_token_id is not None:
+            labels = [(-100 if t == tokenizer.pad_token_id else t) for t in labels]
+        enc["labels"] = labels
         return enc
 
     ds = Dataset.from_list(train).map(tok, batched=True,
@@ -115,7 +134,7 @@ def main() -> None:
         per_device_train_batch_size=2, gradient_accumulation_steps=4,
         max_steps=args.steps, learning_rate=args.lr,
         lr_scheduler_type="constant", optim="paged_adamw_8bit",
-        fp16=True, logging_steps=10, save_strategy="steps",
+        bf16=True, logging_steps=10, save_strategy="steps",
         save_steps=max(10, args.steps), report_to=[], seed=42,
         dataloader_pin_memory=False, ddp_find_unused_parameters=False,
         gradient_checkpointing=True)

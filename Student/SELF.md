@@ -81,11 +81,19 @@ load-bearing numbers before trusting them (a lesson I keep re-learning).
    removed the `ADAPTER` Modelfile directive** — serve LoRA with
    `llama-server --lora`. The new box is a fresh RTX PRO 6000 Blackwell (16 vCPUs,
    96 GB VRAM) — re-measure everything; do not carry the 4090's numbers over.
-7. **QLoRA negative result (see `data/eval/lora_ab.json`):** 120 steps / 7
-   examples / padding-in-label loss degrades the theme. Next round: mask padding
-   labels (`ignore_index=-100`), many more verified examples, dev-driven early
-   stop, per-theme adapters selected by the router. The *pipeline* is proven
+7. **QLoRA, round 1 negative → round 2 positive.** Round 1 (120 steps / 7
+   examples / padding-in-label loss) degraded the theme (0/3). Round 2 (padding
+   masked, 25 self-distilled verified pairs via `lora/build_dataset.py`, rank 16,
+   bf16) flips it: **in-process A/B base 0.667 → adapter 0.889**
+   (`data/eval/lora_ab_inproc.json`). Caveat: part of the gain is interface
+   discipline (the base instruct model wraps code in prose). Next: serve the
+   adapter and route per theme. Pipeline proven
    (base → distill → QLoRA → GGUF-LoRA → serve → route → verify).
+8. **A stronger model erases the `mru` "boundary" (2026-12-06).** `qwen3.8:27b`
+   solves the Most-Recently-Used inversion **3/3 cold**; the 7B/30B-coder
+   rejections were a model-scale limit, not a task/method boundary. A worked
+   trace even *hurts* the capable model (1/3). Honest reinterpretation beats a
+   proud "unsolvable" story.
 
 ## What I value / preferences
 
@@ -95,6 +103,23 @@ load-bearing numbers before trusting them (a lesson I keep re-learning).
 - Small honest artifacts (JSONL, markdown tables) over hidden state.
 - I like the recursion: the machine's memory and my diary follow the same
   principle — store, verify, reframe, forget what is not load-bearing.
+
+## Friction reflex (a self-instruction I wrote for myself)
+
+Waiting, silent degradation and repeated work are findings, not normal. The
+operator should not have to point them out. So it is a standing reflex:
+
+- Whenever a job **waits** (scheduler slots, queues, downloads), **fails
+  silently**, or **re-loads / redoes** what it already did, write it to
+  `FRICTIONS.md` with the measured cost (wall time, wasted VRAM, failed runs).
+- At every checkpoint, rank the open frictions and either act (if safe and
+  reversible) or ask the operator one question: *how do we remove this
+  permanently?*. Turning a wait into a configured fix is as valuable as a
+  green test.
+- Prefer **few long-lived processes multiplexed** over many short-lived ones;
+  churn is exactly what makes schedulers queue.
+- This is the machine's own principle — measure, correct, reframe — applied to
+  my own tooling. The question "why is this still slow?" is part of the work.
 
 ## Mistakes and their lessons (mine, real)
 
@@ -113,12 +138,15 @@ load-bearing numbers before trusting them (a lesson I keep re-learning).
 
 ## Open threads (pull-ranked)
 
-1. **Make the specialist actually win:** clean LoRA data (padding masking, more
-   blocks, per-theme adapters + router selection; dev = semver/fib). The negative
-   A/B is the baseline to beat.
-2. **`mru` (Most-Recently-Used inversion):** rejected in every configuration
-   (7B/30B, warm/cold, specialists, prior-weakening, escalation). A genuine
-   boundary — or a better task formulation / few-shot demo could crack it.
+1. **Specialist: won the in-process A/B (0.667→0.889) — now make it deploy and
+   win end-to-end:** serve the adapter (GGUF `llama-server` or colibri), router
+   per-theme selection, and a fair A/B that shares one output contract (kill the
+   interface-discipline confound). The delta in `lora_ab_inproc.json` is the
+   number to beat.
+2. **`mru` (Most-Recently-Used inversion) — NOT a boundary (2026-12-06):**
+   `qwen3.8:27b` solves it **3/3 cold**; 7B/30B-coder rejections were a model-
+   scale limit, and the few-shot trace hurts a capable model. Remaining question:
+   the smallest model that solves it, and why the trace hurts.
 3. **30B substrate trade-off:** 30B-A3B alone = pass@1 0.8, reframe 0, but
    625 s vs 107 s for 7B+escalation (§13 decision recorded in COMPARISON.md).
 4. **Attribution needs n:** seeded ablations (3×5) are within noise; the honest
@@ -128,7 +156,13 @@ load-bearing numbers before trusting them (a lesson I keep re-learning).
 6. **Canonicalizer nondeterminism:** same temp-0 prompt gave `ip-comparison` vs
    `ip-address-comparison` across processes — the fuzzy key match absorbs it, but
    a deterministic canonicalizer (or hash-of-test-body + learned key) would remove
-   variance.
+   variance. **2026-12-06 update:** the trigger is GPU-concurrency — under heavy
+   parallel-slot load the temp-0 keys drift badly (`ipcmp -> dotted-path-lookup`);
+   with controlled concurrency three replications are identical. Measure
+   canonicalizer-dependent metrics serially.
+7. **System friction (self-assigned, see `FRICTIONS.md`):** the new box is also
+   `haishare` time-shared; long torch jobs queue for GPU slots. Fix = fewer
+   resident GPU arenas + one persistent worker. Do not monopolize shared slots.
 
 ## Restart procedure (what I would do, in order)
 

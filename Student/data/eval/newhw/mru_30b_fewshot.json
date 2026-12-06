@@ -1,0 +1,49 @@
+{
+  "experiment": "mru-attack",
+  "mode": "fewshot",
+  "model": "qwen3-coder-30b-a3b:latest",
+  "escalate": null,
+  "ts": "2026-12-06T09:53:45Z",
+  "samples": 3,
+  "pass_rate": 0.333,
+  "pass_at_1": 0.0,
+  "avg_latency_s": 79.673,
+  "rows": [
+    {
+      "sample": 1,
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 129.116,
+      "passed": 0,
+      "total": 2,
+      "question": "Will the MRUCache correctly evict the most recently used key when capacity is exceeded, and will get operations update the recency order? (challenge the underlying assumption)",
+      "hypothesis": "I need to implement a cache that tracks access order with a doubly linked list where the most recently accessed item is at the tail, and evict from the head (which represents the least recently used i"
+    },
+    {
+      "sample": 2,
+      "status": "confirmed",
+      "n_attempts": 2,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 11.751,
+      "passed": 2,
+      "total": 2,
+      "question": "Will the MRUCache correctly evict the most recently used key when capacity is exceeded, and will get operations update access order?",
+      "hypothesis": "I need to implement a cache that tracks access order with a linked list or similar structure where get/put operations update recency, and eviction removes the most recently accessed item (newest last-"
+    },
+    {
+      "sample": 3,
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 98.151,
+      "passed": 0,
+      "total": 2,
+      "question": "Will the MRUCache correctly evict the most recently used key when capacity is exceeded, and will get() and put() operations update access order properly? (challenge the underlying assumption)",
+      "hypothesis": "I need to implement a cache that tracks access order using a doubly linked list where get/put operations move items to the front (most recent), and eviction removes from the end (least recent)."
+    }
+  ]
+}

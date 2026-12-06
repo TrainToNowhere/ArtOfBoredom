@@ -1,35 +1,43 @@
 {
   "cfg": "no_negatives",
-  "tag": "abl_seeded",
-  "seeds": 3,
-  "pass_rate_mean": 0.733,
-  "pass_at_1_mean": 0.467,
-  "reframe_rate_mean": 0.333,
-  "avg_latency_s_mean": 9.575,
+  "tag": "abl_newhw",
+  "seeds": 4,
+  "pass_rate_mean": 0.8,
+  "pass_at_1_mean": 0.6,
+  "reframe_rate_mean": 0.35,
+  "avg_latency_s_mean": 43.356,
   "per_seed": [
     {
       "seed": 1,
       "pass_rate": 0.6,
       "pass_at_1": 0.6,
-      "reframe_rate": 0.4,
-      "avg_latency_s": 9.891,
-      "total_time_s": 49.46
+      "reframe_rate": 0.6,
+      "avg_latency_s": 76.32,
+      "total_time_s": 381.6
     },
     {
       "seed": 2,
-      "pass_rate": 0.8,
-      "pass_at_1": 0.4,
+      "pass_rate": 0.6,
+      "pass_at_1": 0.6,
       "reframe_rate": 0.4,
-      "avg_latency_s": 10.16,
-      "total_time_s": 50.81
+      "avg_latency_s": 45.104,
+      "total_time_s": 225.53
     },
     {
       "seed": 3,
-      "pass_rate": 0.8,
-      "pass_at_1": 0.4,
+      "pass_rate": 1.0,
+      "pass_at_1": 0.6,
       "reframe_rate": 0.2,
-      "avg_latency_s": 8.674,
-      "total_time_s": 43.38
+      "avg_latency_s": 32.014,
+      "total_time_s": 160.07
+    },
+    {
+      "seed": 4,
+      "pass_rate": 1.0,
+      "pass_at_1": 0.6,
+      "reframe_rate": 0.2,
+      "avg_latency_s": 19.987,
+      "total_time_s": 99.94
     }
   ]
 }

@@ -1,0 +1,49 @@
+{
+  "experiment": "mru-attack",
+  "mode": "fewshot",
+  "model": "qwen3.8:27b",
+  "escalate": null,
+  "ts": "2026-12-06T11:00:38Z",
+  "samples": 3,
+  "pass_rate": 0.333,
+  "pass_at_1": 0.0,
+  "avg_latency_s": 95.846,
+  "rows": [
+    {
+      "sample": 1,
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 155.931,
+      "passed": 0,
+      "total": 2,
+      "question": "How do I implement: Implement MRUCache(capacity): get and put both count as accesses; on overflow evict the MOST-RECENTLY-USED key (inverse of an LRU cache).\n\nCRITICAL - worked trace of the REQUIRED policy (capacity 3):\n  put(1), put(2), put(3)  -> keys present: 1, 2, 3\n  get(2)                  -> recency (oldest..newest): 1, 3, 2\n  put(4)                  -> overflow: evict the MOST-RECENTLY-USED key = 2 (NOT 1)\n  result: get(2) == -1, get(1) == 1, get(3) == 3, get(4) == 4\nThe eviction victim is always the key with the NEWEST last-access time; the\nleast-recently-used key stays. Do NOT default to LRU semantics.? (challenge the underlying assumption)",
+      "hypothesis": "Fallback: write a simple implementation."
+    },
+    {
+      "sample": 2,
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 96.284,
+      "passed": 0,
+      "total": 2,
+      "question": "How do I implement: Implement MRUCache(capacity): get and put both count as accesses; on overflow evict the MOST-RECENTLY-USED key (inverse of an LRU cache).\n\nCRITICAL - worked trace of the REQUIRED policy (capacity 3):\n  put(1), put(2), put(3)  -> keys present: 1, 2, 3\n  get(2)                  -> recency (oldest..newest): 1, 3, 2\n  put(4)                  -> overflow: evict the MOST-RECENTLY-USED key = 2 (NOT 1)\n  result: get(2) == -1, get(1) == 1, get(3) == 3, get(4) == 4\nThe eviction victim is always the key with the NEWEST last-access time; the\nleast-recently-used key stays. Do NOT default to LRU semantics.? (challenge the underlying assumption)",
+      "hypothesis": "Fallback: write a simple implementation."
+    },
+    {
+      "sample": 3,
+      "status": "confirmed",
+      "n_attempts": 2,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 35.323,
+      "passed": 2,
+      "total": 2,
+      "question": "How do I implement: Implement MRUCache(capacity): get and put both count as accesses; on overflow evict the MOST-RECENTLY-USED key (inverse of an LRU cache).\n\nCRITICAL - worked trace of the REQUIRED policy (capacity 3):\n  put(1), put(2), put(3)  -> keys present: 1, 2, 3\n  get(2)                  -> recency (oldest..newest): 1, 3, 2\n  put(4)                  -> overflow: evict the MOST-RECENTLY-USED key = 2 (NOT 1)\n  result: get(2) == -1, get(1) == 1, get(3) == 3, get(4) == 4\nThe eviction victim is always the key with the NEWEST last-access time; the\nleast-recently-used key stays. Do NOT default to LRU semantics.? (challenge the underlying assumption)",
+      "hypothesis": "Use OrderedDict; on access move key to end; on overflow popitem(last=True) to evict the newest key"
+    }
+  ]
+}
