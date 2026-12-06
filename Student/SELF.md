@@ -149,10 +149,15 @@ operator should not have to point them out. So it is a standing reflex:
    pass@1 0.6 cold**, json_path solved, fallbacks **2** (`specialist_json`). Beats
    the 7B+esc pipeline on pass@1 (0.6 vs 0.4). Next: router per-theme selection +
    30B escalation for `semver` to reach pass 1.0.
-2. **`mru` (Most-Recently-Used inversion) — NOT a boundary (2026-12-06):**
-   `qwen3.8:27b` solves it **3/3 cold**; 7B/30B-coder rejections were a model-
-   scale limit, and the few-shot trace hurts a capable model. Remaining question:
-   the smallest model that solves it, and why the trace hurts.
+2. **`mru` — the REAL blocker was a memory-key collision, not the model
+   (2026-12-06).** A stronger model (`qwen3.8:27b`) solves it 3/3 cold, but the
+   machine still could not reuse the cure: `mru` and `lru` share the coarse
+   canonical `cache-eviction`, so `by_canonical` always returned the LRU entry and
+   the stored `mru` solution was unreachable. **Fixed:** an exact `spec_hash`
+   (test-body) key beside the coarse canonical in `memory.py`/`orchestrator.py`,
+   used FIRST in retrieval. Re-validate: run `selfcure.py` with the fix and watch
+   `mru` pass from memory in epoch 2. This is also why `mru` resisted every
+   earlier configuration — retrieval, not capability.
 3. **30B substrate trade-off:** 30B-A3B alone = pass@1 0.8, reframe 0, but
    625 s vs 107 s for 7B+escalation (§13 decision recorded in COMPARISON.md).
 4. **Attribution needs n:** seeded ablations (3×5) are within noise; the honest
