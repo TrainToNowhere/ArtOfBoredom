@@ -39,6 +39,8 @@ data/eval/newhw/colibri_canon_base30.json              1.0       0.6       0.0  
 data/eval/newhw/colibri_canon_colibri_clean.json       0.8       0.8       0.6       0.4    50.364    252.45                                        
 data/eval/newhw/colibri_scale_cold.json              0.889     0.667       0.0     0.222    53.602    482.43                                        
 data/eval/newhw/colibri_scale_warm_router.json         1.0     0.889     0.889       0.0     3.909     36.75                                        
+data/eval/newhw/ctx_32768.json                         0.6       0.6       0.4       0.4    12.511     62.56                                        
+data/eval/newhw/ctx_4096.json                          0.8       0.6       0.4       0.4     9.293     46.47                                        
 data/eval/newhw/mru_30b_baseline.json                  0.0       0.0                         87.44                                                  
 data/eval/newhw/mru_30b_fewshot.json                 0.333       0.0                        79.673                                                  
 data/eval/newhw/mru_7b_baseline.json                   0.0       0.0                        51.198                                                  
@@ -51,8 +53,14 @@ data/eval/newhw/senior_base_cold.json                  0.8       0.8       0.6  
 data/eval/newhw/senior_esc_cold.json                   0.8       0.4       0.2       0.4    29.573    147.87                                        
 data/eval/newhw/senior_scale_cold.json                 1.0     0.778     0.444       0.0    50.704    456.35                                        
 data/eval/newhw/senior_transfer.json                   0.8       0.6       0.4       0.2    44.558    228.58                                        
+data/eval/newhw/spec_scale_cold.json                 0.889     0.889     0.444     0.111    52.955    476.61                                        
+data/eval/newhw/spec_scale_warm_router.json          0.889     0.889     0.889     0.111    52.174     469.6                                        
 data/eval/newhw/specialist_contract.json               0.6       0.6       0.0       0.4     65.37    326.85                                        
+data/eval/newhw/specialist_esc.json                    0.8       0.6       0.4       0.2    81.865    409.33                                        
 data/eval/newhw/specialist_json.json                   0.8       0.6       0.2       0.2    65.228    326.14                                        
+data/eval/newhw/specialist_json2.json                  1.0       1.0       0.6       0.0    56.951    284.76                                        
+data/eval/newhw/specialist_moe.json                    0.8       0.6       0.0       0.2    62.455    312.28                                        
+data/eval/newhw/theme_numeric2_ab.json                                                                           0.667       1.0                    
 data/eval/newhw/transfer_r1.json                       0.8       0.8       0.8       0.2    13.206     72.13                                        
 data/eval/newhw/transfer_r2.json                       0.8       0.8       0.8       0.2    13.256     72.45                                        
 data/eval/newhw/transfer_r3.json                       0.8       0.8       0.8       0.2    12.995     71.12                                        
