@@ -417,6 +417,21 @@ class TestColibriCanonicalizer(unittest.TestCase):
         self.assertEqual(calls["n"], 1)
 
 
+class TestMakeSplit(unittest.TestCase):
+    """Deterministic 60/20/20 split (CONCEPT_LONG §9/§12)."""
+
+    def test_partitions_and_is_deterministic(self):
+        import sys as _sys
+        from pathlib import Path as _P
+        _sys.path.insert(0, str(_P(__file__).resolve().parent.parent / "tools"))
+        import make_split as ms
+        rows = [{"task": "a"}, {"task": "b"}, {"task": "a"}, {"task": "b"}, {"task": "a"}]
+        a = ms.split_rows(rows, (0.6, 0.2, 0.2), 42, "task")
+        b = ms.split_rows(rows, (0.6, 0.2, 0.2), 42, "task")
+        self.assertEqual(a, b)
+        self.assertEqual(sum(len(v) for v in a.values()), len(rows))
+
+
 class TestFragmentsCLI(unittest.TestCase):
     """`fragments solve` assembles the loop and runs it (offline mock reasoner)."""
 
