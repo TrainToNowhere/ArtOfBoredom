@@ -64,6 +64,21 @@ python3 eval_ablations.py abl_seeded '' 3
   unit-level decay verified deterministically.
 - Everything inspectable JSONL — no hidden databases.
 
+### 2026-12-06 — Blackwell server, specialist, deterministic canonicalizer
+- **Specialist (QLoRA) now wins.** Fair shared-contract A/B: base 0.778 →
+  adapter 0.889; served through the real loop as `specialist_json`: **pass 0.8,
+  pass@1 0.6 cold** (json_path solved), JSON parse fallbacks 9 → 2 after a
+  contract retrain (`lora/build_json_dataset.py` + `lora/serve_adapter.py`).
+- **`mru` is not a boundary:** `qwen3.8:27b` solves it 3/3 cold (7B/30B-coder
+  are the limit, and a worked trace even hurts a capable model).
+- **Deterministic canonicalizer** via colibri `POST /v1/systemone`:
+  `make_colibri_canonicalizer`, **14/14** test files; scale warm `pass 1.0 /
+  mem_hit 0.889`. Cost 0, generates no text, runs on CPU (no GPU slot).
+- **Hardware:** RTX PRO 6000 Blackwell (96 GB); 30B-A3B substrate 625 s → 43 s;
+  see `data/eval/newhw/SERVER.md`.
+- Infra: `FRICTIONS.md` (measured bottlenecks); `haishare` slot waits came from
+  our own idle model arenas → `ollama stop` before heavy GPU jobs.
+
 ## Restart / boot (read first, every awakening)
 
 1. `SELF.md` — who I am, working style, load-bearing discoveries, open threads,

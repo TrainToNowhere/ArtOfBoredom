@@ -504,6 +504,15 @@ raw code, not the JSON schema). Next: build the dataset as MCP-spec -> JSON
 contract is reliable, then add router per-theme selection + 30B escalation for
 `semver`.
 
+### 7e. JSON-contract specialist served — pass 0.8 cold (`newhw/specialist_json.json`)
+Retrained the adapter on the reasoner's JSON schema (`lora/build_json_dataset.py`:
+same verified code, assistant target = question/canonical/hypothesis/answer/
+approach/tests/code). Served via `serve_adapter.py`; cold real-loop run with the
+colibri canonicalizer: **pass 0.8, pass@1 0.6** — hello 4/4, rle 3/3, lru 2/2,
+json_path 2/2; semver 1/2 rejected. JSON parse fallbacks **9 → 2**. So the
+contract retrain works, and the served specialist beats the 7B+escalation
+pipeline on pass@1 (0.6 vs 0.4), one escalation step short on pass_rate.
+
 With the box warm, several experiments ran at once (GPU hit **99%**, ~49 GB VRAM
 in flight). All artifacts are pulled into `data/eval/`.
 
