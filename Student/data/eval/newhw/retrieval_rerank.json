@@ -1,0 +1,68 @@
+{
+  "accuracy": 1.0,
+  "n": 10,
+  "rerank": true,
+  "router": false,
+  "rows": [
+    {
+      "query": "Implement greet(name) -> 'Hello, <name>!'",
+      "gold": "string-formatting",
+      "got": "string-formatting",
+      "ok": true
+    },
+    {
+      "query": "Return 'Hi, <name>!' for a name (a greeting vari",
+      "gold": "string-formatting",
+      "got": "string-formatting",
+      "ok": true
+    },
+    {
+      "query": "Run-length encode/decode e.g. 'aaabbc' <-> '3a2b",
+      "gold": "run-length-compression",
+      "got": "run-length-compression",
+      "ok": true
+    },
+    {
+      "query": "Digit-prefix run compression ('aaaaabbb' <-> '5a",
+      "gold": "run-length-compression",
+      "got": "run-length-compression",
+      "ok": true
+    },
+    {
+      "query": "Compare dotted version strings like 1.10.0 vs 1.",
+      "gold": "version-compare",
+      "got": "version-compare",
+      "ok": true
+    },
+    {
+      "query": "Compare dotted numeric IP-like strings segment-w",
+      "gold": "version-compare",
+      "got": "version-compare",
+      "ok": true
+    },
+    {
+      "query": "LRU cache with get/put and recency refresh",
+      "gold": "cache-eviction",
+      "got": "cache-eviction",
+      "ok": true
+    },
+    {
+      "query": "MRU cache: evict the most-recently-used key",
+      "gold": "cache-eviction",
+      "got": "cache-eviction",
+      "ok": true
+    },
+    {
+      "query": "get_path on nested dicts with dotted keys and li",
+      "gold": "json-path-lookup",
+      "got": "json-path-lookup",
+      "ok": true
+    },
+    {
+      "query": "dotted dict path lookup returning a default on m",
+      "gold": "json-path-lookup",
+      "got": "json-path-lookup",
+      "ok": true
+    }
+  ]
+}

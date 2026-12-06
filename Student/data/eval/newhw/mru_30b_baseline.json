@@ -1,0 +1,49 @@
+{
+  "experiment": "mru-attack",
+  "mode": "baseline",
+  "model": "qwen3-coder-30b-a3b:latest",
+  "escalate": null,
+  "ts": "2026-12-06T09:49:46Z",
+  "samples": 3,
+  "pass_rate": 0.0,
+  "pass_at_1": 0.0,
+  "avg_latency_s": 87.44,
+  "rows": [
+    {
+      "sample": 1,
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 77.615,
+      "passed": 0,
+      "total": 2,
+      "question": "Will the MRUCache correctly evict the most recently used key when capacity is exceeded? (challenge the underlying assumption)",
+      "hypothesis": "The MRUCache needs to track access order and evict the most recently added key when capacity is exceeded, not the least recently used key"
+    },
+    {
+      "sample": 2,
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 95.044,
+      "passed": 0,
+      "total": 2,
+      "question": "Will the MRUCache correctly evict the most recently used key when capacity is exceeded? (challenge the underlying assumption)",
+      "hypothesis": "The MRU cache should maintain a doubly linked list to track access order, where get and put operations update the position of items to mark them as most recently used, and when capacity is exceeded, t"
+    },
+    {
+      "sample": 3,
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 89.662,
+      "passed": 0,
+      "total": 2,
+      "question": "Will the MRUCache correctly evict the most recently used key when capacity is exceeded? (challenge the underlying assumption)",
+      "hypothesis": "The MRUCache should use a doubly linked list to maintain access order and a hash map for O(1) lookups, where get/put operations move accessed items to the front of the list, and eviction removes from "
+    }
+  ]
+}

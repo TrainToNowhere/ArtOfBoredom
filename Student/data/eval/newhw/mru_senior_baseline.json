@@ -1,0 +1,49 @@
+{
+  "experiment": "mru-attack",
+  "mode": "baseline",
+  "model": "qwen3.8:27b",
+  "escalate": null,
+  "ts": "2026-12-06T10:55:50Z",
+  "samples": 3,
+  "pass_rate": 1.0,
+  "pass_at_1": 0.0,
+  "avg_latency_s": 77.139,
+  "rows": [
+    {
+      "sample": 1,
+      "status": "confirmed",
+      "n_attempts": 3,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 35.648,
+      "passed": 2,
+      "total": 2,
+      "question": "How do I implement: Implement MRUCache(capacity): get and put both count as accesses; on overflow evict the MOST-RECENTLY-USED key (inverse of an LRU cache).?",
+      "hypothesis": "Use OrderedDict where the last item is the most recently used; on overflow pop the last item. Both get and put move the key to the end."
+    },
+    {
+      "sample": 2,
+      "status": "confirmed",
+      "n_attempts": 2,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 97.687,
+      "passed": 2,
+      "total": 2,
+      "question": "How do I implement: Implement MRUCache(capacity): get and put both count as accesses; on overflow evict the MOST-RECENTLY-USED key (inverse of an LRU cache).? (challenge the underlying assumption)",
+      "hypothesis": "Use OrderedDict; on overflow popitem(last=True) to remove the most recently used entry; get and put both move_to_end to mark recency."
+    },
+    {
+      "sample": 3,
+      "status": "confirmed",
+      "n_attempts": 2,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 98.082,
+      "passed": 2,
+      "total": 2,
+      "question": "How do I implement: Implement MRUCache(capacity): get and put both count as accesses; on overflow evict the MOST-RECENTLY-USED key (inverse of an LRU cache).? (challenge the underlying assumption)",
+      "hypothesis": "Use a dict for storage and a list as a recency stack (last element = MRU). On each access, move key to end of list. On overflow, pop last element."
+    }
+  ]
+}

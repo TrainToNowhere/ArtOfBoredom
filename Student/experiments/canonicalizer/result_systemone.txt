@@ -1,0 +1,16 @@
+hello      MISS choice=other                    conf=0.992 top2=[('other', 0.993), ('string-formatting', 0.007)] expected=string-formatting
+rle        OK  choice=run-length-compression   conf=1.000 top2=[('run-length-compression', 1.0), ('string-formatting', 0.0)] expected=run-length-compression
+lru        OK  choice=cache-eviction           conf=1.000 top2=[('cache-eviction', 1.0), ('string-formatting', 0.0)] expected=cache-eviction
+semver     OK  choice=version-compare          conf=1.000 top2=[('version-compare', 1.0), ('string-formatting', 0.0)] expected=version-compare
+json_path  OK  choice=json-path-lookup         conf=1.000 top2=[('json-path-lookup', 1.0), ('dotted-path-lookup', 0.0)] expected=json-path-lookup
+echo       OK  choice=string-formatting        conf=0.891 top2=[('string-formatting', 0.899), ('other', 0.101)] expected=string-formatting
+ziprun     OK  choice=run-length-compression   conf=1.000 top2=[('run-length-compression', 1.0), ('string-formatting', 0.0)] expected=run-length-compression
+ipcmp      OK  choice=ip-comparison            conf=0.996 top2=[('ip-comparison', 0.997), ('version-compare', 0.003)] expected=ip-comparison
+xget       OK  choice=dotted-path-lookup       conf=0.989 top2=[('dotted-path-lookup', 0.99), ('json-path-lookup', 0.01)] expected=dotted-path-lookup
+mru        OK  choice=cache-eviction           conf=1.000 top2=[('cache-eviction', 1.0), ('string-formatting', 0.0)] expected=cache-eviction
+palin      OK  choice=palindrome-check         conf=1.000 top2=[('palindrome-check', 1.0), ('string-formatting', 0.0)] expected=palindrome-check
+tempconv   OK  choice=temperature-conversion   conf=1.000 top2=[('temperature-conversion', 1.0), ('string-formatting', 0.0)] expected=temperature-conversion
+anagram    OK  choice=anagram-check            conf=1.000 top2=[('anagram-check', 1.0), ('string-formatting', 0.0)] expected=anagram-check
+fib        OK  choice=fibonacci                conf=1.000 top2=[('fibonacci', 1.0), ('string-formatting', 0.0)] expected=fibonacci
+
+accuracy: 13/14

@@ -1,0 +1,5 @@
+{"epoch": 1, "pass_rate": 0.778, "pass_at_1": 0.778, "memory_hit_rate": 0.111, "avg_latency_s": 23.46, "failed_blocks": ["semver", "json_path"], "practiced": [], "ts": "2026-12-06T17:57:39Z"}
+{"epoch": 2, "pass_rate": 0.778, "pass_at_1": 0.778, "memory_hit_rate": 0.778, "avg_latency_s": 42.34, "failed_blocks": ["json_path", "semver"], "practiced": [], "ts": "2026-12-06T18:04:00Z"}
+{"epoch": 3, "pass_rate": 0.889, "pass_at_1": 0.778, "memory_hit_rate": 0.667, "avg_latency_s": 72.61, "failed_blocks": ["semver"], "practiced": [], "ts": "2026-12-06T18:14:53Z"}
+{"epoch": 4, "pass_rate": 0.889, "pass_at_1": 0.889, "memory_hit_rate": 0.778, "avg_latency_s": 71.2, "failed_blocks": ["semver"], "practiced": [], "ts": "2026-12-06T18:25:34Z"}
+{"epoch": 5, "pass_rate": 0.889, "pass_at_1": 0.889, "memory_hit_rate": 0.889, "avg_latency_s": 91.81, "failed_blocks": ["semver"], "practiced": [], "ts": "2026-12-06T18:39:20Z"}

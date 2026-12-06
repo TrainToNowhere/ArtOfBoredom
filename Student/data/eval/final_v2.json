@@ -1,0 +1,63 @@
+{
+  "tag": "final_v2",
+  "ts": "2026-12-05T23:04:45Z",
+  "n_tasks": 5,
+  "pass_rate": 1.0,
+  "pass_at_1": 0.6,
+  "reframe_rate": 0.2,
+  "memory_hit_rate": 0.0,
+  "avg_latency_s": 6.927,
+  "total_time_s": 34.64,
+  "tasks": [
+    {
+      "name": "hello",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 1.815,
+      "passed": 4,
+      "total": 4
+    },
+    {
+      "name": "rle",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 4.144,
+      "passed": 3,
+      "total": 3
+    },
+    {
+      "name": "lru",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 4.656,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "semver",
+      "status": "confirmed",
+      "n_attempts": 3,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 10.656,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "json_path",
+      "status": "confirmed",
+      "n_attempts": 2,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 13.362,
+      "passed": 2,
+      "total": 2
+    }
+  ]
+}
