@@ -629,3 +629,12 @@ model strength — another point for colibri's deterministic canonicalizer.
 pass@1 0.889, memory_hit 0.889 (8/9 exact hits)**, avg 3.9 s (36.75 s total).
 The one non-hit is the block that was rejected cold, so it is solved fresh.
 Deterministic, and one hit more than the LLM-canonicalizer scale run (0.778).
+
+### 7f. Served specialist on the 9-block scale + with escalation (`newhw/spec_*`)
+- `spec_scale` (served JSON specialist + colibri canonicalizer): cold pass 0.889,
+  warm+router pass 0.889, **mem_hit 0.889** (timing polluted by a concurrent run;
+  pass rates are the signal).
+- `specialist_esc` (served specialist + `--escalate qwen3.8:27b` via
+  `tools/model_router.py`): pass 0.8, pass@1 0.6 — **`semver` remains the only
+  holdout** even with teacher escalation (0/2). The served specialist pipeline is
+  now end-to-end: `serve_adapter.py` + `model_router.py` + colibri canonicalizer.
