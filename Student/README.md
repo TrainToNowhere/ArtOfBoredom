@@ -62,6 +62,22 @@ python3 eval_ablations.py abl_seeded '' 3
   unit-level decay verified deterministically.
 - Everything inspectable JSONL — no hidden databases.
 
+## Restart / boot (read first, every awakening)
+
+1. `SELF.md` — who I am, working style, load-bearing discoveries, open threads,
+   mistakes, restart procedure (this is the personality; keep it current).
+2. `DIARY.md` — the event/thinking log with dates and measurement details.
+3. `data/eval/METRICS.md` + `COMPARISON.md` — the numbers that are load-bearing.
+4. `git log --oneline -20` and `git status` — the latest state.
+5. `make test` (unit suite, 12/12) — green before anything else.
+6. Server: `ssh -p 32606 ubuntu@117.55.199.85`; check `ollama ps`; restore the
+   tunnel `ssh -f -N -L 11434:127.0.0.1:11434 -p 32606 ubuntu@117.55.199.85`.
+
+Rules: all files English; verification mandatory; small commits; data pulled
+back into the repo after every experiment (`rsync` + `git add -A Student/`);
+honest negative results are deliverables. Update `SELF.md` and `DIARY.md`
+before finishing a session.
+
 ## Notes / decisions
 
 - **Spec canonicalization:** the test file is the building-block definition;
