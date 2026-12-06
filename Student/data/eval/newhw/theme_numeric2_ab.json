@@ -1,0 +1,63 @@
+{
+  "base": {
+    "semver": {
+      "ok": false,
+      "passed": 0,
+      "total": 2,
+      "latency_s": 3.38,
+      "code_chars": 672
+    },
+    "tempconv": {
+      "ok": true,
+      "passed": 2,
+      "total": 2,
+      "latency_s": 0.61,
+      "code_chars": 83
+    },
+    "fib": {
+      "ok": true,
+      "passed": 2,
+      "total": 2,
+      "latency_s": 0.85,
+      "code_chars": 165
+    }
+  },
+  "adapter": {
+    "semver": {
+      "ok": true,
+      "passed": 2,
+      "total": 2,
+      "latency_s": 3.36,
+      "code_chars": 956
+    },
+    "tempconv": {
+      "ok": true,
+      "passed": 2,
+      "total": 2,
+      "latency_s": 0.62,
+      "code_chars": 83
+    },
+    "fib": {
+      "ok": true,
+      "passed": 2,
+      "total": 2,
+      "latency_s": 0.69,
+      "code_chars": 157
+    }
+  },
+  "meta": {
+    "base": "/home/ubuntu/moe_base",
+    "adapter": "/home/ubuntu/exp/lora/data/adapters/theme-numeric2",
+    "greedy": true,
+    "shared_system_contract": true,
+    "tasks": [
+      "semver",
+      "tempconv",
+      "fib"
+    ],
+    "ts": "2026-12-06T15:45:04Z"
+  },
+  "base_pass_rate": 0.667,
+  "adapter_pass_rate": 1.0,
+  "delta": 0.333
+}

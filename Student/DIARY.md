@@ -727,6 +727,14 @@ Findings:
   `.coli_usage` into a `block -> expert histogram` row (`data/expert_profiles.jsonl`),
   ready to key by the canonical block once a tier emits the telemetry.
 
+### 7q. T11 - per-theme adapters: infrastructure + a winning numeric specialist
+`serve_adapter.py` now serves multiple adapters on one base and hot-swaps by the
+request's `model` (ADAPTERS JSON). First numeric attempt trained only tempconv
+(semver had fallen into DEV) and gained nothing (0.667=0.667). With semver in train:
+`eval_adapter --tasks semver tempconv fib` -> **base 0.667 -> adapter 1.000
+(+0.333)**; the theme adapter solves `semver` 2/2 where base fails. Per-theme
+specialisation works (`data/eval/newhw/theme_numeric2_ab.json`).
+
 ### 7p. T6 done - small context pays (CONCEPT_LONG §8)
 Controlled A/B on a warm 5-task run (colibri canonicalizer, clean base memory):
 `OLLAMA_CONTEXT_LENGTH=32768` -> avg **12.51 s**, VRAM **8.68 GB**;
