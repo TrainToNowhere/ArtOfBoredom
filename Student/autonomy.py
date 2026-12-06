@@ -23,6 +23,7 @@ import argparse
 import json
 import os
 import random
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -34,6 +35,7 @@ from llm_reasoner import (  # noqa: E402
     make_llm_canonicalizer, make_llm_reasoner, make_llm_rephraser)
 from orchestrator import Orchestrator  # noqa: E402
 from eval_scale import SCALE_TASKS  # noqa: E402
+from eval_transfer import TRANSFER_TASKS  # noqa: E402
 
 
 def _orch(item: dict, tdir: Path, data_dir: Path, escalate: str | None,
@@ -74,34 +76,61 @@ def act_epoch(data_dir: Path, escalate: str | None, order: list[dict],
     return rows
 
 
-def reflect_practice(data_dir: Path, escalate: str | None,
-                     failed: list[dict]) -> list[dict]:
-    """Self-directed rehearsal: paraphrase each failed block, solve + verify + store."""
-    reps = make_llm_rephraser()
+def reflect_practice(data_dir: Path, escalate: str | None, failed: list[dict],
+                     mode: str = "paraphrase") -> list[dict]:
+    """Self-directed rehearsal of the failing blocks.
+
+    mode "paraphrase": restate the task and retry (may fail on hard blocks).
+    mode "original": solve the ORIGINAL task with the teacher in a CLEAN practice
+        memory, then merge the verified entry into the machine's memory so a later
+        epoch can reuse it. This is the machine curing itself.
+    mode "off": no rehearsal (control).
+    """
+    if mode == "off" or not failed:
+        return []
+    reps = make_llm_rephraser() if mode == "paraphrase" else None
     practiced = []
     for item in failed:
         tdir = ROOT / item["dir"]
-        variant = None
+        prac_dir = data_dir.parent / f"practice_{item['name']}"
+        shutil.rmtree(prac_dir, ignore_errors=True)
+        prac_dir.mkdir(parents=True, exist_ok=True)
+        variant = item["task"]
         if reps is not None:
-            variant = reps(item["task"], "restate the task in other words", "", [])
-        variant = variant or item["task"] + " (restated)"
+            variant = reps(item["task"], "restate the task in other words", "", []) or item["task"]
         target = tdir / item["target"]
         target.write_text(item["stub"], encoding="utf-8")
         reasoner = make_llm_reasoner(str(target), item["test"])
         esc = (make_llm_reasoner(str(target), item["test"], model_override=escalate,
                                  temperature_override=0.3) if escalate else None)
         orch = Orchestrator(
-            data_dir=data_dir, workspace=tdir, max_corrections=3, max_reframes=2,
+            data_dir=prac_dir, workspace=tdir, max_corrections=3, max_reframes=3,
             verify_memory_hits=True, use_embeddings=True, reasoner=reasoner,
             escalate_reasoner=esc, target_file=target,
             canonicalizer=make_llm_canonicalizer(),
             test_content=(tdir / item["test"]).read_text(encoding="utf-8"),
-            use_router=True,
+            use_router=False,
         )
         res = orch.solve(variant)
-        practiced.append({"name": item["name"], "variant": variant[:80],
-                          "status": res.status})
-        print(f"[practice] {item['name']:10s} -> {res.status}", flush=True)
+        practiced.append({"name": item["name"], "status": res.status})
+        print(f"[practice:{mode}] {item['name']:10s} -> {res.status}", flush=True)
+        if res.status == "confirmed" and mode == "original":
+            main_q = data_dir / "qmem.jsonl"
+            existing = set()
+            if main_q.exists():
+                for line in main_q.read_text(encoding="utf-8").splitlines():
+                    if line.strip():
+                        existing.add(json.loads(line)["id"])
+            pq = prac_dir / "qmem.jsonl"
+            new = []
+            if pq.exists():
+                for line in pq.read_text(encoding="utf-8").splitlines():
+                    if line.strip() and json.loads(line)["id"] not in existing:
+                        new.append(line)
+            if new:
+                with main_q.open("a", encoding="utf-8") as f:
+                    f.write("\n".join(new) + "\n")
+                print(f"[practice:original] merged {len(new)} verified entries into memory", flush=True)
     return practiced
 
 
@@ -111,7 +140,15 @@ def main() -> None:
     ap.add_argument("--data-dir", default=str(ROOT / "data_autonomy"))
     ap.add_argument("--escalate", default="")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--include-transfer", action="store_true",
+                    help="add the transfer corpus (incl. the mru boundary block) so the"
+                         " machine actually fails and must reflect/practice")
+    ap.add_argument("--practice-mode", choices=["paraphrase", "original", "off"],
+                    default="paraphrase")
+    ap.add_argument("--fresh-each-epoch", action="store_true",
+                    help="wipe memory each epoch (no-learning control)")
     args = ap.parse_args()
+    curriculum = SCALE_TASKS + (TRANSFER_TASKS if args.include_transfer else [])
 
     data_dir = Path(args.data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -120,7 +157,12 @@ def main() -> None:
     rng = random.Random(args.seed)
 
     for epoch in range(1, args.epochs + 1):
-        order = SCALE_TASKS[:]
+        if args.fresh_each_epoch:
+            for name in ("qmem.jsonl", "negativ.jsonl", "clusters.json"):
+                p = data_dir / name
+                if p.exists():
+                    p.unlink()
+        order = curriculum[:]
         if epoch > 1:
             rng.shuffle(order)
         print(f"\n=== EPOCH {epoch} ===", flush=True)
@@ -130,7 +172,8 @@ def main() -> None:
         pass1 = sum(r["status"] == "confirmed" and r["n_attempts"] <= 1 for r in rows)
         mem = sum(r["from_memory"] for r in rows)
         failed = [t for t, r in zip(order, rows) if r["status"] != "confirmed"]
-        practiced = reflect_practice(data_dir, args.escalate or None, failed) if failed else []
+        practiced = (reflect_practice(data_dir, args.escalate or None, failed,
+                                      args.practice_mode) if failed else [])
         rec = {"epoch": epoch, "pass_rate": round(confirmed / n, 3),
                "pass_at_1": round(pass1 / n, 3),
                "memory_hit_rate": round(mem / n, 3),

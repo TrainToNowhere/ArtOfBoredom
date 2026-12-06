@@ -792,6 +792,22 @@ the corpus as `data/corpus/human_review.md` + `.jsonl` for human inspection — 
 §12 countermeasure against self-referential collapse. (The split tool from T15 is
 already committed; the human channel now exists as a readable artifact.)
 
+### 7z. Autonomy: the machine learns from repetition, not yet from failure
+`autonomy.py` runs ACT/REFLECT/PRACTICE/MEASURE unattended. Two clean findings:
+- **Repetition learning works and holds** (scale-only, no operator): epoch 1 pass@1
+  0.667, mem_hit 0.11, avg 6.59 s -> epoch 2 **pass@1 1.0, mem_hit 1.0, avg 4.42 s**;
+  epochs 3-4 identical. Pure memory reuse, no help.
+- **Failure-reflection does NOT yet cure hard blocks.** Adding the transfer corpus
+  (incl. `mru`): epoch 1 pass 0.929 (mru fails) -> practice mru REJECTED; epoch 2
+  pass 0.857 with semver+mru failing, practice both REJECTED; epoch 3 pass 0.929.
+  The machine repeats its failures; the paraphrase+teacher practice was too weak
+  (isolated practice with the teacher on the ORIGINAL task is the candidate fix,
+  now added as `--practice-mode original`).
+Honest state: **memory-repeat autonomy is real; failure-reflection autonomy is not
+solved.** Now running 4 parallel experiments to separate the levers:
+`aut_scale` (repeat), `aut_transfer_fix` (original practice + teacher),
+`aut_transfer_np` (memory only, no cure), `aut_nolearn` (fresh memory each epoch).
+
 ### 7y. Repo memory (#4): index a repo's own tests -> warm start
 `tools/index_repo.py` scans a repo for GREEN test files, canonicalizes each (colibri),
 and stores a Q-Mem entry whose spec is the test file, `code` is the module under test
