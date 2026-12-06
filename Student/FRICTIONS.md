@@ -32,6 +32,15 @@ admission.**
    slots — unload them when a heavy job needs the GPU.
 4. Never hog slots across tenants; we only need to stop competing with ourselves.
 
+**Second occurrence (2026-12-06, live).** The eval scripts build a Retriever with
+`use_embeddings=True`, so any run reloads `qwen3-embedding:0.6b` into Ollama — an
+arena that then time-shares against a served torch model. Two runs against the
+served specialist stalled for ~10 min in `haishare` waits for this reason.
+**Fix:** set `EMBED_BASE_URL=http://127.0.0.1:9/v1` (a dead port) for runs that do
+not need dense retrieval — the `Embedder` disables itself after one refused
+connection, and the colibri canonicalizer + BM25 carry retrieval. GPU utilisation
+drops to a single torch context and the run proceeds at full speed.
+
 **Status.** Confirmed by before/after measurement; keep-alive config change pending.
 
 ## F0 — template
