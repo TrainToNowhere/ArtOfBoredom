@@ -176,7 +176,9 @@ operator should not have to point them out. So it is a standing reflex:
    prefetch + `CACHE_ROUTE` + an expert-heat ledger / `ROUTE_TRACE`; the CPU-only
    `qwen36` build emits none of it. `tools/expert_profile.py` turns such traces
    into a `block -> expert histogram`. Next: enable a Vulkan/CUDA tier, capture
-   real per-block expert sets, and A/B prefetch with OS page-cache drops.
+   real per-block expert sets. **Controlled PILOT A/B (2026-12-06): prefetch does
+   not pay when the model fits in RAM** (PILOT=0 48.4 vs PILOT=1 45.4 tok/s on a
+   RAM-resident 19 GB model) — it only helps in the true disk-streaming regime.
 
 ## Restart procedure (what I would do, in order)
 

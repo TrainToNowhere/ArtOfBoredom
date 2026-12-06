@@ -660,9 +660,12 @@ Findings:
 - **Measured "same task is faster":** P1 cold 7.8 s → warm(same) **2.2 s** (~3.5×),
   warm(paraphrase) **3.2 s** (~2.4×); P2 cold 3.5 s → warm 2.1 s. This is the KV/
   prefix cache plus the LRU expert cache.
-- **First PILOT A/B inconclusive:** PILOT=0 looked faster (5.7 vs 7.8 s cold) but
-  the second run's model pages were already in the OS page cache — a fair test
-  needs cache drops between runs and several repetitions.
+- **Controlled PILOT A/B (fresh process each, warmup, steady-state 512-token
+  decode):** PILOT=0 **48.4 tok/s** vs PILOT=1 **45.4 tok/s** (first run 32.6 vs
+  25.1). Prefetch does **not** help here: with the 19 GB model effectively
+  RAM-resident in 32 GB there is no disk I/O to hide, so `PILOT` only adds
+  overhead. It pays only in the true disk-streaming regime (a model too big for
+  RAM) — consistent with the VRAM case (96 GB: no gain either).
 - **Deliverable:** `tools/expert_profile.py` (+ tests) parses `ROUTE_TRACE` /
   `.coli_usage` into a `block -> expert histogram` row (`data/expert_profiles.jsonl`),
   ready to key by the canonical block once a tier emits the telemetry.

@@ -91,6 +91,7 @@ lora/train_specialist.py       QLoRA trainer (padding-masked labels, --dataset)
 lora/eval_adapter.py           in-process base-vs-adapter A/B (shared contract)
 lora/serve_adapter.py          OpenAI /v1/chat/completions server for base+LoRA (GPU)
 tools/model_router.py          one endpoint, route by model name (specialist + teacher)
+tools/expert_profile.py        ROUTE_TRACE/.coli_usage -> block->expert histogram (MoE telemetry)
 ```
 
 Deterministic canonicalizer: `TURNS_CANONICALIZER=colibri` with colibri on
