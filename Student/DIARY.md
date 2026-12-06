@@ -792,6 +792,37 @@ the corpus as `data/corpus/human_review.md` + `.jsonl` for human inspection — 
 §12 countermeasure against self-referential collapse. (The split tool from T15 is
 already committed; the human channel now exists as a readable artifact.)
 
+### 8a. Parallel autonomy experiments - what the machine actually learns on its own
+Five unattended runs (ACT/REFLECT/PRACTICE/MEASURE, each in its own workspace),
+growth curves in `data/autonomy/`:
+
+| run | config | curve (pass / mem_hit) |
+|---|---|---|
+| `aut_scale` | repeat, no practice | .778 -> .889, mem_hit .11 -> **.89** |
+| `aut_nolearn` | fresh memory each epoch (control) | bounces .778-.889, mem_hit ~0-.33 |
+| `aut_transfer_fix` | transfer, practice **original** | e1 .857 (cured `json_path`) -> e2 **.929** |
+| `aut_transfer_np` | transfer, no practice | bounces, failures persist |
+| `aut_transfer_fix2` | transfer, practice original (teacher primary) | running |
+
+Findings:
+- **Repetition learning is real and monotone** (`aut_scale`): memory hits grow
+  .11 -> .89 and pass@1 rises .778 -> .889 across epochs; the no-memory control only
+  bounces. Autonomous learning from repetition works.
+- **Failure reflection partially works**: `aut_transfer_fix` practiced `json_path`
+  (the block it failed), the teacher solved it, the machine merged the verified entry
+  and the next epoch passed it (.857 -> .929). So the machine CAN cure a failure it
+  produces, unattended.
+- **The hardest blocks resist** (`mru`, `semver`): repeated practice did not cure
+  them in any run - the honest boundary remains.
+- **Parallelism cost**: five concurrent runs inflated per-run latency 23 -> 92 s
+  (haishare time-slicing); pass rates stay the signal, latency is not comparable
+  across parallel runs.
+
+Net: the organs (memory, verifier, reframe, consolidation) now run unattended and
+the machine visibly improves from repetition, and sometimes from its own failures.
+It does NOT yet self-cure the boundary blocks, and the "practice" policy is the weak
+link - exactly the remaining research target.
+
 ### 7z. Autonomy: the machine learns from repetition, not yet from failure
 `autonomy.py` runs ACT/REFLECT/PRACTICE/MEASURE unattended. Two clean findings:
 - **Repetition learning works and holds** (scale-only, no operator): epoch 1 pass@1
