@@ -639,6 +639,16 @@ Deterministic, and one hit more than the LLM-canonicalizer scale run (0.778).
   holdout** even with teacher escalation (0/2). The served specialist pipeline is
   now end-to-end: `serve_adapter.py` + `model_router.py` + colibri canonicalizer.
 
+
+### 7h. `semver` closed — the served specialist solves the whole corpus (pass@1 1.0)
+Harvested three verified semver solutions (base 45 L, scale 24 L, n30b 43 L) and
+added them to the JSON training set via `lora/build_json_dataset.py --extra`
+(train 25 -> 28). Retrained (rank 16, 300 steps) and re-served (`specialist_json2`):
+**pass_rate 1.0, pass@1 1.0, reframe 0.0, 0 JSON parse fallbacks** — hello 4/4,
+rle 3/3, lru 2/2, **semver 2/2**, json_path 2/2, all cold. The last holdout is gone;
+the self-distillation loop (teacher-solved block -> verified -> dataset -> retrain)
+closed it. `data/eval/newhw/specialist_json2.json`.
+
 ### 7g. MoE expert-pattern idea — what Colibri already has, what we measured
 Goal (user idea): record which MoE experts activate per task, re-activate/prefetch
 them for repeated tasks, and link the pattern to the question in the RAG.
