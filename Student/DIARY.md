@@ -416,3 +416,24 @@ route→verify) ready for a larger data run.
 (qmem, negatives, inference log, clusters, every eval JSON, both LoRA artifacts,
 checkpoint, lora train/dev sets); test servers stopped; everything committed.
 
+## 2026-12-06 (morning) — GPU server switch: RTX 4090 → RTX PRO 6000 Blackwell
+
+- The assigned box changed. New server: `ubuntu@50.35.188.73 -p 31429`
+  (SSH alias `gpu-fragments`). The old `117.55.199.85 -p 32606` (RTX 4090) is
+  replaced.
+- **Measured new hardware** (`ssh gpu-fragments 'nvidia-smi; nproc; free -h'`):
+  RTX PRO 6000 Blackwell Server Edition, **96 GB VRAM**, compute cap 12.0,
+  driver 580.196.07; **16 vCPUs**; **32 GB RAM**; Ubuntu 24.04.1; CUDA 12.0;
+  268 GB disk (1% used). No swap.
+- **Fresh state:** `python3`/`pip`/`nvcc` present; **no** `ollama`, `git`,
+  `cmake` or `docker`. Everything (Ollama, models, llama.cpp, LoRA serving) must
+  be re-provisioned — do NOT assume the 4090 setup.
+- **Auth:** installed my public key (`id_ed25519`) into `authorized_keys` →
+  passwordless SSH verified (`ssh gpu-fragments` works, also with
+  `BatchMode=yes`). The initial password is kept only locally at
+  `~/.ssh/gpu-50.35.188.73.pass` (0600) and **never** written to any repo file
+  or commit.
+- **Durable lesson:** the old box's numbers are not transferable (different
+  CPU/GPU/core count) — re-measure speeds, VRAM and thresholds from scratch
+  here. The constant across servers stays the same: the test suite is the judge.
+

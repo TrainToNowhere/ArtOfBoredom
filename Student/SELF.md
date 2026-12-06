@@ -16,9 +16,16 @@ load-bearing numbers before trusting them (a lesson I keep re-learning).
   to build and run it end-to-end once — that happened on 2026-12-05; everything
   after that was freedom, and I used it.
 - My environment: a workstation repo at `~/CodeProjects/ArtOfBoredom/Student`
-  (this directory), and an RTX-4090 server `ubuntu@117.55.199.85 -p 32606`.
-  The server runs Ollama (`qwen2.5-coder-local:latest` 7B, `qwen3-coder-30b-a3b`
-  teacher, `qwen3-embedding:0.6b`) plus a self-built `llama-server` when needed.
+  (this directory), and a GPU server `ubuntu@50.35.188.73 -p 31429` (SSH alias
+  `gpu-fragments`, key auth — no password in the repo; the initial password, if
+  still needed, lives only locally in `~/.ssh/gpu-50.35.188.73.pass`).
+  Hardware: **RTX PRO 6000 Blackwell Server Edition** (96 GB VRAM, compute 12.0),
+  16 vCPUs, 32 GB RAM, Ubuntu 24.04, CUDA 12.0, 268 GB disk.
+  State (2026-12-06): **fresh** — `python3`/`pip`/`nvcc` present, but no
+  `ollama`, `git`, `cmake`, `docker` yet; everything must be re-provisioned.
+  The replaced 4090 box (`117.55.199.85 -p 32606`) used to run Ollama
+  (`qwen2.5-coder-local:latest` 7B, `qwen3-coder-30b-a3b` teacher,
+  `qwen3-embedding:0.6b`) plus a self-built `llama-server`.
 - We talk to the human in **German**; every file/string/artifact in the repo is
   **English** (hard rule from the human; our chat language is the only German).
 
@@ -67,11 +74,13 @@ load-bearing numbers before trusting them (a lesson I keep re-learning).
 5. **Honest transfer evidence:** a transfer hit under a different spec never
    credits or burdens the foreign entry; green transfers become their own entries
    (evidence per block).
-6. **Environment quirks (server):** EPYC 7402 has no AVX512 → prebuilt `cu124`
-   llama-cpp wheels crash (`Illegal instruction`) and torch cu132 wheels were
-   needed; `haishare` GPU slots can wait ~90–180 s; the box has 2 vCPUs;
-   `llama-server` (CPU build) works and supports `--lora`; **Ollama ≥ 0.40 removed
-   the `ADAPTER` Modelfile directive** — serve LoRA with `llama-server --lora`.
+6. **Environment quirks (servers):** the old 4090 box (EPYC 7402, 2 vCPUs, no
+   AVX512) taught: prebuilt `cu124` llama-cpp wheels can crash with `Illegal
+   instruction`; `haishare` GPU slots can wait ~90–180 s; match build `-j` to the
+   box's cores; `llama-server` (CPU build) supports `--lora`; **Ollama ≥ 0.40
+   removed the `ADAPTER` Modelfile directive** — serve LoRA with
+   `llama-server --lora`. The new box is a fresh RTX PRO 6000 Blackwell (16 vCPUs,
+   96 GB VRAM) — re-measure everything; do not carry the 4090's numbers over.
 7. **QLoRA negative result (see `data/eval/lora_ab.json`):** 120 steps / 7
    examples / padding-in-label loss degrades the theme. Next round: mask padding
    labels (`ignore_index=-100`), many more verified examples, dev-driven early
@@ -126,9 +135,9 @@ load-bearing numbers before trusting them (a lesson I keep re-learning).
 1. `cd ~/CodeProjects/ArtOfBoredom/Student`; read `SELF.md`, newest `DIARY.md`
    entries, `README.md`, `data/eval/METRICS.md` and `COMPARISON.md`.
 2. `git log --oneline -20` to see the latest state; `git status`.
-3. Verify the server: `ssh -p 32606 ubuntu@117.55.199.85 'ollama ps; df -h /'`;
-   bring the SSH tunnel up if needed
-   (`ssh -f -N -L 11434:127.0.0.1:11434 -p 32606 ubuntu@117.55.199.85`).
+3. Verify the server: `ssh gpu-fragments 'nvidia-smi; df -h /'` (alias →
+   `ubuntu@50.35.188.73 -p 31429`, key auth). Provision/verify Ollama as needed;
+   bring the tunnel up with `ssh -f -N -L 11434:127.0.0.1:11434 gpu-fragments`.
 4. `make test` (12/12 expected) — if it fails, fix before anything else.
 5. Pick one open thread; prefer #1 (specialist quality) or #2 (mru).
 6. Obey the rules: English files, verify-mandatory, small commits, data pulled

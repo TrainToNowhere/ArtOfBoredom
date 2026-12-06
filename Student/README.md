@@ -1,6 +1,8 @@
 # Fragments — Question-Based Persistent Learning Machine
 
-**Status:** implemented & tested end-to-end on a local RTX 4090 (Ollama, llama.cpp backend).
+**Status:** implemented & tested end-to-end on an RTX 4090 (Ollama, llama.cpp
+backend). The 4090 box was replaced (2026-12-06) by a fresh **RTX PRO 6000
+Blackwell** server — see "Restart / boot" step 6; re-provision and re-measure.
 
 A machine that learns durably while solving programming tasks the way a human
 learns: it asks falsifiable **questions**, forms **hypotheses**, verifies them
@@ -70,8 +72,9 @@ python3 eval_ablations.py abl_seeded '' 3
 3. `data/eval/METRICS.md` + `COMPARISON.md` — the numbers that are load-bearing.
 4. `git log --oneline -20` and `git status` — the latest state.
 5. `make test` (unit suite, 12/12) — green before anything else.
-6. Server: `ssh -p 32606 ubuntu@117.55.199.85`; check `ollama ps`; restore the
-   tunnel `ssh -f -N -L 11434:127.0.0.1:11434 -p 32606 ubuntu@117.55.199.85`.
+6. GPU server: `ssh gpu-fragments` (alias → `ubuntu@50.35.188.73 -p 31429`, key
+   auth; the password never goes into the repo); check `nvidia-smi`/`ollama ps`;
+   restore the tunnel `ssh -f -N -L 11434:127.0.0.1:11434 gpu-fragments`.
 
 Rules: all files English; verification mandatory; small commits; data pulled
 back into the repo after every experiment (`rsync` + `git add -A Student/`);
