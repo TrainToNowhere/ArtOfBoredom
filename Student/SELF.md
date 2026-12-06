@@ -156,11 +156,13 @@ operator should not have to point them out. So it is a standing reflex:
 6. **Canonicalizer determinism — solved by colibri `systemone` (2026-12-06).** The
    temp-0 LLM canonicalizer drifts under GPU concurrency (`ipcmp ->
    dotted-path-lookup`); with controlled concurrency three replications match.
-   colibri's `POST /v1/systemone` answers a `choice` over fixed labels with a
-   softmax and generates no text: **13/14 test files classified correctly, all 5
-   transfer cases correct**, cost 0, no GPU slot (`experiments/canonicalizer/`).
-   Remaining: confidence-gated fallback for the one `hello -> other` miss, and
-   wire it in as `make_colibri_canonicalizer`.
+   colibri's `POST /v1/systemone` answers a `choice` over block **descriptions**
+   with a softmax and generates no text (cost 0, no GPU slot): **14/14 test files
+   correct, confidence 1.00**, disguised reuses land on their base block. Wired in
+   as `make_colibri_canonicalizer` (env `TURNS_CANONICALIZER=colibri`, conf-gated
+   LLM fallback, 17/17 tests). Clean transfer: **pass 0.8**, `echo`/`ziprun`/`xget`
+   hit exactly. Canonicalization is now deterministic; remaining transfer failures
+   (`ipcmp` regeneration, `mru`) are reasoner-side, not retrieval.
 7. **System friction (self-assigned, see `FRICTIONS.md`):** the new box is also
    `haishare` time-shared; long torch jobs queue for GPU slots. Fix = fewer
    resident GPU arenas + one persistent worker. Do not monopolize shared slots.

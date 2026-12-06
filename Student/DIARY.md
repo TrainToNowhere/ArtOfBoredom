@@ -549,6 +549,20 @@ GPU peaked at **99%** with several jobs (A/B, senior eval, 5 seeded ablations)
 running at once. The `haishare` slot waits fall away once our OWN idle model
 arenas are stopped (FRICTIONS F1): before a dedicated torch job, `ollama stop`.
 
+### 7b. colibri canonicalizer wired in and measured clean (thread #6 solved)
+`make_colibri_canonicalizer` (env `TURNS_CANONICALIZER=colibri`, `src/llm_reasoner.py`)
+uses `/v1/systemone` with block **descriptions** and a confidence-gated LLM
+fallback; unit-tested (suite now **17/17**, green locally and on the server).
+With descriptions the probe is **14/14**, confidences 1.00 — disguised reuses land
+on their base block (`ipcmp -> version-compare`, `xget -> json-path-lookup`,
+`hello/echo -> string-formatting`). Clean end-to-end run: base built with
+30B+colibri (pass 1.0; memory = exactly the 5 block keys), then transfer 7B+colibri:
+**pass 0.8, pass@1 0.8**. `echo`/`ziprun`/`xget` hit exactly — **`xget` now hits
+reliably** via `json-path-lookup`, where the LLM canonicalizer sometimes emitted
+`dotted-path-lookup`; `ipcmp`'s key is consulted but its regeneration fails to
+verify (reasoner-side), `mru` rejected (7B limit). Net: canonicalization is now
+deterministic; the remaining transfer failures are reasoner-side, not retrieval.
+
 ### 7. colibri as a deterministic canonicalizer (thread #6) — 13/14
 colibri's `POST /v1/systemone` answers a `choice` over fixed labels with a
 softmax + confidence and generates **no text** (`usage.cost = 0`). Probe on all
