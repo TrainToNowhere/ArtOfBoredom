@@ -727,6 +727,14 @@ Findings:
   `.coli_usage` into a `block -> expert histogram` row (`data/expert_profiles.jsonl`),
   ready to key by the canonical block once a tier emits the telemetry.
 
+### 7n. T16 done - independent test-author with a non-vacuity guard
+`tools/test_author.py` writes a unittest suite from a reference + task and ACCEPTS it
+only if it passes on the reference AND fails on a stub. Demonstrated: the 7B produced
+a wrong suite (rejected), then a truncated one (rejected); **qwen3.8:27b produced a
+56-line / 14-test suite that passed the reference (14/14) and failed the stub ->
+accepted**. Guards §12 reward hacking (author is a separate call from the code
+generator) and gives the loop a cheap verifier where none exists.
+
 ### 7m. T14 prep — expert pruning opportunity quantified (§8)
 `tools/moe_prune_plan.py` on the T8 router-importance profiles: per layer, the top
 **50 %** of experts carry a mean **90.9 %** of the activation mass over our 9-block

@@ -73,3 +73,5 @@ repo change (+ tests). Lanes run in parallel.
   enrichment). Adapter `data/adapters/moe-r16` (26.8 MB bf16).
 - 2026-12-06 — **T4 done**: cross-encoder reranker lifts retrieval top-1 0.80 -> 1.00
   on 10 labeled queries (`data/eval/newhw/retrieval_{rrf,rerank}.json`).
+- 2026-12-06 — **T16 done**: independent test-author with non-vacuity guard
+  (`tools/test_author.py`); qwen3.8:27b generated an accepted 14-test suite.

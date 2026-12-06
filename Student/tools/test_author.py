@@ -70,10 +70,13 @@ def main() -> None:
               f"Write a unittest.TestCase class named `{args.classname}` that verifies "
               f"this behavior and its edge cases. Reply with ONLY the Python source.")
     code = client.chat([{"role": "system", "content": SYSTEM},
-                        {"role": "user", "content": prompt}], temperature=0.0, max_tokens=1024)
+                        {"role": "user", "content": prompt}], temperature=0.0, max_tokens=2048)
     if code.strip().startswith("```"):
         code = code.strip().split("\n", 1)[1] if "\n" in code else code
         code = code.rstrip().removesuffix("```")
+    Path(str(args.out) + ".candidate.py").write_text(code, encoding="utf-8")
+    print("--- candidate preview ---")
+    print(code[:300])
     verdict = validate_test(code, args.module, args.classname, reference, stub)
     print(json.dumps(verdict, indent=2))
     if verdict["non_vacuous"]:
