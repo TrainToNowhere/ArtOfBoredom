@@ -638,3 +638,31 @@ Deterministic, and one hit more than the LLM-canonicalizer scale run (0.778).
   `tools/model_router.py`): pass 0.8, pass@1 0.6 — **`semver` remains the only
   holdout** even with teacher escalation (0/2). The served specialist pipeline is
   now end-to-end: `serve_adapter.py` + `model_router.py` + colibri canonicalizer.
+
+### 7g. MoE expert-pattern idea — what Colibri already has, what we measured
+Goal (user idea): record which MoE experts activate per task, re-activate/prefetch
+them for repeated tasks, and link the pattern to the question in the RAG.
+
+Findings:
+- **Colibri already implements the workable half:** `PILOT` (next-layer expert
+  *prefetch*, weights only, IDs unchanged; `expert_ledger.h` scores predictions
+  with measured precision), `CACHE_ROUTE` (cache-aware routing that may substitute
+  VRAM/RAM-resident experts; experimental, `docs/CACHE_ROUTE.md`), plus a
+  persistent expert-heat ledger `.coli_usage` and a per-position `ROUTE_TRACE`
+  stream (`route_trace.h`).
+- **Pure replay instead of recompute is not sound:** expert FFN math cannot be
+  skipped (the hidden states depend on it), the router itself is cheap, and forced
+  routing on paraphrases picks wrong experts.
+- **Our build emits no telemetry:** the `qwen36` engine writes `.coli_usage` only
+  when the Vulkan/CUDA expert tier is on (`m->vk_hist`); `ROUTE_TRACE` per-position
+  lines come from the GLM engine. On the CPU-only qwen36 build here, nothing is
+  recorded — so per-task expert sets are unavailable without a tier.
+- **Measured "same task is faster":** P1 cold 7.8 s → warm(same) **2.2 s** (~3.5×),
+  warm(paraphrase) **3.2 s** (~2.4×); P2 cold 3.5 s → warm 2.1 s. This is the KV/
+  prefix cache plus the LRU expert cache.
+- **First PILOT A/B inconclusive:** PILOT=0 looked faster (5.7 vs 7.8 s cold) but
+  the second run's model pages were already in the OS page cache — a fair test
+  needs cache drops between runs and several repetitions.
+- **Deliverable:** `tools/expert_profile.py` (+ tests) parses `ROUTE_TRACE` /
+  `.coli_usage` into a `block -> expert histogram` row (`data/expert_profiles.jsonl`),
+  ready to key by the canonical block once a tier emits the telemetry.

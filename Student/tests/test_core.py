@@ -392,5 +392,40 @@ class TestColibriCanonicalizer(unittest.TestCase):
         self.assertEqual(calls["n"], 1)
 
 
+class TestExpertProfile(unittest.TestCase):
+    """MoE expert-routing telemetry parsers (tools/expert_profile.py)."""
+
+    def _ep(self):
+        import sys as _sys
+        from pathlib import Path as _P
+        _sys.path.insert(0, str(_P(__file__).resolve().parent.parent / "tools"))
+        import expert_profile as ep
+        return ep
+
+    def test_parse_route_trace(self):
+        import tempfile
+        from pathlib import Path
+        ep = self._ep()
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "trace.txt"
+            p.write_text("0 0 3 1:0.5 2:0.3\n0 1 3 2:0.6\n1 0 4 5:0.9\n", encoding="utf-8")
+            layers = ep.parse_route_trace(p)
+            self.assertEqual(sorted(layers), [3, 4])
+            self.assertEqual(layers[3][2], 2)
+            self.assertEqual(layers[4][5], 1)
+
+    def test_parse_coli_usage_skips_header(self):
+        import tempfile
+        from pathlib import Path
+        ep = self._ep()
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / ".coli_usage"
+            p.write_text("-1 28 128\n-2 1 99999\n3 7 5\n3 7 2\n4 1 1\n", encoding="utf-8")
+            layers = ep.parse_coli_usage(p)
+            self.assertEqual(layers[3][7], 7)
+            self.assertEqual(layers[4][1], 1)
+            self.assertNotIn(-1, layers)
+
+
 if __name__ == "__main__":
     unittest.main()
