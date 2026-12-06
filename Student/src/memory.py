@@ -39,7 +39,13 @@ class QEntry:
     reframe_axis: str | "" = ""  # api | version | dtype | assumption
     code: str = ""  # verified artifact payload (durable, per CONCEPT_LONG §4.3)
     store: str = "qa"  # 'qa' (declarative, fast decay) | 'trace' (procedure, slow)
+    # Exact test-body hash: a second, FINER key beside `canonical`. The coarse
+    # canonical unifies paraphrases (hello/echo) but collides on semantic
+    # inversions (lru/mru are both `cache-eviction`); spec_hash keeps the exact
+    # spec retrievable so a block can reuse its OWN verified solution.
     last_used: str = field(default_factory=lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+
+    spec_hash: str = ""
 
     def touch(self) -> None:
         self.last_used = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -60,7 +66,8 @@ class QuestionMemory:
         self.qmem_path = self.data_dir / "qmem.jsonl"
         self.negativ_path = self.data_dir / "negativ.jsonl"
         self._index: dict[str, QEntry] = {}
-        self._canonical_index: dict[str, str] = {}  # canonical -> id
+        self._canonical_index: dict[str, str] = {}  # canonical -> id (coarse)
+        self._spec_index: dict[str, str] = {}       # spec_hash -> id (exact)
         self._load()
 
     # ---------------------------------------------------------------- load
@@ -75,6 +82,8 @@ class QuestionMemory:
                     entry = QEntry.from_dict(json.loads(line))
                     self._index[entry.id] = entry
                     self._canonical_index[entry.canonical] = entry.id
+                    if entry.spec_hash:
+                        self._spec_index[entry.spec_hash] = entry.id
                 except (json.JSONDecodeError, TypeError):
                     continue
 
@@ -85,6 +94,8 @@ class QuestionMemory:
             f.write(json.dumps(entry.to_dict(), ensure_ascii=False) + "\n")
         self._index[entry.id] = entry
         self._canonical_index[entry.canonical] = entry.id
+        if entry.spec_hash:
+            self._spec_index[entry.spec_hash] = entry.id
 
     def add(self, entry: QEntry) -> None:
         """Add a new entry (or overwrite if id exists)."""
@@ -92,6 +103,8 @@ class QuestionMemory:
             # overwrite in place: rewrite whole file
             self._index[entry.id] = entry
             self._canonical_index[entry.canonical] = entry.id
+            if entry.spec_hash:
+                self._spec_index[entry.spec_hash] = entry.id
             self._rewrite()
         else:
             self._append(entry)
@@ -111,6 +124,11 @@ class QuestionMemory:
         if qid is None:
             return None
         return self._index.get(qid)
+
+    def by_spec_hash(self, spec_hash: str) -> QEntry | None:
+        """Exact spec-body lookup (finer than the coarse canonical; fixes lru/mru)."""
+        qid = self._spec_index.get(spec_hash)
+        return self._index.get(qid) if qid else None
 
     def all_confirmed(self) -> list[QEntry]:
         return [e for e in self._index.values() if e.status == "confirmed"]
@@ -207,6 +225,16 @@ class QuestionMemory:
 def canonical_hash(question: str) -> str:
     """Deterministic canonical key from a question: lowercase, strip, collapse."""
     norm = " ".join(question.lower().strip().split())
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
+
+
+def spec_hash(test_content: str) -> str:
+    """Exact building-block spec hash: the test body IS the spec (CONCEPT_LONG §4.1).
+
+    Finer than the coarse `canonical`, so semantic inversions that share a block
+    (lru/mru both `cache-eviction`) stay separately retrievable.
+    """
+    norm = "\n".join(line.rstrip() for line in test_content.strip().splitlines())
     return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
 
 

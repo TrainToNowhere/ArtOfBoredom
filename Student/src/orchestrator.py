@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from consolidation import Consolidator
-from memory import QEntry, QuestionMemory, make_canonical
+from memory import QEntry, QuestionMemory, make_canonical, spec_hash
 from reframe import ReframeOperator
 from retrieval import Retriever
 from verifier import VerifyResult, Verifier
@@ -114,13 +114,22 @@ class Orchestrator:
         #    (CONCEPT_LONG §4.1: canonicalization is the retrieval step).
         cached = None
         model_canon = ""
+        spec_h = spec_hash(self.test_content) if self.test_content else ""
         if self.canonicalizer is not None and self.test_content:
             model_canon = self.canonicalizer(self.test_content)
-            if model_canon:
-                spec_hit = self.retriever.best_canonical(model_canon)
-                if spec_hit is not None and spec_hit.status == "confirmed":
-                    cached = spec_hit
-                    print(f"[orchestrator] spec-key hit: {cached.id} (canonical-key={model_canon})")
+        # Exact spec-body hit FIRST: the coarse canonical conflates semantic
+        # inversions (lru/mru both `cache-eviction`), so the machine could never
+        # reuse its own mru solution. spec_hash keeps each spec self-retrievable.
+        if spec_h:
+            exact = self.memory.by_spec_hash(spec_h)
+            if exact is not None and exact.status == "confirmed":
+                cached = exact
+                print(f"[orchestrator] spec-hash hit: {cached.id}")
+        if cached is None and model_canon:
+            spec_hit = self.retriever.best_canonical(model_canon)
+            if spec_hit is not None and spec_hit.status == "confirmed":
+                cached = spec_hit
+                print(f"[orchestrator] spec-key hit: {cached.id} (canonical-key={model_canon})")
         if cached is None:
             cached = self.retriever.best(question)
         if cached is not None and cached.status == "confirmed":
@@ -187,7 +196,10 @@ class Orchestrator:
                     # and pin its canonical to the spec key for future exact hits.
                     if model_canon:
                         cached.canonical = model_canon
+                        cached.spec_hash = cached.spec_hash or spec_h
                         self.memory._canonical_index[model_canon] = cached.id
+                        if cached.spec_hash:
+                            self.memory._spec_index[cached.spec_hash] = cached.id
                         self.memory._rewrite()
                     self.memory.confirm(cached.id, n=1)
                     self._capture_code(cached.id)
@@ -214,6 +226,7 @@ class Orchestrator:
                 # as a fresh entry, never the cached one (evidence per block).
                 t_entry = QEntry(
                     id=f"q_{int(time.time() * 1000)}",
+                    spec_hash=spec_h,
                     question=gen.get("question", question),
                     canonical=model_canon or gen.get("canonical") or make_canonical(gen.get("question", question)),
                     hypothesis=gen.get("hypothesis", ""),
@@ -286,6 +299,7 @@ class Orchestrator:
                 # 7. CONSOLIDATE — store as durable memory
                 entry = QEntry(
                     id=f"q_{int(time.time() * 1000)}",
+                    spec_hash=spec_h,
                     question=current_question,
                     canonical=model_canon or canonical,
                     hypothesis=current_hypothesis,
@@ -422,6 +436,7 @@ class Orchestrator:
                     esc_q = esc_gen.get("question", current_question)
                     entry = QEntry(
                         id=f"q_{int(time.time() * 1000)}",
+                        spec_hash=spec_h,
                         question=esc_q,
                         canonical=model_canon or make_canonical(esc_q),
                         hypothesis=esc_gen.get("hypothesis", ""),
@@ -466,6 +481,7 @@ class Orchestrator:
             )
             entry = QEntry(
                 id=f"q_{int(time.time() * 1000)}",
+                spec_hash=spec_h,
                 question=current_question,
                 canonical=make_canonical(current_question),
                 hypothesis=current_hypothesis,

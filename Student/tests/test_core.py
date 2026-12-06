@@ -89,6 +89,21 @@ class TestMemoryAndRetrieval(unittest.TestCase):
         self.assertTrue(len(hits2) >= 1)
         self.assertEqual(hits2[0].id, "q_10")
 
+    def test_spec_hash_disambiguates_same_canonical(self):
+        from memory import QEntry, QuestionMemory, spec_hash
+        with tempfile.TemporaryDirectory() as tmp:
+            mem = QuestionMemory(tmp)
+            mem.add(QEntry(id="lru", question="q", canonical="cache-eviction",
+                           spec_hash=spec_hash("lru test body"), hypothesis="H",
+                           status="confirmed", n_confirmed=1))
+            mem.add(QEntry(id="mru", question="q", canonical="cache-eviction",
+                           spec_hash=spec_hash("mru test body"), hypothesis="H",
+                           status="confirmed", n_confirmed=1))
+            self.assertEqual(mem.by_spec_hash(spec_hash("lru test body")).id, "lru")
+            self.assertEqual(mem.by_spec_hash(spec_hash("mru test body")).id, "mru")
+            mem2 = QuestionMemory(tmp)  # reload must rebuild the finer index
+            self.assertEqual(mem2.by_spec_hash(spec_hash("mru test body")).id, "mru")
+
     def test_reranker_off_by_default(self):
         import os
         from retrieval import Reranker
