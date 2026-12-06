@@ -727,6 +727,12 @@ Findings:
   `.coli_usage` into a `block -> expert histogram` row (`data/expert_profiles.jsonl`),
   ready to key by the canonical block once a tier emits the telemetry.
 
+### 7p. T6 done - small context pays (CONCEPT_LONG §8)
+Controlled A/B on a warm 5-task run (colibri canonicalizer, clean base memory):
+`OLLAMA_CONTEXT_LENGTH=32768` -> avg **12.51 s**, VRAM **8.68 GB**;
+`=4096` -> avg **9.29 s** (-26%), VRAM **4.95 GB** (-3.7 GB). The server default is
+now 4096. §8's "keep context small (2-4k)" is a real latency+VRAM lever here.
+
 ### 7o. T14 done - expert pruning quantified (CONCEPT_LONG §8)
 `tools/prune_eval_inmemory.py` loads Qwen3-Coder-30B-A3B on the GPU, computes LM loss
 on the 55 verified corpus pairs, then **prunes each MoE layer to its top-64 experts**

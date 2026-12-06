@@ -75,3 +75,5 @@ repo change (+ tests). Lanes run in parallel.
   on 10 labeled queries (`data/eval/newhw/retrieval_{rrf,rerank}.json`).
 - 2026-12-06 — **T16 done**: independent test-author with non-vacuity guard
   (`tools/test_author.py`); qwen3.8:27b generated an accepted 14-test suite.
+- 2026-12-06 — **T6 done**: context 32768->4096 = -26% latency, -3.7 GB VRAM; default set to 4096.
+- 2026-12-06 — **T12 done**: corpus grown to 65 verified pairs (`lora_data_v3`, 55/10 JSON).
