@@ -196,6 +196,8 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--router", action="store_true")
     f.add_argument("--canonicalizer", choices=["llm", "colibri", "none"], default="llm")
     f.add_argument("--no-embeddings", action="store_true")
+    f.add_argument("--corrections", type=int, default=3)
+    f.add_argument("--reframes", type=int, default=1)
     f.add_argument("--keep", action="store_true", help="do not revert the target on failure")
     f.add_argument("--report", default="")
     f.set_defaults(fn=cmd_fix)

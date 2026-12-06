@@ -792,6 +792,14 @@ the corpus as `data/corpus/human_review.md` + `.jsonl` for human inspection — 
 §12 countermeasure against self-referential collapse. (The split tool from T15 is
 already committed; the human channel now exists as a readable artifact.)
 
+### 7w. Usability: repo-capable `fragments fix` (what I'd want as a user)
+Built the missing adoption piece: `fragments fix "<task>" --cwd <repo> --target X.py
+--test-cmd "<shell>"` - verifies with an ARBITRARY test command (pytest/make, not
+just a unittest filename), writes a JSON run report, and reverts the target if the
+suite still fails (`--keep` to disable). Smoke test on the server: a stub `calc.py`
+with `python3 -m unittest test_calc.py` -> CONFIRMED, wrote `def add(a,b): return
+a+b`, suite_ok true, 20.8 s. Plus `bin/fragments` entry point, 27/27 tests.
+
 ### 7v. v4 corpus (85 verified) + generalist: bigger did not equal better
 Built a larger self-distilled corpus (per-task 10 + teacher escalation): **85 verified
 pairs**, split 60/20/20 (`data/corpus/v4_split`). Trained a generalist (300 steps):
