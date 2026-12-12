@@ -36,16 +36,21 @@ class QEntry:
     world_version: str = ""
     ts: str = field(default_factory=lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     parent_id: str | None = None  # for reframed questions
-    reframe_axis: str | "" = ""  # api | version | dtype | assumption
+    reframe_axis: str = ""  # api | version | dtype | assumption
     code: str = ""  # verified artifact payload (durable, per CONCEPT_LONG §4.3)
     store: str = "qa"  # 'qa' (declarative, fast decay) | 'trace' (procedure, slow)
+    last_used: str = field(default_factory=lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     # Exact test-body hash: a second, FINER key beside `canonical`. The coarse
     # canonical unifies paraphrases (hello/echo) but collides on semantic
     # inversions (lru/mru are both `cache-eviction`); spec_hash keeps the exact
     # spec retrievable so a block can reuse its OWN verified solution.
-    last_used: str = field(default_factory=lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
-
     spec_hash: str = ""
+    # Evidence merged from other entries of the same spec group (consolidation):
+    # member id -> how many of that member's confirmations were already added.
+    # Makes consolidation idempotent (no double counting across passes).
+    merged: dict[str, int] = field(default_factory=dict)
+    # Set by consolidation for stale untested entries; retrieval ranks them lower.
+    deprioritized: bool = False
 
     def touch(self) -> None:
         self.last_used = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -81,11 +86,41 @@ class QuestionMemory:
                 try:
                     entry = QEntry.from_dict(json.loads(line))
                     self._index[entry.id] = entry
-                    self._canonical_index[entry.canonical] = entry.id
-                    if entry.spec_hash:
-                        self._spec_index[entry.spec_hash] = entry.id
                 except (json.JSONDecodeError, TypeError):
                     continue
+        self.reindex()
+
+    # ---------------------------------------------------------------- index
+
+    @staticmethod
+    def _rank(entry: QEntry) -> tuple[int, int, str]:
+        """Index priority: confirmed beats anything else, then more proof, then newer."""
+        return (1 if entry.status == "confirmed" else 0, entry.n_confirmed, entry.ts)
+
+    def _claim(self, index: dict[str, str], key: str, entry: QEntry) -> None:
+        """Point `key` at `entry` unless a better-proven entry already holds it.
+
+        A rejected or untested entry never displaces a confirmed one: a failure
+        must not make a verified building block unretrievable.
+        """
+        if not key:
+            return
+        holder = self._index.get(index.get(key, ""))
+        if holder is None or holder.id == entry.id or self._rank(entry) >= self._rank(holder):
+            index[key] = entry.id
+
+    def reindex(self) -> None:
+        """Rebuild both key indexes from the entries (call after bulk mutations)."""
+        self._canonical_index = {}
+        self._spec_index = {}
+        for entry in self._index.values():
+            self._claim(self._canonical_index, entry.canonical, entry)
+            self._claim(self._spec_index, entry.spec_hash, entry)
+
+    def remove(self, qid: str) -> None:
+        """Delete an entry and re-point its keys to the best remaining holder."""
+        if self._index.pop(qid, None) is not None:
+            self.reindex()
 
     # ---------------------------------------------------------------- write
 
@@ -93,26 +128,39 @@ class QuestionMemory:
         with self.qmem_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry.to_dict(), ensure_ascii=False) + "\n")
         self._index[entry.id] = entry
-        self._canonical_index[entry.canonical] = entry.id
-        if entry.spec_hash:
-            self._spec_index[entry.spec_hash] = entry.id
+        self._claim(self._canonical_index, entry.canonical, entry)
+        self._claim(self._spec_index, entry.spec_hash, entry)
 
     def add(self, entry: QEntry) -> None:
         """Add a new entry (or overwrite if id exists)."""
         if entry.id in self._index:
-            # overwrite in place: rewrite whole file
             self._index[entry.id] = entry
-            self._canonical_index[entry.canonical] = entry.id
-            if entry.spec_hash:
-                self._spec_index[entry.spec_hash] = entry.id
+            self.reindex()
             self._rewrite()
         else:
             self._append(entry)
 
+    def pin(self, qid: str, canonical: str = "", spec_hash: str = "") -> None:
+        """Re-key an entry (e.g. after a verified replay) and persist."""
+        entry = self._index.get(qid)
+        if entry is None:
+            return
+        if canonical:
+            entry.canonical = canonical
+        if spec_hash and not entry.spec_hash:
+            entry.spec_hash = spec_hash
+        self.reindex()
+        self._rewrite()
+
     def _rewrite(self) -> None:
-        with self.qmem_path.open("w", encoding="utf-8") as f:
+        """Atomic rewrite: a crash mid-write must not truncate the memory."""
+        tmp = self.qmem_path.with_name(self.qmem_path.name + ".tmp")
+        with tmp.open("w", encoding="utf-8") as f:
             for entry in self._index.values():
                 f.write(json.dumps(entry.to_dict(), ensure_ascii=False) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, self.qmem_path)
 
     # ---------------------------------------------------------------- query
 
@@ -129,6 +177,15 @@ class QuestionMemory:
         """Exact spec-body lookup (finer than the coarse canonical; fixes lru/mru)."""
         qid = self._spec_index.get(spec_hash)
         return self._index.get(qid) if qid else None
+
+    def rejected_by_spec(self, spec_hash: str) -> QEntry | None:
+        """The rejected entry for exactly this spec, if any (accumulates n_rejected)."""
+        if not spec_hash:
+            return None
+        for e in self._index.values():
+            if e.spec_hash == spec_hash and e.status == "rejected":
+                return e
+        return None
 
     def all_confirmed(self) -> list[QEntry]:
         return [e for e in self._index.values() if e.status == "confirmed"]
@@ -151,6 +208,7 @@ class QuestionMemory:
         entry.status = "confirmed"
         entry.n_confirmed += n
         entry.touch()
+        self.reindex()
         self._rewrite()
 
     def reject(self, qid: str, n: int = 1) -> None:
@@ -160,6 +218,7 @@ class QuestionMemory:
         entry.status = "rejected"
         entry.n_rejected += n
         entry.touch()
+        self.reindex()
         self._rewrite()
 
     def mark_untested(self, qid: str) -> None:
@@ -167,6 +226,7 @@ class QuestionMemory:
         if entry is None:
             return
         entry.status = "untested"
+        self.reindex()
         self._rewrite()
 
     # ---------------------------------------------------------------- negative archive
@@ -178,11 +238,18 @@ class QuestionMemory:
         reason: str,
         test_output: str = "",
         parent_id: str | None = None,
+        spec_hash: str = "",
     ) -> None:
-        """Store a refuted hypothesis so the same mistake is not repeated."""
+        """Store a refuted hypothesis so the same mistake is not repeated.
+
+        `spec_hash` keys the record by the building-block spec: LLM questions are
+        paraphrased on every run, so a question-string key alone almost never
+        matches again.
+        """
         record = {
-            "id": f"neg_{int(time.time() * 1000)}",
+            "id": f"neg_{time.time_ns()}",
             "question": question,
+            "spec_hash": spec_hash,
             "hypothesis": hypothesis,
             "reason": reason,
             "test_output": test_output,
@@ -192,7 +259,8 @@ class QuestionMemory:
         with self.negativ_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
-    def negatives_for(self, question: str) -> list[dict[str, Any]]:
+    def negatives_for(self, question: str, spec_hash: str = "") -> list[dict[str, Any]]:
+        """Refuted hypotheses for this question OR this exact spec, newest first."""
         if not self.negativ_path.exists():
             return []
         out: list[dict[str, Any]] = []
@@ -202,10 +270,12 @@ class QuestionMemory:
                 continue
             try:
                 rec = json.loads(line)
-                if rec.get("question") == question:
+                if rec.get("question") == question or (
+                        spec_hash and rec.get("spec_hash") == spec_hash):
                     out.append(rec)
             except json.JSONDecodeError:
                 continue
+        out.reverse()
         return out
 
     # ---------------------------------------------------------------- stats
@@ -220,6 +290,35 @@ class QuestionMemory:
             "rejected": rejected,
             "untested": untested,
         }
+
+
+def new_id(prefix: str = "q") -> str:
+    """Collision-safe entry id (ns clock; ms ids collided within one solve)."""
+    return f"{prefix}_{time.time_ns()}"
+
+
+def count_tests(test_content: str) -> int:
+    """Number of test cases a unittest/pytest file defines (static, via AST).
+
+    Counts `test*` methods in classes and module-level `test*` functions. The
+    verifier uses it as the expected count: fewer executed tests than defined
+    means the run was cut short (e.g. the code under test exited the process).
+    Returns 0 when the file does not parse.
+    """
+    import ast
+    try:
+        tree = ast.parse(test_content)
+    except SyntaxError:
+        return 0
+    n = 0
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+            n += 1
+        elif isinstance(node, ast.ClassDef):
+            n += sum(1 for b in node.body
+                     if isinstance(b, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and b.name.startswith("test"))
+    return n
 
 
 def canonical_hash(question: str) -> str:

@@ -1,5 +1,8 @@
 # PLAN — working list (created 2026-12-06)
 
+> **Superseded 2026-12-07 by `ROADMAP.md`** (live learning through memory, no
+> retraining). This file remains the history of T1–T16.
+
 Priorised backlog to move Fragments from "concept partially realised" to a usable
 coding agent + a real MoE substrate. Each task carries: owner lane (which process
 runs it), dependency, and the concept section it serves.

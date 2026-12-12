@@ -1,0 +1,8 @@
+{
+  "name": "iban",
+  "family": "checksums",
+  "kind": "related",
+  "base": null,
+  "target": "iban.py",
+  "task": "Implement iban_valid(iban: str) -> bool: spaces are ignored, letters are case-insensitive; 15..34 alphanumeric characters starting with two letters and two digits; move the first four characters to the end, replace letters by numbers (A=10..Z=35), valid if the number mod 97 == 1."
+}

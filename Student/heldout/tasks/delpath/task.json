@@ -1,0 +1,8 @@
+{
+  "name": "delpath",
+  "family": "nested-data",
+  "kind": "related",
+  "base": null,
+  "target": "delpath.py",
+  "task": "Implement delete_path(data, path: str) -> bool removing the value at a dotted path (dict keys, digit segments index lists) in place; return True if something was removed, False if the path does not exist."
+}

@@ -1,0 +1,8 @@
+{
+  "name": "parsebytes",
+  "family": "units",
+  "kind": "related",
+  "base": null,
+  "target": "parsebytes.py",
+  "task": "Implement parse_bytes(text: str) -> int for sizes like '512', '1.5KiB', '2 MB', '1GiB' (B, KB/MB/GB = powers of 1000, KiB/MiB/GiB = powers of 1024, case-sensitive units, optional space); the result is rounded down; anything else raises ValueError."
+}

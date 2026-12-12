@@ -1,0 +1,8 @@
+{
+  "name": "casing",
+  "family": "text",
+  "kind": "related",
+  "base": null,
+  "target": "casing.py",
+  "task": "Implement camel_to_snake(name: str) -> str and snake_to_camel(name: str) -> str: 'parseHTTPResponse' -> 'parse_http_response', 'userId2' -> 'user_id2'; 'parse_http_response' -> 'parseHttpResponse'; leading/trailing underscores are kept as they are in snake_to_camel."
+}

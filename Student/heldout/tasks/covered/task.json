@@ -1,0 +1,8 @@
+{
+  "name": "covered",
+  "family": "intervals",
+  "kind": "related",
+  "base": null,
+  "target": "covered.py",
+  "task": "Implement covered_length(intervals: list[tuple[float, float]]) -> float: total length covered by the union of half-open intervals [start, end) in any order; overlaps count once, intervals with end <= start add nothing."
+}

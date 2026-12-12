@@ -1,0 +1,8 @@
+{
+  "name": "intersect",
+  "family": "intervals",
+  "kind": "related",
+  "base": null,
+  "target": "intersect.py",
+  "task": "Implement intersect(a: list[tuple[int, int]], b: list[tuple[int, int]]) -> list[tuple[int, int]]: both lists are sorted, disjoint closed intervals; return their sorted intersections (a single shared point counts, e.g. (5, 5))."
+}

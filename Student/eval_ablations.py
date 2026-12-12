@@ -76,7 +76,7 @@ def run_one(cfg: dict, tag: str, seed: int = 0) -> dict:
             "status": res.status,
             "n_attempts": res.n_attempts,
             "reframed": res.reframed,
-            "from_memory": res.from_memory,
+            "from_memory": res.from_memory, "memory_mode": res.memory_mode,
             "latency_s": res.latency_s,
         })
 

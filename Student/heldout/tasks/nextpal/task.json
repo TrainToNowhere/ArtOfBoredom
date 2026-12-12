@@ -1,0 +1,8 @@
+{
+  "name": "nextpal",
+  "family": "palindromes",
+  "kind": "related",
+  "base": null,
+  "target": "nextpal.py",
+  "task": "Implement next_palindrome(n: int) -> int returning the smallest palindromic integer strictly greater than n (n >= 0)."
+}

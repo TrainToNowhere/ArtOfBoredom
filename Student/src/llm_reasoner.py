@@ -18,9 +18,12 @@ import ast
 import hashlib
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from typing import Any, Callable
+
+import telemetry
 
 
 class LLMClient:
@@ -38,6 +41,7 @@ class LLMClient:
         temperature: float = 0.7,
         max_tokens: int = 1024,
         json_mode: bool = False,
+        purpose: str = "",
     ) -> str:
         payload = {
             "model": self.model,
@@ -46,6 +50,10 @@ class LLMClient:
             "max_tokens": max_tokens,
             "stream": False,
         }
+        seed = _env("TURNS_SEED")
+        if seed:
+            # Reproducible sampling where the server honours it (Ollama, vLLM).
+            payload["seed"] = int(seed)
         if json_mode:
             # Ollama constrains decoding to valid JSON; OpenAI-compatible servers
             # that understand response_format ignore the extra Ollama key.
@@ -60,15 +68,27 @@ class LLMClient:
             },
             method="POST",
         )
+        t0 = time.time()
+        usage: dict[str, Any] = {}
+        error = ""
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
+            usage = body.get("usage") or {}
             return body["choices"][0]["message"]["content"]
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
+            error = f"HTTP {exc.code}"
             raise RuntimeError(f"LLM HTTP {exc.code}: {body[:500]}") from exc
         except Exception as exc:
+            error = type(exc).__name__
             raise RuntimeError(f"LLM request failed: {exc}") from exc
+        finally:
+            telemetry.log_call(
+                kind="llm", purpose=purpose, model=self.model,
+                prompt_tokens=int(usage.get("prompt_tokens") or 0),
+                completion_tokens=int(usage.get("completion_tokens") or 0),
+                latency_s=round(time.time() - t0, 3), ok=not error, error=error)
 
 
 def _env(name: str, default: str = "") -> str:
@@ -77,15 +97,17 @@ def _env(name: str, default: str = "") -> str:
 
 
 # Building-block vocabulary (label -> description). Disguised reuses must land
-# on the SAME label as their base (ipcmp -> version-compare, xget ->
-# json-path-lookup), so descriptions describe the BLOCK's behavior, not the
-# surface words of the test.
+# on the SAME label as their base, so descriptions describe the BLOCK's
+# behavior. They must NOT name the disguises used in the evaluation corpora
+# (earlier versions said "IP-like dots", "JSON or dict lookups", "LRU or MRU",
+# which encoded the transfer answers into the vocabulary). Held-out tasks
+# (eval_heldout.py) check that the mapping generalizes.
 CANONICAL_LABELS: dict[str, str] = {
     "string-formatting": "build a small formatted string from inputs, e.g. a greeting",
     "run-length-compression": "encode/decode runs of repeated characters with digit run counts",
-    "cache-eviction": "fixed-capacity key-value cache with a recency-based eviction policy (LRU or MRU)",
-    "version-compare": "compare dotted numeric/version strings segment by segment (version numbers or IP-like dots)",
-    "json-path-lookup": "resolve a dotted path into nested dict/list data (JSON or dict lookups)",
+    "cache-eviction": "fixed-capacity key-value cache that evicts an entry when full",
+    "version-compare": "compare two strings of numeric segments segment by segment",
+    "json-path-lookup": "resolve a path of keys/indices into nested dict/list data",
     "palindrome-check": "test whether a string reads the same forwards and backwards",
     "temperature-conversion": "convert between Celsius and Fahrenheit",
     "anagram-check": "test whether two strings are anagrams",
@@ -94,6 +116,10 @@ CANONICAL_LABELS: dict[str, str] = {
     "arithmetic": "basic numeric arithmetic",
     "other": "none of the above",
 }
+# One vocabulary for both canonicalizers (colibri and the LLM fallback); two
+# lists produced mixed keys (json-path-lookup vs dotted-path-lookup).
+_KNOWN_LABELS = ", ".join(k for k in CANONICAL_LABELS if k != "other")
+
 _CANON_INSTR = (
     "Which single reusable coding building block does this unit-test file define? "
     "Judge by behavior, not by the words in the test (a disguised reuse must land "
@@ -117,8 +143,16 @@ def _systemone_choice(
         base_url.rstrip("/") + "/v1/systemone",
         data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        body = json.loads(resp.read().decode("utf-8"))
+    t0 = time.time()
+    ok = False
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        ok = True
+    finally:
+        telemetry.log_call(kind="decision", purpose="canonicalizer", model=model or "colibri",
+                           prompt_tokens=0, completion_tokens=0,
+                           latency_s=round(time.time() - t0, 3), ok=ok, error="" if ok else "failed")
     return (body.get("answers") or {}).get("block")
 
 
@@ -227,13 +261,18 @@ def _make_llm_canonicalizer_impl(
             "Read it and name the building block it tests. Reply with ONLY 2-6 "
             "lowercase words separated by dashes (letters and dashes only).\n"
             "Use an existing name verbatim whenever the test matches it:\n"
-            "string-formatting, run-length-compression, version-compare, "
-            "dotted-path-lookup, cache-eviction, json-access, arithmetic, "
-            "sorting, dedup, math-helpers.\n\n"
+            f"{_KNOWN_LABELS}.\n\n"
             "TEST FILE:\n"
             f"{test_content[:1200]}"
         )
-        out = client.chat([{"role": "user", "content": prompt}], temperature=0.0, max_tokens=24)
+        try:
+            out = client.chat([{"role": "user", "content": prompt}], temperature=0.0, max_tokens=24,
+                              purpose="canonicalizer")
+        except RuntimeError as exc:
+            # Endpoint down: no spec key this time (spec_hash still works); do not
+            # cache the failure and do not crash the loop.
+            print(f"[canonicalizer] unavailable ({exc}); continuing without key")
+            return ""
         canon = _clean_canonical(out)
         if not canon:
             canon = f"bf:{key}"
@@ -426,7 +465,8 @@ Reply with ONLY the JSON object."""
             }
 
         try:
-            raw = client.chat(messages, temperature=temperature, json_mode=json_mode)
+            raw = client.chat(messages, temperature=temperature, json_mode=json_mode,
+                              purpose="reasoner")
             data = json.loads(_extract_json(raw))
 
             code = data.get("code", "")
@@ -494,6 +534,7 @@ def make_llm_rephraser() -> Callable[[str, str, str, list[dict]], str] | None:
             [{"role": "user", "content": prompt}],
             temperature=0.5,
             max_tokens=128,
+            purpose="rephraser",
         )
         return out.strip().splitlines()[0].strip('" ')
 

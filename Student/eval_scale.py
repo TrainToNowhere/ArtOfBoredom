@@ -82,7 +82,7 @@ def run_scale(tag: str, mode: str = "cold", use_router: bool = False) -> dict:
         res = orch.solve(item["task"])
         results.append({
             "name": item["name"], "status": res.status, "n_attempts": res.n_attempts,
-            "reframed": res.reframed, "from_memory": res.from_memory,
+            "reframed": res.reframed, "from_memory": res.from_memory, "memory_mode": res.memory_mode,
             "latency_s": res.latency_s,
             "passed": res.verify_result.passed if res.verify_result else 0,
             "total": res.verify_result.total if res.verify_result else 0,
@@ -99,6 +99,8 @@ def run_scale(tag: str, mode: str = "cold", use_router: bool = False) -> dict:
         "pass_rate": round(confirmed / n, 3),
         "pass_at_1": round(sum(1 for r in results if r["status"] == "confirmed" and r["n_attempts"] <= 1) / n, 3),
         "memory_hit_rate": round(sum(1 for r in results if r["from_memory"]) / n, 3),
+        # replay/cache only: a stored artifact was reused (transfer = regeneration)
+        "artifact_reuse_rate": round(sum(1 for r in results if r["memory_mode"] in ("cache", "replay")) / n, 3),
         "reframe_rate": round(sum(1 for r in results if r["reframed"]) / n, 3),
         "avg_latency_s": round(sum(r["latency_s"] for r in results) / n, 3),
         "total_time_s": round(time.time() - t0, 2),

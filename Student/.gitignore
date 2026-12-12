@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+*.jsonl.tmp
+# training state is reproducible and large; keep only final adapters
+data/adapters/**/checkpoint-*/

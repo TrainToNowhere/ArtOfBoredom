@@ -1,0 +1,8 @@
+{
+  "name": "chunks",
+  "family": "singletons",
+  "kind": "novel",
+  "base": null,
+  "target": "chunks.py",
+  "task": "Implement chunked(items: list, size: int) -> list[list] splitting items into consecutive chunks of length size (the last may be shorter); size < 1 raises ValueError."
+}

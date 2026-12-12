@@ -1,0 +1,8 @@
+{
+  "name": "islands",
+  "family": "singletons",
+  "kind": "novel",
+  "base": null,
+  "target": "islands.py",
+  "task": "Implement count_islands(grid: list[str]) -> int counting groups of '#' cells connected horizontally or vertically (not diagonally); other characters are water."
+}

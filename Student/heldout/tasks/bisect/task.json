@@ -1,0 +1,8 @@
+{
+  "name": "bisect",
+  "family": "singletons",
+  "kind": "novel",
+  "base": null,
+  "target": "bisect_impl.py",
+  "task": "Implement insertion_point(sorted_items: list, x) -> int: the leftmost index at which x can be inserted keeping the list sorted."
+}

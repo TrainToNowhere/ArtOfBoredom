@@ -1,0 +1,8 @@
+{
+  "name": "palperm",
+  "family": "palindromes",
+  "kind": "related",
+  "base": null,
+  "target": "palperm.py",
+  "task": "Implement can_form_palindrome(s: str) -> bool: True if the letters and digits of s (case-insensitive, everything else ignored) can be rearranged into a palindrome."
+}

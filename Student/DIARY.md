@@ -418,7 +418,7 @@ checkpoint, lora train/dev sets); test servers stopped; everything committed.
 
 ## 2026-12-06 (morning) — GPU server switch: RTX 4090 → RTX PRO 6000 Blackwell
 
-- The assigned box changed. New server: `ubuntu@50.35.188.73 -p 31429`
+- The assigned box changed. New server: (host + port in `~/.ssh/config`)
   (SSH alias `gpu-fragments`). The old `117.55.199.85 -p 32606` (RTX 4090) is
   replaced.
 - **Measured new hardware** (`ssh gpu-fragments 'nvidia-smi; nproc; free -h'`):
@@ -431,7 +431,7 @@ checkpoint, lora train/dev sets); test servers stopped; everything committed.
 - **Auth:** installed my public key (`id_ed25519`) into `authorized_keys` →
   passwordless SSH verified (`ssh gpu-fragments` works, also with
   `BatchMode=yes`). The initial password is kept only locally at
-  `~/.ssh/gpu-50.35.188.73.pass` (0600) and **never** written to any repo file
+  a local file under `~/.ssh/` (never in the repo) (0600) and **never** written to any repo file
   or commit.
 - **Durable lesson:** the old box's numbers are not transferable (different
   CPU/GPU/core count) — re-measure speeds, VRAM and thresholds from scratch
@@ -930,3 +930,66 @@ Server handed over at the next full UPTIME hour (up 11:00). Secured:
   blocks (semver) but `mru` was blocked by the canonical collision (now fixed).
 - **Resume:** re-run `selfcure.py` with the fix and watch the `mru` trajectory
   (`grep '\[act\] mru\|\[cure\] mru'`); if mru passes from memory in e2, the fix works.
+
+### 9a. Review 2026-12-07 - measurement validity, fixes, held-out set
+An external review of concept + code found that several headline numbers do not
+support the theses as stated, and fixed the code paths behind them:
+- **Leaks:** semver wins (T1, T11, routed 0.8->1.0) were trained on semver solutions
+  and evaluated on `test_semver.py`. The label vocabulary named the transfer
+  disguises ("IP-like dots", "JSON or dict lookups", "LRU or MRU"); removed.
+- **Bugs (reproduced):** `os._exit(0)` in the generated module scored GREEN (no test
+  count -> exit-code fallback); consolidation doubled `n_confirmed` every pass
+  (1->2->4->8->16).
+- **Bugs (code reading):** rejected entries could take over canonical/spec indexes;
+  replay identity was the test file NAME; negatives were keyed by the paraphrased
+  question only; `fragments fix` hashed the target as the spec; decay never fired
+  (all loop entries are traces, n_rejected never accumulated); the LLM canonicalizer
+  crashed the loop when its endpoint was down (found by the held-out smoke run).
+- **Fixed** in memory/verifier/orchestrator/consolidation/reframe/llm_reasoner/
+  fragments; 23 regression tests (`tests/test_hardening.py`), suite 53/53.
+- **Held-out set** `heldout/` + `eval_heldout.py`: 12 tasks (6 novel, 4 disguised:
+  buildtag/dig/squash/mirror, 2 traps: fifo/kelvin), references outside the task
+  dirs, `make heldout-check` 12/12 (reference green, stub red, an LRU solution fails
+  the fifo test). Repeats + Wilson 95 % intervals; `memory_mode` separates
+  cache/replay/transfer. **Not yet run on a model** (no coder endpoint during the
+  review). Deliberate and kept: the reasoner never sees the test file.
+
+### 9b. P0 measurement foundation (ROADMAP M1-M3), 2026-12-07
+- **Direction fixed by the owner:** live learning through memory only, no retraining;
+  plan in `ROADMAP.md` (LoRA/MoE frozen).
+- **M1:** `heldout/` grown to 59 tasks: 12 families of 4-5 related blocks (versions,
+  nested-data, run-length, palindromes, caches, units, numerals, intervals, parsing,
+  checksums, text, time) + 9 unrelated singletons; kinds related 37 / novel 15 /
+  disguised 4 / trap 3 (fifo, lfu, kelvin). Metadata per dir (`task.json`), stubs
+  derived from the reference by AST (no solution imports/helpers leak).
+  `make heldout-check`: references green, stubs red, guard-clean, family size >= 3,
+  and a leak grep of distinctive names over src/, lora/, data/lora, data/corpus,
+  tasks/ - 59/59, 0 problems.
+- **M2:** `eval_stream.py` - paired arms (live memory per order vs empty memory),
+  same seed per order, `informed` = a family member was solved earlier in the order,
+  task-clustered bootstrap CIs, learning curve, resumable rows.
+- **M3:** `src/telemetry.py` - every LLM/decision call logged with purpose, model,
+  tokens, latency, success and the driver's context (run_id/arm/order/task).
+- Offline smoke (dead endpoint, caches family, 2 orders): pipeline, pairing and call
+  accounting work end to end. **M4 baseline pending GPU.**
+
+### 9c. HANDOVER 2026-12-07 - decisions of the day, resume point
+Decisions by the owner (binding, recorded in `ROADMAP.md`):
+- Goal: live learning through memory only; no runtime training. A ONE-TIME
+  compression step (distillation/pruning) is allowed.
+- Product hardware: <= 32 GB RAM, <= 4 GB VRAM, 16 cores (the laptop becomes the
+  target device once the concept runs; until then the GPU server is the hardware).
+- MoE substrate with ~3B active; experts are extracted later (P8). One model in both
+  roles (D2), no runtime teacher; a strong model may only seed memory offline.
+- D1: public examples + hidden tests (P1b/F1, after the sandbox).
+- External task sets later behind the same format (F2): BigCodeBench by library,
+  LiveCodeBench after the model's cutoff; EvalPlus only as a sanity check.
+- Newer models are welcome. Screening M5 candidates: Qwen4-35B-A3B (new, measure the
+  n-gram embedding RAM footprint + llama.cpp support), Qwen3.6-35B-A3B (plan B),
+  Qwen3-Coder-30B-A3B (reference). Qwen3.8-27B is dense -> no experts.
+
+**Resume here:** waiting for the owner on (1) permission to download the candidates
+(~60-80 GB) and build a current llama.cpp on the server for M5, (2) whether to start
+P1 (sandbox) before the GPU is available, and which sandbox tool (bubblewrap/nsjail)
+is installed or may be installed. Then: M5 -> M4 (baseline, ORDERS=3) -> P1.
+State: `make test` 56/56, `make heldout-check` 59 tasks / 0 problems; nothing committed.

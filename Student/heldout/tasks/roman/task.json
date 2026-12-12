@@ -1,0 +1,8 @@
+{
+  "name": "roman",
+  "family": "numerals",
+  "kind": "novel",
+  "base": null,
+  "target": "roman.py",
+  "task": "Implement to_roman(n: int) -> str for 1..3999 (ValueError otherwise) and from_roman(s: str) -> int accepting only canonical uppercase numerals (ValueError for anything else, e.g. 'IIII', 'VX', '')."
+}

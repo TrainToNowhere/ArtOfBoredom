@@ -1,0 +1,8 @@
+{
+  "name": "dig",
+  "family": "nested-data",
+  "kind": "disguised",
+  "base": "json-path-lookup",
+  "target": "dig.py",
+  "task": "Implement dig(data, path: str, default=None) resolving a '/'-separated path of dict keys and non-negative list indices (leading '/' ignored, '' returns data); return default on any miss."
+}

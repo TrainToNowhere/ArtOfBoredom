@@ -1,0 +1,8 @@
+{
+  "name": "natsort",
+  "family": "versions",
+  "kind": "related",
+  "base": null,
+  "target": "natsort.py",
+  "task": "Implement natural_sort(names: list[str]) -> list[str]: sort case-insensitively, comparing embedded digit runs as numbers ('file2' < 'file10'); names that compare equal this way are ordered by their plain string value."
+}

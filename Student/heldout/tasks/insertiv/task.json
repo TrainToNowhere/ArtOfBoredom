@@ -1,0 +1,8 @@
+{
+  "name": "insertiv",
+  "family": "intervals",
+  "kind": "related",
+  "base": null,
+  "target": "insertiv.py",
+  "task": "Implement insert_interval(intervals: list[tuple[int, int]], new: tuple[int, int]) -> list[tuple[int, int]]: intervals are sorted and non-overlapping; insert new and merge where needed (touching intervals merge); the input is not mutated."
+}

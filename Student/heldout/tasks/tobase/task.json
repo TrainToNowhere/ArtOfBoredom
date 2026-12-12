@@ -1,0 +1,8 @@
+{
+  "name": "tobase",
+  "family": "numerals",
+  "kind": "related",
+  "base": null,
+  "target": "tobase.py",
+  "task": "Implement to_base(n: int, base: int) -> str for bases 2..36 (digits 0-9 then lowercase a-z, '-' prefix for negatives, '0' for zero); an invalid base raises ValueError."
+}

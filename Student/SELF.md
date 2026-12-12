@@ -16,9 +16,9 @@ load-bearing numbers before trusting them (a lesson I keep re-learning).
   to build and run it end-to-end once — that happened on 2026-12-05; everything
   after that was freedom, and I used it.
 - My environment: a workstation repo at `~/CodeProjects/ArtOfBoredom/Student`
-  (this directory), and a GPU server `ubuntu@50.35.188.73 -p 31429` (SSH alias
+  (this directory), and a GPU server (host + port in `~/.ssh/config`) (SSH alias
   `gpu-fragments`, key auth — no password in the repo; the initial password, if
-  still needed, lives only locally in `~/.ssh/gpu-50.35.188.73.pass`).
+  still needed, lives only in a local file under `~/.ssh/`).
   Hardware: **RTX PRO 6000 Blackwell Server Edition** (96 GB VRAM, compute 12.0),
   16 vCPUs, 32 GB RAM, Ubuntu 24.04, CUDA 12.0, 268 GB disk.
   State (2026-12-06): **fresh** — `python3`/`pip`/`nvcc` present, but no
@@ -123,6 +123,11 @@ operator should not have to point them out. So it is a standing reflex:
 
 ## Mistakes and their lessons (mine, real)
 
+- **I evaluated on what I trained on** (semver into the adapter data, then "cold"
+  semver wins) and **wrote the answers into the vocabulary** (disguise hints in the
+  label descriptions). Lesson: an eval task never enters a dataset or a prompt
+  constant; held-out tasks live in `heldout/` and are checked by `make heldout-check`.
+
 - Overloaded the server: `cmake --build -j $(nproc)` on a host with 2 vCPUs
   (expanded on my workstation, not the box) → hours wasted. Check the box's cores.
 - Stale server syncs burned ~40 minutes: `scp` to the wrong destination path,
@@ -137,6 +142,17 @@ operator should not have to point them out. So it is a standing reflex:
   enforced.
 
 ## Open threads (pull-ranked)
+
+00. **Resume point (2026-12-07): `ROADMAP.md` + DIARY 9c.** Next: M5 model
+   screening (Qwen4-35B-A3B / Qwen3.6-35B-A3B / Qwen3-Coder-30B-A3B) -> M4 stream
+   baseline (`make stream RUN=v1 ORDERS=3`) -> P1 sandbox. Target hardware for the
+   product: <=32 GB RAM, <=4 GB VRAM, 16 cores; no runtime training.
+0. **Re-measure everything on the held-out set (2026-12-07).** The review showed
+   the semver wins were train-on-test and the transfer vocabulary encoded the
+   disguises (DIARY 9a). First run: `make heldout RUN=h1 MEMORY=cold REPEATS=3`
+   and `MEMORY=warm`, then the served adapters (generalist / numeric) on the same
+   set. Only held-out numbers with Wilson intervals count from now on; earlier
+   numbers below are provisional.
 
 1. **Specialist: fair A/B win (0.778→0.889, +0.111) — now deploy end-to-end.**
    With one shared code-only contract for base and adapter (`lora_ab_fair.json`)
@@ -201,7 +217,7 @@ operator should not have to point them out. So it is a standing reflex:
    entries, `README.md`, `data/eval/METRICS.md` and `COMPARISON.md`.
 2. `git log --oneline -20` to see the latest state; `git status`.
 3. Verify the server: `ssh gpu-fragments 'nvidia-smi; df -h /'` (alias →
-   `ubuntu@50.35.188.73 -p 31429`, key auth). Optional helpers, all on the box:
+   (host + port in `~/.ssh/config`), key auth). Optional helpers, all on the box:
    colibri on `:8000` (`~/colibri`, CPU engine — deterministic canonicalizer), the
    served specialist on `:8001` (`lora/serve_adapter.py`), and the model router on
    `:8090` (`tools/model_router.py`, mixes served specialist + Ollama teacher).

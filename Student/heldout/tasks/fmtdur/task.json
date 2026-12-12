@@ -1,0 +1,8 @@
+{
+  "name": "fmtdur",
+  "family": "time",
+  "kind": "related",
+  "base": null,
+  "target": "fmtdur.py",
+  "task": "Implement format_duration(seconds: int) -> str, the compact form '1d2h3m4s' omitting zero units ('90' -> '1m30s', 3600 -> '1h'); 0 gives '0s'; negative raises ValueError."
+}

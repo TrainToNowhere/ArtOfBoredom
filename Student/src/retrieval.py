@@ -265,6 +265,8 @@ class Retriever:
                 proof_factor = 1.0 + min(0.5, 0.1 * entry.n_confirmed)
             elif entry.status == "rejected":
                 proof_factor = max(0.2, 1.0 - 0.2 * entry.n_rejected)
+            elif entry.deprioritized:
+                proof_factor = 0.5  # stale untested: kept, but ranked lower (§4.4)
             final_scored.append((idx, base_score * proof_factor))
 
         final_scored.sort(key=lambda x: x[1], reverse=True)

@@ -1,0 +1,8 @@
+{
+  "name": "fmtbytes",
+  "family": "units",
+  "kind": "related",
+  "base": null,
+  "target": "fmtbytes.py",
+  "task": "Implement format_bytes(n: int) -> str using binary units: '0 B'..'1023 B', then KiB, MiB, GiB, TiB with one decimal ('1.5 KiB'); negative n raises ValueError."
+}

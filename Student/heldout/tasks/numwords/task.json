@@ -1,0 +1,8 @@
+{
+  "name": "numwords",
+  "family": "numerals",
+  "kind": "related",
+  "base": null,
+  "target": "numwords.py",
+  "task": "Implement number_to_words(n: int) -> str in English for 0..999 ('zero', 'twenty-one', 'one hundred and five', 'nine hundred and ninety-nine'); other n raise ValueError."
+}

@@ -1,6 +1,6 @@
 # GPU server — RTX PRO 6000 Blackwell (replaces the RTX 4090 box)
 
-Assigned 2026-12-06. SSH: `ubuntu@50.35.188.73 -p 31429` (alias `gpu-fragments`,
+Assigned 2026-12-06. SSH: (host + port in `~/.ssh/config`) (alias `gpu-fragments`,
 key auth; the initial password lives only outside the repo).
 
 ## Hardware (measured)

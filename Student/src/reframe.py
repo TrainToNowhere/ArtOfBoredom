@@ -45,6 +45,7 @@ class ReframeOperator:
         failure_reason: str,
         memory: Any,  # QuestionMemory, for negative archive
         parent_id: str | None = None,
+        spec_hash: str = "",
     ) -> ReframePlan:
         self.seen_questions.add(question.strip().lower())
         axis = self._pick_axis(failure_reason)
@@ -55,9 +56,10 @@ class ReframeOperator:
             hypothesis=hypothesis,
             reason=failure_reason,
             parent_id=parent_id,
+            spec_hash=spec_hash,
         )
 
-        negatives = memory.negatives_for(question)
+        negatives = memory.negatives_for(question, spec_hash=spec_hash)
         new_question = ""
         if self.rephrase_fn is not None:
             try:

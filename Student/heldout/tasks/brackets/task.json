@@ -1,0 +1,8 @@
+{
+  "name": "brackets",
+  "family": "parsing",
+  "kind": "novel",
+  "base": null,
+  "target": "brackets.py",
+  "task": "Implement is_balanced(s: str) -> bool for (), [] and {} nesting; all other characters are ignored; the empty string is balanced."
+}

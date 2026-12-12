@@ -45,14 +45,22 @@ def build_orchestrator(
     max_corrections: int = 3,
     max_reframes: int = 1,
     reasoner=None,
+    trust_exit_code: bool = False,
+    guard: bool = True,
 ) -> Orchestrator:
     """Assemble the loop verified by (task_dir/test) or an arbitrary `test_cmd`
-    (e.g. `pytest -q`, `make test`) for real repos."""
+    (e.g. `pytest -q`, `make test`) for real repos.
+
+    `test` names the file that DEFINES the spec (hashed and canonicalized). Without
+    it there is no spec key; it must never default to the target itself (that
+    hashed the code under change instead of the tests).
+    """
     task_dir = Path(task_dir)
     target_path = (task_dir / target).resolve()
-    test_name = test or f"{target_path.stem}.py"
-    test_path = task_dir / test_name
-    test_content = test_path.read_text(encoding="utf-8") if test_path.exists() else ""
+    test_name = test or ""
+    test_path = task_dir / test_name if test_name else None
+    test_content = (test_path.read_text(encoding="utf-8")
+                    if test_path is not None and test_path.is_file() else "")
 
     r = reasoner or make_llm_reasoner(str(target_path), test_name,
                                       model_override=model, test_cmd=test_cmd)
@@ -75,6 +83,8 @@ def build_orchestrator(
         canonicalizer=canon,
         test_content=test_content,
         use_router=use_router,
+        trust_exit_code=trust_exit_code,
+        guard=guard,
     )
     rephraser = make_llm_rephraser()
     if rephraser is not None:
@@ -130,7 +140,9 @@ def cmd_fix(args: argparse.Namespace) -> int:
     backup = target.read_text(encoding="utf-8") if target.exists() else None
 
     orch = build_orchestrator(
-        task_dir=cwd, target=args.target, test_cmd=args.test_cmd, data_dir=args.data_dir,
+        task_dir=cwd, target=args.target, test=args.test_file or None,
+        test_cmd=args.test_cmd, data_dir=args.data_dir,
+        trust_exit_code=args.trust_exit_code, guard=not args.no_guard,
         model=args.model, escalate=args.escalate, use_router=args.router,
         use_canonicalizer=args.canonicalizer != "none",
         use_embeddings=not args.no_embeddings,
@@ -198,6 +210,15 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--no-embeddings", action="store_true")
     f.add_argument("--corrections", type=int, default=3)
     f.add_argument("--reframes", type=int, default=1)
+    f.add_argument("--test-file", default="",
+                   help="test file (relative to --cwd) that defines the spec; enables "
+                        "spec-hash memory hits and the expected-test-count check")
+    f.add_argument("--trust-exit-code", action="store_true",
+                   help="accept a 0 exit code as green when the test output has no "
+                        "parseable test count (e.g. `make test`); weaker proof")
+    f.add_argument("--no-guard", action="store_true",
+                   help="disable the static guard on the target (sys.exit, "
+                        "subprocess, ...); needed for CLI-style modules")
     f.add_argument("--keep", action="store_true", help="do not revert the target on failure")
     f.add_argument("--report", default="")
     f.set_defaults(fn=cmd_fix)

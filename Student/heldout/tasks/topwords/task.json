@@ -1,0 +1,8 @@
+{
+  "name": "topwords",
+  "family": "singletons",
+  "kind": "novel",
+  "base": null,
+  "target": "topwords.py",
+  "task": "Implement top_words(text: str, k: int) -> list[tuple[str, int]]: the k most frequent words (letters and apostrophes, case-insensitive) with counts, ordered by count descending then word ascending."
+}

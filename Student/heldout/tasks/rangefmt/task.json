@@ -1,0 +1,8 @@
+{
+  "name": "rangefmt",
+  "family": "run-length",
+  "kind": "related",
+  "base": null,
+  "target": "rangefmt.py",
+  "task": "Implement compress_ranges(nums: list[int]) -> str formatting integers as comma-separated ranges ('1-3,5,7-8'); the input may be unsorted and contain duplicates; an empty list gives ''."
+}
