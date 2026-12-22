@@ -1,0 +1,8 @@
+{
+  "name": "hms",
+  "family": "time",
+  "kind": "related",
+  "base": null,
+  "target": "hms.py",
+  "task": "Implement parse_hms(text: str) -> int converting 'HH:MM:SS' or 'MM:SS' to seconds; minutes and seconds must be two digits below 60, hours any non-negative integer; anything else raises ValueError."
+}

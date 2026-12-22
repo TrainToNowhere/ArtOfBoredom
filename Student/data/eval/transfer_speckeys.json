@@ -1,0 +1,68 @@
+{
+  "tag": "transfer_speckeys",
+  "ts": "2026-12-05T22:01:39Z",
+  "n_tasks": 5,
+  "pass_rate": 0.8,
+  "pass_at_1": 0.8,
+  "memory_hit_rate": 0.6,
+  "reframe_rate": 0.2,
+  "avg_latency_s": 11.26,
+  "total_time_s": 56.31,
+  "tasks": [
+    {
+      "name": "echo",
+      "base": "hello",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 15.769,
+      "passed": 4,
+      "total": 4
+    },
+    {
+      "name": "ziprun",
+      "base": "rle",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 12.082,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "ipcmp",
+      "base": "semver",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 3.584,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "xget",
+      "base": "json_path",
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 13.467,
+      "passed": 1,
+      "total": 2
+    },
+    {
+      "name": "mru",
+      "base": "lru",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 11.398,
+      "passed": 2,
+      "total": 2
+    }
+  ]
+}

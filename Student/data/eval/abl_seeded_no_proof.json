@@ -1,0 +1,43 @@
+{
+  "cfg": "no_proof",
+  "tag": "abl_newhw",
+  "seeds": 4,
+  "pass_rate_mean": 0.9,
+  "pass_at_1_mean": 0.8,
+  "reframe_rate_mean": 0.15,
+  "avg_latency_s_mean": 33.611,
+  "per_seed": [
+    {
+      "seed": 1,
+      "pass_rate": 0.8,
+      "pass_at_1": 0.6,
+      "reframe_rate": 0.2,
+      "avg_latency_s": 31.236,
+      "total_time_s": 156.18
+    },
+    {
+      "seed": 2,
+      "pass_rate": 1.0,
+      "pass_at_1": 0.8,
+      "reframe_rate": 0.0,
+      "avg_latency_s": 23.102,
+      "total_time_s": 115.51
+    },
+    {
+      "seed": 3,
+      "pass_rate": 0.8,
+      "pass_at_1": 0.8,
+      "reframe_rate": 0.2,
+      "avg_latency_s": 49.04,
+      "total_time_s": 245.2
+    },
+    {
+      "seed": 4,
+      "pass_rate": 1.0,
+      "pass_at_1": 1.0,
+      "reframe_rate": 0.2,
+      "avg_latency_s": 31.065,
+      "total_time_s": 155.33
+    }
+  ]
+}

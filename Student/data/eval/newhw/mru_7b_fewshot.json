@@ -1,0 +1,49 @@
+{
+  "experiment": "mru-attack",
+  "mode": "fewshot",
+  "model": "(env)",
+  "escalate": null,
+  "ts": "2026-12-06T09:49:37Z",
+  "samples": 3,
+  "pass_rate": 0.333,
+  "pass_at_1": 0.0,
+  "avg_latency_s": 33.128,
+  "rows": [
+    {
+      "sample": 1,
+      "status": "confirmed",
+      "n_attempts": 3,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 12.803,
+      "passed": 2,
+      "total": 2,
+      "question": "How can we implement an MRU (Most Recently Used) cache that evicts the most recently used key on overflow?",
+      "hypothesis": "Use a dictionary for quick access and a linked list to maintain recency."
+    },
+    {
+      "sample": 2,
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 67.262,
+      "passed": 0,
+      "total": 2,
+      "question": "What data structure can efficiently track the recency of key accesses and evict the most recently used key? (challenge the underlying assumption)",
+      "hypothesis": "Use a combination of a dictionary for key-value storage and a list to maintain the order of access times. When a key is accessed or updated, move it to the end of the list. When the cache overflows, e"
+    },
+    {
+      "sample": 3,
+      "status": "rejected",
+      "n_attempts": 4,
+      "reframed": true,
+      "from_memory": false,
+      "latency_s": 19.319,
+      "passed": 0,
+      "total": 2,
+      "question": "How can we implement an MRUCache that evicts the most-recently-used key on overflow? (challenge the underlying assumption)",
+      "hypothesis": "The MRUCache should track access times and evict the key with the most recent access time on overflow."
+    }
+  ]
+}

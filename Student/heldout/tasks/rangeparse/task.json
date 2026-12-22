@@ -1,0 +1,8 @@
+{
+  "name": "rangeparse",
+  "family": "run-length",
+  "kind": "related",
+  "base": null,
+  "target": "rangeparse.py",
+  "task": "Implement expand_ranges(text: str) -> list[int] parsing non-negative ranges like '1-3,5' into [1, 2, 3, 5]; whitespace around items is allowed; '' gives []; a descending range ('3-1') or a non-number raises ValueError."
+}

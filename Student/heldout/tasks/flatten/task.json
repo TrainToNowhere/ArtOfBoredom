@@ -1,0 +1,8 @@
+{
+  "name": "flatten",
+  "family": "nested-data",
+  "kind": "related",
+  "base": null,
+  "target": "flatten.py",
+  "task": "Implement flatten_dict(d: dict, sep: str = '.') -> dict turning nested dicts into one level with joined keys ({'a': {'b': 1}} -> {'a.b': 1}); lists are values, not flattened; an empty nested dict stays as {} under its joined key."
+}

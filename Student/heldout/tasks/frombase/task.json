@@ -1,0 +1,8 @@
+{
+  "name": "frombase",
+  "family": "numerals",
+  "kind": "related",
+  "base": null,
+  "target": "frombase.py",
+  "task": "Implement from_base(text: str, base: int) -> int parsing digits 0-9 and a-z (case-insensitive) in bases 2..36 with an optional leading '-'; empty input, a digit not valid in the base, or an invalid base raises ValueError."
+}

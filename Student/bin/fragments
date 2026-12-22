@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Practical entry point: run the Fragments CLI from the repo without packaging.
+# Put this directory on PATH, or call it directly.
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+exec python3 "$DIR/fragments.py" "$@"

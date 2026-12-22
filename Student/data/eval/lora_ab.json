@@ -1,0 +1,15 @@
+{
+  "experiment": "QLoRA specialist adapter: base vs adapter",
+  "date": "2026-12-06",
+  "adapter": "data/adapters/coder-r8 (rank 8, 20.1M trainable, 120 steps)",
+  "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct (bnb-4bit QLoRA base; GGUF Q4_K_M served)",
+  "deployment": "llama-server (CPU build) --lora coder-r8.gguf-lora on :8002; ollama 0.40 removed ADAPTER support",
+  "setup": "fresh sandbox memory per run (model decides, not memory); fixed external unittest verifier",
+  "results": [
+    {"task": "rle",   "endpoint": "BASE (ollama)", "status": "confirmed", "attempts": 2, "tests": "3/3"},
+    {"task": "ziprun","endpoint": "BASE (ollama)", "status": "confirmed", "attempts": 1, "tests": "2/2"},
+    {"task": "fib",   "endpoint": "BASE (ollama)", "status": "confirmed", "attempts": 1, "tests": "2/2"},
+    {"task": "rle",   "endpoint": "SPEC (LoRA)",   "status": "rejected",  "attempts": 4, "tests": "0/3"}
+  ],
+  "conclusion": "The 120-step adapter trained on 7 verified examples DEGRADED the rle capability (0/3) compared to the base (3/3). Under-trained/overfit (train loss ~9.9, labels include padding tokens), too few examples. Negative result is honest and useful: the verifier judges, no reward-hacking; next iteration needs more/cleaner data (mask padding labels, more steps/epochs, per-theme adapter, dev-driven early stopping)."
+}

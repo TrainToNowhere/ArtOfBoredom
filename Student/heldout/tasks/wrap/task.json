@@ -1,0 +1,8 @@
+{
+  "name": "wrap",
+  "family": "text",
+  "kind": "related",
+  "base": null,
+  "target": "wrap.py",
+  "task": "Implement wrap_text(text: str, width: int) -> list[str] greedy word wrapping: words are separated by whitespace, lines hold as many words as fit within width (joined by one space); a word longer than width gets its own line unbroken; empty text gives []."
+}

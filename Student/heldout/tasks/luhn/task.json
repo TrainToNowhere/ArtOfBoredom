@@ -1,0 +1,8 @@
+{
+  "name": "luhn",
+  "family": "checksums",
+  "kind": "novel",
+  "base": null,
+  "target": "luhn.py",
+  "task": "Implement luhn_valid(number: str) -> bool: Luhn checksum; spaces are allowed and ignored, any other non-digit makes it invalid, fewer than 2 digits is invalid."
+}

@@ -1,0 +1,8 @@
+{
+  "name": "bump",
+  "family": "versions",
+  "kind": "related",
+  "base": null,
+  "target": "bump.py",
+  "task": "Implement bump_version(version: str, part: str) -> str for 'major.minor.patch' versions: part is 'major', 'minor' or 'patch'; lower parts reset to 0; missing parts count as 0 and the result always has three parts; any other part raises ValueError."
+}

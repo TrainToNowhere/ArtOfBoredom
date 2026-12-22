@@ -1,0 +1,8 @@
+{
+  "name": "calc",
+  "family": "parsing",
+  "kind": "related",
+  "base": null,
+  "target": "calc.py",
+  "task": "Implement evaluate(expr: str) -> float evaluating + - * / with the usual precedence, left associativity, parentheses, unary minus and decimal numbers; malformed input raises ValueError. eval() and similar are not allowed."
+}

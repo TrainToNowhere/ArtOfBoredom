@@ -1,0 +1,8 @@
+{
+  "name": "lcm",
+  "family": "singletons",
+  "kind": "novel",
+  "base": null,
+  "target": "lcm.py",
+  "task": "Implement lcm_all(nums: list[int]) -> int: the least common multiple of positive integers; an empty list or a non-positive number raises ValueError."
+}

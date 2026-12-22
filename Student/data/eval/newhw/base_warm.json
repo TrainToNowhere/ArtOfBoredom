@@ -1,0 +1,63 @@
+{
+  "tag": "newhw_base_warm",
+  "ts": "2026-12-06T09:43:16Z",
+  "n_tasks": 5,
+  "pass_rate": 1.0,
+  "pass_at_1": 1.0,
+  "reframe_rate": 0.0,
+  "memory_hit_rate": 1.0,
+  "avg_latency_s": 2.793,
+  "total_time_s": 13.97,
+  "tasks": [
+    {
+      "name": "hello",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 1.397,
+      "passed": 4,
+      "total": 4
+    },
+    {
+      "name": "rle",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 3.011,
+      "passed": 3,
+      "total": 3
+    },
+    {
+      "name": "lru",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 4.787,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "semver",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 2.305,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "json_path",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 2.464,
+      "passed": 2,
+      "total": 2
+    }
+  ]
+}

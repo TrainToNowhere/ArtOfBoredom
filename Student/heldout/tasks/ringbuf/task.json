@@ -1,0 +1,8 @@
+{
+  "name": "ringbuf",
+  "family": "caches",
+  "kind": "related",
+  "base": null,
+  "target": "ringbuf.py",
+  "task": "Implement RingBuffer(capacity: int) with append(x), to_list() -> list (oldest first), __len__ and is_full(); appending when full overwrites the oldest item; capacity < 1 raises ValueError."
+}

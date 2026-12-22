@@ -1,0 +1,12 @@
+{
+  "ratio_pct": 50,
+  "n_experts_full": 128,
+  "n_experts_kept": 64,
+  "layers_pruned": 48,
+  "n_texts": 55,
+  "loss_full": 1.5758,
+  "perplexity_full": 4.834,
+  "loss_pruned": 1.6627,
+  "perplexity_pruned": 5.273,
+  "loss_delta": 0.0869
+}

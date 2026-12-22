@@ -1,0 +1,8 @@
+{
+  "name": "squash",
+  "family": "run-length",
+  "kind": "disguised",
+  "base": "run-length-compression",
+  "target": "squash.py",
+  "task": "Implement squash(s: str) -> str and unsquash(s: str) -> str: run-length coding with the character FIRST and the count after it ('aaab' <-> 'a3b1', multi-digit counts, empty string)."
+}

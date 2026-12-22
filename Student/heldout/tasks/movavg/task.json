@@ -1,0 +1,8 @@
+{
+  "name": "movavg",
+  "family": "singletons",
+  "kind": "novel",
+  "base": null,
+  "target": "movavg.py",
+  "task": "Implement moving_average(values: list[float], window: int) -> list[float]: the mean of each full window of consecutive values (len - window + 1 results; [] if fewer values than window); window < 1 raises ValueError."
+}

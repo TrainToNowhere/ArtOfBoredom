@@ -1,0 +1,8 @@
+{
+  "name": "longpal",
+  "family": "palindromes",
+  "kind": "related",
+  "base": null,
+  "target": "longpal.py",
+  "task": "Implement longest_palindrome(s: str) -> str returning the longest palindromic substring (case-sensitive); on ties the leftmost one; '' for ''."
+}

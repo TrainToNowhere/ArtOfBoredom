@@ -1,0 +1,8 @@
+{
+  "name": "mirror",
+  "family": "palindromes",
+  "kind": "disguised",
+  "base": "palindrome-check",
+  "target": "mirror.py",
+  "task": "Implement is_mirror_number(n: int) -> bool: True if the decimal digits read the same backwards; negative numbers are False."
+}

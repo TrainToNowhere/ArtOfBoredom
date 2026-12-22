@@ -1,0 +1,8 @@
+{
+  "name": "rotate",
+  "family": "singletons",
+  "kind": "novel",
+  "base": null,
+  "target": "rotate.py",
+  "task": "Implement rotate_clockwise(matrix: list[list]) -> list[list] returning a new matrix rotated 90 degrees clockwise (works for rectangular matrices; [] gives [])."
+}

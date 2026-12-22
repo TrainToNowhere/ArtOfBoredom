@@ -1,0 +1,8 @@
+{
+  "name": "sortver",
+  "family": "versions",
+  "kind": "related",
+  "base": null,
+  "target": "sortver.py",
+  "task": "Implement sort_versions(versions: list[str]) -> list[str] returning dotted numeric versions in ascending order (numeric per segment, missing trailing segments count as 0, equal versions keep their input order); the input list must not be mutated."
+}

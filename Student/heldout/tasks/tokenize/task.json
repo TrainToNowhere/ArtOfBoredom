@@ -1,0 +1,8 @@
+{
+  "name": "tokenize",
+  "family": "parsing",
+  "kind": "related",
+  "base": null,
+  "target": "tokenize_expr.py",
+  "task": "Implement tokenize(expr: str) -> list[str] splitting an arithmetic expression into tokens: non-negative integers or decimals ('12', '3.5'), operators + - * /, and parentheses; whitespace is skipped; any other character raises ValueError."
+}

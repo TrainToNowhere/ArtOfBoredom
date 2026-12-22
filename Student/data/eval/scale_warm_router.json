@@ -1,0 +1,105 @@
+{
+  "tag": "scale_warm_router",
+  "mode": "warm",
+  "use_router": true,
+  "ts": "2026-12-05T23:22:02Z",
+  "n_tasks": 9,
+  "pass_rate": 1.0,
+  "pass_at_1": 0.889,
+  "memory_hit_rate": 0.889,
+  "reframe_rate": 0.0,
+  "avg_latency_s": 3.909,
+  "total_time_s": 36.75,
+  "tasks": [
+    {
+      "name": "hello",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 3.008,
+      "passed": 4,
+      "total": 4
+    },
+    {
+      "name": "rle",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 4.269,
+      "passed": 3,
+      "total": 3
+    },
+    {
+      "name": "lru",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 4.815,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "semver",
+      "status": "confirmed",
+      "n_attempts": 2,
+      "reframed": false,
+      "from_memory": false,
+      "latency_s": 7.553,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "json_path",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 3.76,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "palin",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 2.809,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "tempconv",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 3.306,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "anagram",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 2.433,
+      "passed": 2,
+      "total": 2
+    },
+    {
+      "name": "fib",
+      "status": "confirmed",
+      "n_attempts": 1,
+      "reframed": false,
+      "from_memory": true,
+      "latency_s": 3.225,
+      "passed": 2,
+      "total": 2
+    }
+  ]
+}

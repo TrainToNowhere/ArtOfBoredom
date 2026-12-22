@@ -1,0 +1,8 @@
+{
+  "name": "dayofyear",
+  "family": "singletons",
+  "kind": "novel",
+  "base": null,
+  "target": "dayofyear.py",
+  "task": "Implement day_of_year(date: str) -> int for 'YYYY-MM-DD' (Gregorian leap years); an invalid date raises ValueError."
+}

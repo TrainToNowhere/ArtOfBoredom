@@ -1,0 +1,8 @@
+{
+  "name": "runs",
+  "family": "run-length",
+  "kind": "related",
+  "base": null,
+  "target": "runs.py",
+  "task": "Implement runs(seq: list) -> list[tuple] returning (value, count) pairs for consecutive equal items, and unruns(pairs: list[tuple]) -> list expanding them back."
+}

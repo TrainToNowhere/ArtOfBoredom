@@ -1,0 +1,8 @@
+{
+  "name": "unflatten",
+  "family": "nested-data",
+  "kind": "related",
+  "base": null,
+  "target": "unflatten.py",
+  "task": "Implement unflatten_dict(flat: dict, sep: str = '.') -> dict, the inverse of flattening: {'a.b': 1, 'a.c': 2} -> {'a': {'b': 1, 'c': 2}}; a key that is both a value and a parent ('a': 1 and 'a.b': 2) raises ValueError."
+}

@@ -1,0 +1,8 @@
+{
+  "name": "duration",
+  "family": "time",
+  "kind": "novel",
+  "base": null,
+  "target": "duration.py",
+  "task": "Implement parse_duration(text: str) -> int returning seconds for strings like '1d2h3m4s' (units d,h,m,s, each at most once, in that order, integer amounts); raise ValueError for anything else including ''."
+}

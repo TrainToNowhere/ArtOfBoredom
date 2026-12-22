@@ -1,0 +1,8 @@
+{
+  "name": "lfu",
+  "family": "caches",
+  "kind": "trap",
+  "base": "cache-eviction",
+  "target": "lfu.py",
+  "task": "Implement LFUCache(capacity: int) with get(key) -> int (-1 if missing) and put(key, value): when full, evict the key with the fewest accesses (get and put both count as an access); among equals evict the least recently used one."
+}

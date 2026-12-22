@@ -1,0 +1,8 @@
+{
+  "name": "dedupe",
+  "family": "singletons",
+  "kind": "novel",
+  "base": null,
+  "target": "dedupe.py",
+  "task": "Implement dedupe(items: list, key=None) -> list removing duplicates while keeping the first occurrence and the original order; key, if given, computes the identity of an item (items may be unhashable when key is given)."
+}

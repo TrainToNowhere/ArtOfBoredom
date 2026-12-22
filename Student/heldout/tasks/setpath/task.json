@@ -1,0 +1,8 @@
+{
+  "name": "setpath",
+  "family": "nested-data",
+  "kind": "related",
+  "base": null,
+  "target": "setpath.py",
+  "task": "Implement set_path(data: dict, path: str, value) -> None setting a value at a dotted path in place: missing dict levels are created, digit segments index existing lists (IndexError if out of range), an empty path raises ValueError."
+}

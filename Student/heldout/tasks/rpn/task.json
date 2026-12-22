@@ -1,0 +1,8 @@
+{
+  "name": "rpn",
+  "family": "parsing",
+  "kind": "related",
+  "base": null,
+  "target": "rpn.py",
+  "task": "Implement eval_rpn(tokens: list[str]) -> int evaluating reverse Polish notation with + - * and / (integer division truncating toward zero); a malformed expression raises ValueError, division by zero raises ZeroDivisionError."
+}

@@ -1,0 +1,8 @@
+{
+  "name": "slugify",
+  "family": "text",
+  "kind": "novel",
+  "base": null,
+  "target": "slugify.py",
+  "task": "Implement slugify(text: str) -> str: fold accents to ASCII, lowercase, replace every run of non-alphanumeric characters with a single '-', strip leading/trailing '-'."
+}

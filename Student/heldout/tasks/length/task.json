@@ -1,0 +1,8 @@
+{
+  "name": "length",
+  "family": "units",
+  "kind": "related",
+  "base": null,
+  "target": "length.py",
+  "task": "Implement convert_length(value: float, from_unit: str, to_unit: str) -> float for units mm, cm, m, km, in, ft (1 in = 2.54 cm, 1 ft = 12 in); unknown units raise ValueError."
+}

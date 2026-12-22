@@ -1,0 +1,152 @@
+{
+  "base": {
+    "semver": {
+      "ok": false,
+      "passed": 0,
+      "total": 0,
+      "latency_s": 48.04,
+      "code_chars": 1963
+    },
+    "fib": {
+      "ok": true,
+      "passed": 2,
+      "total": 2,
+      "latency_s": 14.08,
+      "code_chars": 507
+    },
+    "rle": {
+      "ok": true,
+      "passed": 3,
+      "total": 3,
+      "latency_s": 85.02,
+      "code_chars": 994
+    },
+    "json_path": {
+      "ok": false,
+      "passed": 0,
+      "total": 2,
+      "latency_s": 17.12,
+      "code_chars": 1466
+    },
+    "lru": {
+      "ok": true,
+      "passed": 2,
+      "total": 2,
+      "latency_s": 19.01,
+      "code_chars": 1183
+    },
+    "hello": {
+      "ok": false,
+      "passed": 0,
+      "total": 0,
+      "latency_s": 101.66,
+      "code_chars": 134
+    },
+    "palin": {
+      "ok": true,
+      "passed": 2,
+      "total": 2,
+      "latency_s": 14.3,
+      "code_chars": 685
+    },
+    "tempconv": {
+      "ok": true,
+      "passed": 2,
+      "total": 2,
+      "latency_s": 8.86,
+      "code_chars": 568
+    },
+    "anagram": {
+      "ok": true,
+      "passed": 2,
+      "total": 2,
+      "latency_s": 10.4,
+      "code_chars": 452
+    }
+  },
+  "adapter": {
+    "semver": {
+      "ok": false,
+      "passed": 0,
+      "total": 2,
+      "latency_s": 7.95,
+      "code_chars": 865
+    },
+    "fib": {
+      "ok": true,
+      "passed": 2,
+      "total": 2,
+      "latency_s": 68.71,
+      "code_chars": 172
+    },
+    "rle": {
+      "ok": true,
+      "passed": 3,
+      "total": 3,
+      "latency_s": 6.49,
+      "code_chars": 561
+    },
+    "json_path": {
+      "ok": true,
+      "passed": 2,
+      "total": 2,
+      "latency_s": 3.07,
+      "code_chars": 422
+    },
+    "lru": {
+      "ok": true,
+      "passed": 2,
+      "total": 2,
+      "latency_s": 11.54,
+      "code_chars": 1417
+    },
+    "hello": {
+      "ok": true,
+      "passed": 4,
+      "total": 4,
+      "latency_s": 1.13,
+      "code_chars": 115
+    },
+    "palin": {
+      "ok": true,
+      "passed": 2,
+      "total": 2,
+      "latency_s": 2.0,
+      "code_chars": 204
+    },
+    "tempconv": {
+      "ok": true,
+      "passed": 2,
+      "total": 2,
+      "latency_s": 1.4,
+      "code_chars": 83
+    },
+    "anagram": {
+      "ok": true,
+      "passed": 2,
+      "total": 2,
+      "latency_s": 1.18,
+      "code_chars": 134
+    }
+  },
+  "meta": {
+    "base": "/home/ubuntu/moe_base",
+    "adapter": "/home/ubuntu/exp/lora/data/adapters/coder-r16-sd",
+    "greedy": true,
+    "tasks": [
+      "semver",
+      "fib",
+      "rle",
+      "json_path",
+      "lru",
+      "hello",
+      "palin",
+      "tempconv",
+      "anagram"
+    ],
+    "ts": "2026-12-06T10:45:17Z"
+  },
+  "base_pass_rate": 0.667,
+  "adapter_pass_rate": 0.889,
+  "delta": 0.222
+}

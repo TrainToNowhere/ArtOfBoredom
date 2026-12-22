@@ -1,0 +1,1 @@
+{"epoch": 1, "pass_rate": 0.857, "pass_at_1": 0.571, "memory_hit_rate": 0.143, "avg_latency_s": 99.02, "failed_blocks": ["semver", "mru"], "practiced": [{"name": "semver", "status": "confirmed"}, {"name": "mru", "status": "rejected"}], "ts": "2026-12-06T18:48:46Z"}

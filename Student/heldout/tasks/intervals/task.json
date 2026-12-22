@@ -1,0 +1,8 @@
+{
+  "name": "intervals",
+  "family": "intervals",
+  "kind": "novel",
+  "base": null,
+  "target": "intervals.py",
+  "task": "Implement merge(intervals: list[tuple[int, int]]) -> list[tuple[int, int]] returning sorted, merged intervals; touching intervals (1,3),(3,5) merge; the input must not be mutated."
+}

@@ -1,0 +1,252 @@
+{
+  "corpus": {
+    "final_escalated": {
+      "pass_rate": 1.0,
+      "pass_at_1": 0.4,
+      "reframe_rate": 0.2,
+      "memory_hit_rate": 0.0,
+      "avg_latency_s": 21.435,
+      "total_s": 107.18
+    },
+    "transfer_speckeys2": {
+      "pass_rate": 1.0,
+      "pass_at_1": 1.0,
+      "reframe_rate": 0.0,
+      "memory_hit_rate": 1.0,
+      "avg_latency_s": 3.982,
+      "total_s": 19.92
+    },
+    "abl_full": {
+      "pass_rate": 0.8,
+      "pass_at_1": 0.6,
+      "reframe_rate": 0.4,
+      "memory_hit_rate": 0.0,
+      "avg_latency_s": 9.324,
+      "total_s": 46.63
+    },
+    "abl_no_proof": {
+      "pass_rate": 0.8,
+      "pass_at_1": 0.8,
+      "reframe_rate": 0.4,
+      "memory_hit_rate": 0.0,
+      "avg_latency_s": 7.709,
+      "total_s": 38.55
+    },
+    "abl_no_decay": {
+      "pass_rate": 0.6,
+      "pass_at_1": 0.4,
+      "reframe_rate": 0.4,
+      "memory_hit_rate": 0.0,
+      "avg_latency_s": 10.943,
+      "total_s": 54.72
+    },
+    "abl_no_negatives": {
+      "pass_rate": 1.0,
+      "pass_at_1": 0.2,
+      "reframe_rate": 0.0,
+      "memory_hit_rate": 0.0,
+      "avg_latency_s": 6.49,
+      "total_s": 32.46
+    },
+    "abl_no_speckeys": {
+      "pass_rate": 0.8,
+      "pass_at_1": 0.2,
+      "reframe_rate": 0.2,
+      "memory_hit_rate": 0.0,
+      "avg_latency_s": 8.443,
+      "total_s": 42.22
+    }
+  },
+  "retrieval_precision@1": {
+    "router_off": {
+      "precision@1": 0.857,
+      "n": 14,
+      "details": [
+        {
+          "task": "hello",
+          "query_key": "string-formatting",
+          "retrieved_canonical": "string-formatting",
+          "relevant": true
+        },
+        {
+          "task": "echo",
+          "query_key": "string-formatting",
+          "retrieved_canonical": "string-formatting",
+          "relevant": true
+        },
+        {
+          "task": "rle",
+          "query_key": "run-length-compression",
+          "retrieved_canonical": "run-length-compression",
+          "relevant": true
+        },
+        {
+          "task": "ziprun",
+          "query_key": "run-length-compression",
+          "retrieved_canonical": "run-length-compression",
+          "relevant": true
+        },
+        {
+          "task": "semver",
+          "query_key": "version-compare",
+          "retrieved_canonical": "version-compare",
+          "relevant": true
+        },
+        {
+          "task": "ipcmp",
+          "query_key": "ip-comparison",
+          "retrieved_canonical": null,
+          "relevant": false
+        },
+        {
+          "task": "json_path",
+          "query_key": "json-path-lookup",
+          "retrieved_canonical": "json-path-lookup",
+          "relevant": true
+        },
+        {
+          "task": "xget",
+          "query_key": "dotted-path-lookup",
+          "retrieved_canonical": "json-path-lookup",
+          "relevant": true
+        },
+        {
+          "task": "lru",
+          "query_key": "cache-eviction",
+          "retrieved_canonical": "cache-eviction",
+          "relevant": true
+        },
+        {
+          "task": "mru",
+          "query_key": "cache-eviction",
+          "retrieved_canonical": "cache-eviction",
+          "relevant": true
+        },
+        {
+          "task": "palin",
+          "query_key": "palindrome-check",
+          "retrieved_canonical": "anagram-checking",
+          "relevant": true
+        },
+        {
+          "task": "tempconv",
+          "query_key": "temperature-conversion",
+          "retrieved_canonical": null,
+          "relevant": false
+        },
+        {
+          "task": "anagram",
+          "query_key": "anagram-checking",
+          "retrieved_canonical": "anagram-checking",
+          "relevant": true
+        },
+        {
+          "task": "fib",
+          "query_key": "fibonacci",
+          "retrieved_canonical": "fibonacci",
+          "relevant": true
+        }
+      ],
+      "n_themes": null
+    },
+    "router_on": {
+      "precision@1": 0.857,
+      "n": 14,
+      "details": [
+        {
+          "task": "hello",
+          "query_key": "string-formatting",
+          "retrieved_canonical": "string-formatting",
+          "relevant": true
+        },
+        {
+          "task": "echo",
+          "query_key": "string-formatting",
+          "retrieved_canonical": "string-formatting",
+          "relevant": true
+        },
+        {
+          "task": "rle",
+          "query_key": "run-length-compression",
+          "retrieved_canonical": "run-length-compression",
+          "relevant": true
+        },
+        {
+          "task": "ziprun",
+          "query_key": "run-length-compression",
+          "retrieved_canonical": "run-length-compression",
+          "relevant": true
+        },
+        {
+          "task": "semver",
+          "query_key": "version-compare",
+          "retrieved_canonical": "version-compare",
+          "relevant": true
+        },
+        {
+          "task": "ipcmp",
+          "query_key": "ip-comparison",
+          "retrieved_canonical": null,
+          "relevant": false
+        },
+        {
+          "task": "json_path",
+          "query_key": "json-path-lookup",
+          "retrieved_canonical": "json-path-lookup",
+          "relevant": true
+        },
+        {
+          "task": "xget",
+          "query_key": "dotted-path-lookup",
+          "retrieved_canonical": "json-path-lookup",
+          "relevant": true
+        },
+        {
+          "task": "lru",
+          "query_key": "cache-eviction",
+          "retrieved_canonical": "cache-eviction",
+          "relevant": true
+        },
+        {
+          "task": "mru",
+          "query_key": "cache-eviction",
+          "retrieved_canonical": "cache-eviction",
+          "relevant": true
+        },
+        {
+          "task": "palin",
+          "query_key": "palindrome-check",
+          "retrieved_canonical": "anagram-checking",
+          "relevant": true
+        },
+        {
+          "task": "tempconv",
+          "query_key": "temperature-conversion",
+          "retrieved_canonical": null,
+          "relevant": false
+        },
+        {
+          "task": "anagram",
+          "query_key": "anagram-checking",
+          "retrieved_canonical": "anagram-checking",
+          "relevant": true
+        },
+        {
+          "task": "fib",
+          "query_key": "fibonacci",
+          "retrieved_canonical": "fibonacci",
+          "relevant": true
+        }
+      ],
+      "n_themes": 7
+    }
+  },
+  "memory": {
+    "total": 7,
+    "confirmed": 7,
+    "rejected": 0,
+    "untested": 0,
+    "proof_share": 1.0
+  },
+  "repetition_rate": 0.5
+}

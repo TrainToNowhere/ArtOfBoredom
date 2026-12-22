@@ -1,0 +1,8 @@
+{
+  "name": "fifo",
+  "family": "caches",
+  "kind": "trap",
+  "base": "cache-eviction",
+  "target": "fifo.py",
+  "task": "Implement FIFOCache(capacity: int) with get(key: int) -> int (-1 if missing) and put(key: int, value: int) -> None, evicting the OLDEST INSERTED key when full; reads and value updates do not change the order."
+}

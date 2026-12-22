@@ -1,0 +1,8 @@
+{
+  "name": "isbn10",
+  "family": "checksums",
+  "kind": "related",
+  "base": null,
+  "target": "isbn10.py",
+  "task": "Implement isbn10_valid(code: str) -> bool: hyphens are ignored; exactly 10 characters remain, the first nine digits, the last a digit or 'X' (=10); valid if the sum of digit * (10 - position) is divisible by 11."
+}

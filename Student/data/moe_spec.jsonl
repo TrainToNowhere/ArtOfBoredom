@@ -1,0 +1,9 @@
+{"block": "hello", "prompt": "Implement greet(name: str) -> str returning 'Hello, <name>!' ('Hello, !' for empty string)."}
+{"block": "rle", "prompt": "Implement encode(s) and decode(s) for run-length encoding (e.g. 'aaabbc' <-> '3a2b1c', multi-digit counts like '12a3b', empty string)."}
+{"block": "lru", "prompt": "Implement LRUCache(capacity) with get(key) -> int (-1 if missing) and put(key, value), refreshing recency on both."}
+{"block": "semver", "prompt": "Implement compare_versions(v1, v2) -> int: numeric compare (1.10.0 > 1.2.0), missing patch (1.2 == 1.2.0), pre-release (1.0.0-alpha < 1.0.0)."}
+{"block": "json_path", "prompt": "Implement get_path(data, path, default=None): dotted dict keys + integer list indices; default on missing/out-of-bounds; data on empty path."}
+{"block": "palin", "prompt": "Implement is_palindrome(s) -> bool ignoring case and non-alphanumeric characters; empty string is a palindrome."}
+{"block": "tempconv", "prompt": "Implement c_to_f(c) and f_to_c(f) for temperature conversion with correct floats (0C=32F, 100C=212F)."}
+{"block": "anagram", "prompt": "Implement is_anagram(a, b) -> bool ignoring case and spaces (e.g. 'listen'/'silent' true, 'aab'/'abb' false)."}
+{"block": "fib", "prompt": "Implement fib(n) -> int, the 0-indexed nth Fibonacci number (fib(0)=0, fib(1)=1), iterative, must handle n=50; raise ValueError for negative n."}

@@ -1,0 +1,8 @@
+{
+  "name": "kelvin",
+  "family": "units",
+  "kind": "trap",
+  "base": "temperature-conversion",
+  "target": "kelvin.py",
+  "task": "Implement c_to_k(c: float) -> float and k_to_c(k: float) -> float; raise ValueError below absolute zero."
+}

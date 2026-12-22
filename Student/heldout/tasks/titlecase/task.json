@@ -1,0 +1,8 @@
+{
+  "name": "titlecase",
+  "family": "text",
+  "kind": "related",
+  "base": null,
+  "target": "titlecase.py",
+  "task": "Implement title_case(text: str) -> str: capitalize every word (first letter upper, rest lower) except the small words a, an, the, and, or, of, in, on, to, which stay lowercase unless they are the first or last word; words are separated by single spaces."
+}

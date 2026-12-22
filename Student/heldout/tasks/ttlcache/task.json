@@ -1,0 +1,8 @@
+{
+  "name": "ttlcache",
+  "family": "caches",
+  "kind": "related",
+  "base": null,
+  "target": "ttlcache.py",
+  "task": "Implement TTLCache(ttl: float) with set(key, value, now: float) and get(key, now: float, default=None): an entry expires when now >= set time + ttl; setting a key again restarts its lifetime; len(cache) counts only live entries as of the latest time seen."
+}

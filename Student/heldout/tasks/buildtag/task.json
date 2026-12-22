@@ -1,0 +1,8 @@
+{
+  "name": "buildtag",
+  "family": "versions",
+  "kind": "disguised",
+  "base": "version-compare",
+  "target": "buildtag.py",
+  "task": "Implement compare_builds(a: str, b: str) -> int returning -1, 0 or 1 for build tags like '2024-10-3'; compare dash-separated parts numerically, missing trailing parts count as 0."
+}

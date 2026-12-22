@@ -1,0 +1,8 @@
+{
+  "name": "clockadd",
+  "family": "time",
+  "kind": "related",
+  "base": null,
+  "target": "clockadd.py",
+  "task": "Implement add_minutes(clock: str, minutes: int) -> str for a 24-hour 'HH:MM' clock; wraps around midnight in both directions ('23:50' + 20 -> '00:10', '00:05' - 10 -> '23:55'); an invalid clock raises ValueError."
+}

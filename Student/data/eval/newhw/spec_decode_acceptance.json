@@ -1,0 +1,12 @@
+{
+  "base": "/home/ubuntu/moe_base",
+  "draft": "Qwen/Qwen2.5-Coder-0.5B-Instruct",
+  "k": 6,
+  "steps": 20,
+  "proposed": 120,
+  "accepted": 46,
+  "acceptance_rate": 0.383,
+  "tokens_per_big_forward": 3.3,
+  "estimated_speedup_vs_greedy": 3.3,
+  "note": "speedup proxy = tokens produced per big-model forward; the draft is ~14x smaller"
+}

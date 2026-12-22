@@ -1,0 +1,40 @@
+{
+  "clusters": {
+    "string-formatting": [
+      "q_1796512567151",
+      "q_1796513429787"
+    ],
+    "run-length-compression": [
+      "q_1796512570937",
+      "q_1796513438304"
+    ],
+    "cache-eviction": [
+      "q_1796512576742",
+      "q_1796513415556"
+    ],
+    "can-we-implement-function-compare-two-semantic-version-strin": [
+      "q_1796512600039"
+    ],
+    "json-path-lookup": [
+      "q_1796512609517"
+    ],
+    "palindrome-check": [
+      "q_1796512614467"
+    ],
+    "temperature-conversion": [
+      "q_1796512619591"
+    ],
+    "anagram-checking": [
+      "q_1796512624022"
+    ],
+    "fibonacci": [
+      "q_1796512627169"
+    ],
+    "version-compare": [
+      "q_1796512906437"
+    ],
+    "ip-comparison": [
+      "q_1796513445021"
+    ]
+  }
+}
