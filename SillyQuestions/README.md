@@ -1,12 +1,84 @@
 # Silly Questions
 
-A local, question-indexed learning memory for Claude Code. A Python daemon keeps notes in SQLite
-(with `sqlite-vec` for vector search), serves them through an MCP server and surfaces hints via hooks.
-See `2026-12-22-silly-questions-memory-design.md` for the design. The working hypothesis and how stage 1 tests it: `HYPOTHESIS.md`.
+A learning memory for Claude Code. While Claude Code works on a task, it asks itself questions ("How does this
+project count working days?", "Why does this import fail?"). Silly Questions stores the answers it finds under those
+questions, together with how they were checked. When a similar task comes up later, the same or similar questions
+find that knowledge again, and Claude Code does not have to work it out from scratch.
 
-Status: stage 1 in progress. Store, write service, events, capture, retrieval, daemon, MCP adapter, hooks, agent
-profiles, launcher and the evaluation task set exist; the evaluation harness does not yet. The launcher has not been
-checked in an interactive session yet.
+## Why
+
+Claude Code forgets everything at the end of a session. What it worked out on the way, such as a project convention,
+a quirk of a tool or the real cause of a failing test, is gone. The next similar task repeats the same investigation,
+or misses the point because nothing tells it that there is one. `CLAUDE.md` files and notes help only with what
+someone thought to write down, and they are not organised by the question they answer.
+
+Silly Questions models how people learn: notice what you do not know, ask, find out, check, remember the answer under
+the question, and ask the same question next time.
+
+**Use case:** you work with Claude Code on recurring kinds of tasks in the same projects, tools and conventions, and
+want it to remember what it figured out, including in German and English.
+
+**Status:** experiment, stage 1. Whether it pays off is not proven yet. `HYPOTHESIS.md` states the hypothesis and how
+it is measured.
+
+## How it works
+
+- You start Claude Code with `sq-reasoner` instead of `claude`. The session runs as the agent `reasoner` with a helper
+  agent `memory`. Plain `claude` sessions are not affected.
+- Before each of your prompts, a short hint from the memory (at most 5 entries) is added if something matches.
+- The reasoner asks the `memory` agent questions when it needs knowledge, and reports what it learned when a task is
+  done. The `memory` agent stores it with its evidence; writes that contain credentials are rejected.
+- A local background service (the daemon) holds the memory in SQLite and runs two local search models. Memory content
+  reaches the language model only as part of the Claude Code conversation.
+
+## Requirements
+
+- Linux (developed and tested there), `make`, [uv](https://docs.astral.sh/uv/), Python 3.14 (uv installs it).
+- Claude Code (`claude` on `PATH`, logged in). Tested with 2.1.355.
+- A GPU is recommended: on CPU a search takes seconds and hints may time out.
+- Disk space: the Python environment is about 6 GB (PyTorch); the two search models (`BAAI/bge-m3`,
+  `BAAI/bge-reranker-v2-m3`) are downloaded from Hugging Face on the first start.
+
+## Install
+
+In this folder (`SillyQuestions/` in the repository):
+
+```sh
+make setup                                              # install the Python environment
+ln -s "$PWD/bin/sq-reasoner" ~/.local/bin/sq-reasoner   # optional: put the launcher on PATH
+```
+
+## Use
+
+```sh
+make daemon-start     # start the memory service; the first start downloads the models
+make daemon-status    # wait until it is running
+sq-reasoner           # use instead of `claude`, with the same arguments
+make stats            # how many tasks were recorded and how often they recur
+make daemon-stop      # stop the service (writes a backup)
+```
+
+- **Data:** `~/.local/share/silly-questions` (change with `SQ_DATA_DIR`; the daemon and `sq-reasoner` must use the
+  same one). It holds the memory database, a quarantine database for unconfirmed outside content, daily backups (the
+  last 7) and a log. The log never contains memory content or prompts.
+- **Without the daemon**, `sq-reasoner` warns and starts Claude Code without memory.
+- **Model:** opus by default (`config/reasoner-settings.json`); change it per session, e.g. `sq-reasoner --model
+  sonnet`.
+- **Your Claude Code settings:** reasoner sessions do not load your user settings in `~/.claude` (with their hooks,
+  plugins and permissions) or your own MCP servers, so that nothing interferes with the memory. Your git deny rules
+  are copied into `config/reasoner-settings.json`; update that file when you change them.
+- **Remove:** `make daemon-stop`, then delete the data folder and the symlink.
+
+**Known limits:** no autostart for the daemon yet. The memory is protected against accidental writes, not against a
+determined local process (details under "Memory daemon"). The launcher has been tested headless, not yet in an
+interactive session. The evaluation has not been run yet.
+
+---
+
+# Reference
+
+Everything below is the detailed reference for coding agents and maintainers: modules, protocols, rules, tests and
+evaluation. The design is in `2026-12-22-silly-questions-memory-design.md`, the hypothesis in `HYPOTHESIS.md`.
 
 ## Modules
 
@@ -45,12 +117,6 @@ All under `src/silly_questions/`:
 - `cli` – `python -m silly_questions.cli {stats,checkpoint}` (see "Checkpoint runbook").
 - `eval` – the evaluation task loader and checker runner, and the evaluation harness (see "Evaluation task set" and
   "Evaluation harness").
-
-## Setup
-
-```sh
-make setup   # uv sync (installs torch and sentence-transformers; the first run downloads a lot)
-```
 
 ## Commands
 
