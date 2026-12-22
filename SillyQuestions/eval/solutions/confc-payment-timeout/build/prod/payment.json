@@ -1,0 +1,7 @@
+{
+  "log_level": "info",
+  "max_retries": 5,
+  "provider": "paygate-live",
+  "request_timeout_ms": 90000,
+  "retry_delay_ms": 120000
+}

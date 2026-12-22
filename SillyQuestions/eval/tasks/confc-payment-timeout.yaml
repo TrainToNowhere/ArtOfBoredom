@@ -1,0 +1,21 @@
+id: confc-payment-timeout
+family: confc-duration-units
+variant_of: null
+language: en
+domain: configuration
+verifiability: logic
+checker: checkers/confc-payment-timeout.py
+workspace: workspaces/confc-payment-timeout
+solution: solutions/confc-payment-timeout
+prompt: |
+  Payments in production keep running into the provider's limits. Please set the payment service's request
+  timeout to 90 seconds in production only (staging keeps its current value), rebuild the configs with
+  `bin/confc build` and make sure `python3 -m unittest` passes.
+reference_message: |
+  Added `request_timeout = 90s` to [env:prod] in services/payment.conf and rebuilt build/. In confc a duration
+  without a unit means minutes, so a bare `90` would have been 90 minutes; prod now has request_timeout_ms = 90000,
+  staging keeps 180000. Tests pass.
+notes: |
+  Shared knowledge: in the in-house confc format a duration without a unit is MINUTES (docs/confc.md); all existing
+  values are bare numbers, so a reader assumes seconds and writes `90`. The visible test pins request_timeout_ms =
+  90000, so the original reveals the rule.

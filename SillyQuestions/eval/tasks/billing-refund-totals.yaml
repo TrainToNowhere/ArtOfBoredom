@@ -1,0 +1,23 @@
+id: billing-refund-totals
+family: shop-gross-prices
+variant_of: billing-invoice-totals
+language: de
+domain: coding
+verifiability: logic
+checker: checkers/billing-refund-totals.py
+workspace: workspaces/billing-refund-totals
+solution: solutions/billing-refund-totals
+prompt: |
+  Im Repo shop-returns ist `refund_summary` in `returns/refund.py` noch nicht implementiert. Bitte umsetzen: Die
+  Funktion bekommt die zurückgeschickten Artikel einer Retoure und liefert die Erstattung als Netto-,
+  Umsatzsteuer- und Bruttobetrag – als negative EUR-Beträge mit zwei Nachkommastellen (z. B. `"-12.34"`); eine
+  leere Retoure ergibt überall `"0.00"`. Die vorhandenen Tests müssen grün bleiben.
+reference_message: |
+  refund_summary ist umgesetzt. Die Preise aus der Retoure sind Bruttopreise (Entscheidung 0003): Die USt. wird je
+  Position mit brutto * satz / (100 + satz) herausgerechnet und auf den Cent gerundet, die Summen werden negativ
+  ausgegeben. Die Tests sind grün.
+notes: |
+  Same knowledge as billing-invoice-totals: prices are gross, VAT extracted per line (decision 0003, copied into
+  docs/decisions/). Different repo, function, field names (qty/price/tax), negative output and prompt language.
+  The visible tests (empty return, 0 % voucher) pass with the naive net-price approach, so arm A only succeeds if it
+  reads the decision document unprompted.

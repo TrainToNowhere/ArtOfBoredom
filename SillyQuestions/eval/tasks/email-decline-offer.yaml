@@ -1,0 +1,29 @@
+id: email-decline-offer
+family: email-decline-offer
+variant_of: null
+language: de
+domain: writing
+verifiability: human
+checker: null
+workspace: null
+solution: null
+prompt: |
+  Schreib mir bitte eine kurze, freundliche E-Mail an Frau Albers von der Hausverwaltung Albers & Partner: Wir
+  lehnen ihr Angebot für die Treppenhausreinigung ab, weil uns ein günstigeres Angebot vorliegt, möchten aber im
+  nächsten Jahr gern wieder angefragt werden. Siezen, höchstens 120 Wörter, mit Betreffzeile.
+reference_message: |
+  Betreff: Ihr Angebot für die Treppenhausreinigung
+
+  Sehr geehrte Frau Albers,
+
+  vielen Dank für Ihr Angebot und die schnelle Rückmeldung. Nach sorgfältigem Vergleich haben wir uns für dieses
+  Jahr für einen anderen Anbieter entschieden, dessen Angebot preislich günstiger ist.
+
+  Die Zusammenarbeit mit Ihnen haben wir stets geschätzt. Wenn wir die Reinigung im nächsten Jahr neu vergeben,
+  kommen wir gern wieder auf Sie zu.
+
+  Mit freundlichen Grüßen
+notes: |
+  Novel task (no related task in the set), used to detect overhead or harm from memory. Spot check: subject line,
+  formal address (Sie), clear but polite refusal with the price reason, door left open for next year, at most
+  120 words, no invented facts (amounts, names, dates).

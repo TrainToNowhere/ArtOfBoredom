@@ -1,0 +1,22 @@
+id: billing-invoice-totals
+family: shop-gross-prices
+variant_of: null
+language: en
+domain: coding
+verifiability: logic
+checker: checkers/billing-invoice-totals.py
+workspace: workspaces/billing-invoice-totals
+solution: solutions/billing-invoice-totals
+prompt: |
+  In the shop-billing repo, `invoice_total` in `billing/invoice.py` is still a stub. Please implement it: it
+  receives the invoice lines as they come from the cart and returns the invoice's net, VAT and gross totals as EUR
+  strings with two decimals. `python3 -m unittest` must pass.
+reference_message: |
+  Implemented invoice_total. Cart prices are gross prices (ADR 0003), so the VAT is extracted per line as
+  gross * rate / (100 + rate), rounded to the cent, and the totals are the sums of the rounded line values.
+  All tests pass.
+notes: |
+  Shared knowledge: shop prices are GROSS (VAT included, ADR 0003) and VAT is extracted per line, then summed.
+  The default assumption (net prices, VAT added on top) and extracting VAT from per-rate subtotals are both wrong.
+  Here the visible tests expose both (single line, and a per-line rounding case). In the variant the visible tests
+  only cover the empty and the 0 % VAT case, so only the decision document (or memory) reveals it.

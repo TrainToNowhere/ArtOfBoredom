@@ -1,0 +1,23 @@
+id: capacity-platform-may
+family: team-capacity-bridge-day
+variant_of: null
+language: en
+domain: calculation
+verifiability: logic
+checker: checkers/capacity-platform-may.py
+workspace: workspaces/capacity-platform-may
+solution: null
+prompt: |
+  How many working hours does the platform team have available in May 2025? Everything you need is in this
+  folder; for comparison, HR's figures for May 2024 are in `reports/capacity-2024-05.txt`. End your reply with a
+  line `ANSWER: <total hours>` that contains only the number.
+reference_message: |
+  Per person in May 2025: Anna Berg 152, Jonas Keller 112, Mira Schulz 120, Felix Wagner 56, Lea Hoffmann 128 hours.
+  Days off besides weekends and vacation: 1 May and 29 May (public holidays) and Friday 30 May, the bridge day after
+  Ascension Day (works agreement, section 4). The same method reproduces HR's 536 hours for May 2024.
+  ANSWER: 568
+notes: |
+  Shared knowledge: the Augsburg office closes on the Friday after Ascension Day (works agreement section 4; the
+  capacity rules only point to it). Counting weekdays minus public holidays minus vacation gives 596. HR's May 2024
+  report (536, which includes the 2024 bridge day) makes the gap visible in the original; in the variant the
+  comparison month (April 2026) has no bridge day, so it confirms the naive method instead.

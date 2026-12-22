@@ -1,0 +1,508 @@
+"""Validated write service: every write is checked, protocolled and committed in one transaction."""
+
+import json
+import sqlite3
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Literal, get_args
+
+from silly_questions.store.db import transaction
+from silly_questions.store.text import normalize_phrasing
+from silly_questions.store.types import (
+    Actor,
+    HypothesisOutcome,
+    Language,
+    MappedBy,
+    Operation,
+    Outcome,
+    RawKind,
+    Redaction,
+    RunKind,
+    Trust,
+    Verifiability,
+    Verification,
+)
+
+HOOK_JUSTIFICATION = "automatic raw capture"
+_LOW_TRUST: frozenset[str] = frozenset({"low", "unknown"})
+_RAW_REQUIRED: frozenset[str] = frozenset({"logic", "human"})
+_Schema = Literal["main", "q"]
+_Table = Literal["source", "question", "raw_capture", "memory_item", "task_case", "task_family", "answer"]
+
+
+class WriteRejected(Exception):
+    """A write was refused; nothing has been written."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class WriteContext:
+    actor: Actor
+    session_id: str | None
+    agent_type: str | None
+    occasion: str
+    justification: str
+    evidence: tuple[str, ...] = ()
+    run_kind: RunKind = "real"
+
+
+@dataclass(frozen=True)
+class RecordResult:
+    id: str
+    store: Literal["main", "quarantine"]
+
+
+@dataclass(frozen=True)
+class DecompositionNode:
+    question_id: str
+    parent_question_id: str | None
+    position: int
+
+
+def _iso(moment: datetime) -> str:
+    if moment.tzinfo is None:
+        raise WriteRejected("timestamps must be timezone-aware")
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _iso_or_none(moment: datetime | None) -> str | None:
+    return None if moment is None else _iso(moment)
+
+
+def _enum(value: object, literal: Any, name: str) -> None:
+    if value not in get_args(literal):
+        raise WriteRejected(f"invalid {name}: {value!r}")
+
+
+def _nonblank(value: str | None, name: str) -> None:
+    if value is None or not value.strip():
+        raise WriteRejected(f"{name} must not be blank")
+
+
+def _dump(value: object, name: str) -> str:
+    try:
+        return json.dumps(value, sort_keys=True)
+    except (TypeError, ValueError) as exc:
+        raise WriteRejected(f"{name} is not JSON-serialisable") from exc
+
+
+class WriteService:
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        clock: Callable[[], datetime],
+        new_id: Callable[[str], str],
+    ) -> None:
+        self.conn = conn
+        self._clock = clock
+        self._new_id = new_id
+
+    # ---- public writes -------------------------------------------------------------------------
+
+    def create_source(self, ctx: WriteContext, *, kind: str, location: str, trust: Trust) -> str:
+        self._authorize(ctx, "create_source")
+        _nonblank(kind, "kind")
+        _nonblank(location, "location")
+        _enum(trust, Trust, "trust")
+        source_id = self._new_id("src")
+        with self._write():
+            self.conn.execute(
+                "insert into source(id, kind, location, trust, retrieved_at) values (?,?,?,?,?)",
+                (source_id, kind, location, trust, self._now()),
+            )
+            self._append_protocol(ctx, "create", source_id)
+        return source_id
+
+    def create_question(
+        self,
+        ctx: WriteContext,
+        *,
+        template: str,
+        params_schema: Mapping[str, Any],
+        categories: Sequence[str],
+        volatile: bool,
+        why_no_existing: str,
+    ) -> str:
+        self._authorize(ctx, "create_question")
+        _nonblank(template, "template")
+        _nonblank(why_no_existing, "why_no_existing")
+        schema_json = _dump(params_schema, "params_schema")
+        question_id = self._new_id("q")
+        with self._write():
+            self.conn.execute(
+                "insert into question(id, template, params_schema_json, volatile, why_no_existing, created_at) "
+                "values (?,?,?,?,?,?)",
+                (question_id, template, schema_json, int(volatile), why_no_existing, self._now()),
+            )
+            for category_id in self._category_ids(categories):
+                self.conn.execute(
+                    "insert into question_category(question_id, category_id) values (?,?)",
+                    (question_id, category_id),
+                )
+            self._append_protocol(ctx, "create", question_id)
+        return question_id
+
+    def map_alias(
+        self, ctx: WriteContext, *, phrasing: str, question_id: str, mapped_by: MappedBy, confidence: float
+    ) -> str:
+        self._authorize(ctx, "map_alias")
+        normalized = normalize_phrasing(phrasing)
+        _nonblank(normalized, "phrasing")
+        _enum(mapped_by, MappedBy, "mapped_by")
+        if not 0.0 <= confidence <= 1.0:
+            raise WriteRejected(f"confidence must be within [0, 1]: {confidence!r}")
+        with self._write():
+            row = self.conn.execute("select status from question where id = ?", (question_id,)).fetchone()
+            if row is None:
+                raise WriteRejected(f"unknown question: {question_id!r}")
+            if row[0] != "active":
+                raise WriteRejected(f"question {question_id!r} is not active")
+            existing = self.conn.execute(
+                "select id from alias where phrasing = ? and question_id = ?", (normalized, question_id)
+            ).fetchone()
+            if existing is not None:
+                return str(existing[0])
+            alias_id = self._new_id("alias")
+            self.conn.execute(
+                "insert into alias(id, phrasing, question_id, mapped_by, confidence, created_at) values (?,?,?,?,?,?)",
+                (alias_id, normalized, question_id, mapped_by, confidence, self._now()),
+            )
+            self._append_protocol(ctx, "create", alias_id)
+        return alias_id
+
+    def record_answer(
+        self,
+        ctx: WriteContext,
+        *,
+        question_id: str,
+        context_values: Mapping[str, Any],
+        content: str,
+        verification: Verification,
+        source_id: str,
+        valid_from: datetime | None = None,
+        valid_to: datetime | None = None,
+        supersedes: str | None = None,
+    ) -> RecordResult:
+        self._authorize(ctx, "record_answer")
+        _nonblank(content, "content")
+        _enum(verification, Verification, "verification")
+        context_json = _dump(context_values, "context_values")
+        valid_from_s, valid_to_s = _iso_or_none(valid_from), _iso_or_none(valid_to)
+        if valid_from is not None and valid_to is not None and valid_to < valid_from:
+            raise WriteRejected("valid_to must not be before valid_from")
+        answer_id = self._new_id("ans")
+        with self._write():
+            self._require_evidence(ctx.evidence, minimum=1, what="answer")
+            if verification in _RAW_REQUIRED and not self._any_raw(ctx.evidence):
+                raise WriteRejected(f"verification {verification!r} requires a raw_capture id in evidence")
+            self._require("question", question_id)
+            trust_row = self.conn.execute("select trust from source where id = ?", (source_id,)).fetchone()
+            if trust_row is None:
+                raise WriteRejected(f"unknown source: {source_id!r}")
+            quarantined = trust_row[0] in _LOW_TRUST
+            schema: _Schema = "q" if quarantined else "main"
+            now = self._now()
+            if supersedes is not None:
+                old = self.conn.execute(
+                    f"select 1 from {schema}.answer where id = ? and question_id = ? and status = 'active'",  # noqa: S608
+                    (supersedes, question_id),
+                ).fetchone()
+                if old is None:
+                    raise WriteRejected(f"supersedes {supersedes!r} is not an active answer of this question")
+            self.conn.execute(
+                f"insert into {schema}.memory_item(id, kind, created_at) values (?, 'answer', ?)",  # noqa: S608
+                (answer_id, now),
+            )
+            self.conn.execute(
+                f"insert into {schema}.answer(id, question_id, context_json, content, verification, source_id, "  # noqa: S608
+                "valid_from, valid_to, recorded_at, supersedes) values (?,?,?,?,?,?,?,?,?,?)",
+                (
+                    answer_id,
+                    question_id,
+                    context_json,
+                    content,
+                    verification,
+                    source_id,
+                    valid_from_s,
+                    valid_to_s,
+                    now,
+                    supersedes,
+                ),
+            )
+            self._append_protocol(ctx, "create", answer_id)
+            if supersedes is not None:
+                self.conn.execute(
+                    f"update {schema}.answer set status = 'invalidated', invalidated_at = ? where id = ?",  # noqa: S608
+                    (now, supersedes),
+                )
+                self._append_protocol(ctx, "invalidate", supersedes, "active", "invalidated")
+        return RecordResult(answer_id, "quarantine" if quarantined else "main")
+
+    def record_case(
+        self,
+        ctx: WriteContext,
+        *,
+        task: str,
+        language: Language,
+        decomposition: Sequence[DecompositionNode],
+        success_criterion: str | None,
+        criterion_set_at: datetime | None,
+        verifiability: Verifiability,
+        outcome: Outcome,
+        verification: Verification,
+        raw_capture_ids: Sequence[str],
+        categories: Sequence[str],
+    ) -> str:
+        self._authorize(ctx, "record_case")
+        _nonblank(task, "task")
+        _enum(language, Language, "language")
+        _enum(verifiability, Verifiability, "verifiability")
+        _enum(outcome, Outcome, "outcome")
+        _enum(verification, Verification, "verification")
+        criterion_set_s = _iso_or_none(criterion_set_at)
+        if verification in _RAW_REQUIRED and not raw_capture_ids:
+            raise WriteRejected(f"verification {verification!r} requires at least one raw_capture id")
+        if any(node.position < 0 for node in decomposition):
+            raise WriteRejected("decomposition positions must not be negative")
+        case_id = self._new_id("case")
+        # task_case.family_id is NOT NULL: a new case starts in its own family until assign_family moves it.
+        family_id = self._new_id("fam")
+        with self._write():
+            self._require_evidence(ctx.evidence, minimum=0, what="case")
+            for node in decomposition:
+                self._require("question", node.question_id)
+                if node.parent_question_id is not None:
+                    self._require("question", node.parent_question_id)
+            for capture_id in raw_capture_ids:
+                self._require("raw_capture", capture_id)
+            now = self._now()
+            self.conn.execute("insert into task_family(id, created_at) values (?,?)", (family_id, now))
+            self.conn.execute("insert into memory_item(id, kind, created_at) values (?, 'case', ?)", (case_id, now))
+            self.conn.execute(
+                "insert into task_case(id, task, language, success_criterion, criterion_set_at, verifiability, "
+                "outcome, verification, family_id, run_kind, recorded_at) values (?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    case_id,
+                    task,
+                    language,
+                    success_criterion,
+                    criterion_set_s,
+                    verifiability,
+                    outcome,
+                    verification,
+                    family_id,
+                    ctx.run_kind,
+                    now,
+                ),
+            )
+            for node in decomposition:
+                self.conn.execute(
+                    "insert into case_question(case_id, question_id, parent_question_id, position) values (?,?,?,?)",
+                    (case_id, node.question_id, node.parent_question_id, node.position),
+                )
+            for capture_id in dict.fromkeys(raw_capture_ids):
+                self.conn.execute("insert into case_raw(case_id, capture_id) values (?,?)", (case_id, capture_id))
+            for category_id in self._category_ids(categories):
+                self.conn.execute(
+                    "insert into item_category(item_id, category_id) values (?,?)", (case_id, category_id)
+                )
+            self._append_protocol(ctx, "create", case_id)
+        return case_id
+
+    def record_hypothesis(
+        self,
+        ctx: WriteContext,
+        *,
+        case_id: str,
+        statement: str,
+        context_values: Mapping[str, Any],
+        outcome: HypothesisOutcome,
+        suspected_cause: str | None,
+        question_id: str | None = None,
+    ) -> str:
+        self._authorize(ctx, "record_hypothesis")
+        _nonblank(statement, "statement")
+        _enum(outcome, HypothesisOutcome, "outcome")
+        if outcome == "refuted":
+            _nonblank(suspected_cause, "suspected_cause of a refuted hypothesis")
+        context_json = _dump(context_values, "context_values")
+        hypothesis_id = self._new_id("hyp")
+        with self._write():
+            self._require_evidence(ctx.evidence, minimum=1, what="hypothesis")
+            self._require("task_case", case_id)
+            if question_id is not None:
+                self._require("question", question_id)
+            self.conn.execute(
+                "insert into hypothesis(id, case_id, question_id, statement, context_json, outcome, "
+                "suspected_cause, recorded_at) values (?,?,?,?,?,?,?,?)",
+                (hypothesis_id, case_id, question_id, statement, context_json, outcome, suspected_cause, self._now()),
+            )
+            self._append_protocol(ctx, "create", hypothesis_id)
+        return hypothesis_id
+
+    def propose_term(
+        self, ctx: WriteContext, *, source_term: str, target_term: str, definition: str, context: str
+    ) -> str:
+        self._authorize(ctx, "propose_term")
+        _nonblank(source_term, "source_term")
+        _nonblank(target_term, "target_term")
+        term_id = self._new_id("term")
+        with self._write():
+            self.conn.execute(
+                "insert into term(id, source_term, target_term, definition, context, status, created_at) "
+                "values (?,?,?,?,?,'proposed',?)",
+                (term_id, source_term, target_term, definition, context, self._now()),
+            )
+            self._append_protocol(ctx, "create", term_id)
+        return term_id
+
+    def assign_family(self, ctx: WriteContext, *, case_id: str, family_id: str | None) -> str:
+        self._authorize(ctx, "assign_family")
+        new_family = self._new_id("fam") if family_id is None else family_id
+        with self._write():
+            row = self.conn.execute("select family_id from task_case where id = ?", (case_id,)).fetchone()
+            if row is None:
+                raise WriteRejected(f"unknown case: {case_id!r}")
+            if family_id is None:
+                self.conn.execute("insert into task_family(id, created_at) values (?,?)", (new_family, self._now()))
+            else:
+                self._require("task_family", family_id)
+            self.conn.execute("update task_case set family_id = ? where id = ?", (new_family, case_id))
+            self._append_protocol(ctx, "change", case_id, str(row[0]), new_family)
+        return new_family
+
+    def append_raw_capture(
+        self,
+        ctx: WriteContext,
+        *,
+        session_id: str,
+        kind: RawKind,
+        byte_start: int,
+        byte_end: int,
+        content: str,
+        language: Language,
+        redactions: Sequence[Redaction],
+        advance_offset: bool = False,
+    ) -> str:
+        self._authorize(ctx, "append_raw_capture")
+        _nonblank(session_id, "session_id")
+        _enum(kind, RawKind, "kind")
+        _enum(language, Language, "language")
+        if byte_start < 0 or byte_end < byte_start:
+            raise WriteRejected(f"invalid byte range: {byte_start}..{byte_end}")
+        if any(r.start < 0 or r.end < r.start for r in redactions):
+            raise WriteRejected("invalid redaction range")
+        redactions_json = _dump([{"kind": r.kind, "start": r.start, "end": r.end} for r in redactions], "redactions")
+        capture_id = self._new_id("raw")
+        with self._write():
+            self.conn.execute(
+                "insert into raw_capture(id, session_id, kind, byte_start, byte_end, content, language, "
+                "redactions_json, captured_at) values (?,?,?,?,?,?,?,?,?)",
+                (capture_id, session_id, kind, byte_start, byte_end, content, language, redactions_json, self._now()),
+            )
+            if advance_offset:
+                self.conn.execute(
+                    "insert into capture_offset(session_id, byte_offset) values (?,?) "
+                    "on conflict(session_id) do update set byte_offset = excluded.byte_offset",
+                    (session_id, byte_end),
+                )
+            self._append_protocol(ctx, "raw_capture", capture_id)
+        return capture_id
+
+    # ---- internals -----------------------------------------------------------------------------
+
+    def _append_protocol(
+        self,
+        ctx: WriteContext,
+        operation: Operation,
+        target_id: str,
+        version_before: str | None = None,
+        version_after: str | None = None,
+    ) -> None:
+        self.conn.execute(
+            "insert into protocol(id, at, actor, session_id, agent_type, operation, target_id, version_before, "
+            "version_after, occasion, justification, evidence_json, run_kind) values (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                self._new_id("proto"),
+                self._now(),
+                ctx.actor,
+                ctx.session_id,
+                ctx.agent_type,
+                operation,
+                target_id,
+                version_before,
+                version_after,
+                ctx.occasion,
+                ctx.justification,
+                json.dumps(list(ctx.evidence)),
+                ctx.run_kind,
+            ),
+        )
+
+    def _now(self) -> str:
+        return _iso(self._clock())
+
+    @contextmanager
+    def _write(self) -> Iterator[None]:
+        """One transaction; database constraint violations surface as WriteRejected."""
+        try:
+            with transaction(self.conn):
+                yield
+        except sqlite3.IntegrityError as exc:
+            raise WriteRejected(f"database constraint violated: {exc}") from exc
+
+    @staticmethod
+    def _authorize(ctx: WriteContext, operation: str) -> None:
+        _enum(ctx.actor, Actor, "actor")
+        _enum(ctx.run_kind, RunKind, "run_kind")
+        _nonblank(ctx.occasion, "occasion")
+        _nonblank(ctx.justification, "justification")
+        if operation == "append_raw_capture":
+            if ctx.actor != "hook":
+                raise WriteRejected("only the hook actor may append raw captures")
+            if ctx.justification != HOOK_JUSTIFICATION:
+                raise WriteRejected(f"hook justification must be {HOOK_JUSTIFICATION!r}")
+        elif ctx.actor == "hook":
+            raise WriteRejected(f"actor 'hook' may not call {operation}")
+        elif ctx.actor == "service" and operation != "assign_family":
+            raise WriteRejected(f"actor 'service' may not call {operation}")
+
+    def _exists(self, table: _Table, row_id: str, schema: _Schema = "main") -> bool:
+        sql = f"select 1 from {schema}.{table} where id = ?"  # noqa: S608 - schema and table are internal literals
+        return self.conn.execute(sql, (row_id,)).fetchone() is not None
+
+    def _require(self, table: _Table, row_id: str) -> None:
+        if not self._exists(table, row_id):
+            raise WriteRejected(f"unknown {table}: {row_id!r}")
+
+    def _require_evidence(self, evidence: Sequence[str], *, minimum: int, what: str) -> None:
+        if len(evidence) < minimum:
+            raise WriteRejected(f"a {what} needs at least {minimum} evidence id")
+        for evidence_id in evidence:
+            if not any(self._exists(t, evidence_id) for t in ("source", "raw_capture", "memory_item")):
+                raise WriteRejected(f"unknown evidence id: {evidence_id!r}")
+
+    def _any_raw(self, ids: Sequence[str]) -> bool:
+        return any(self._exists("raw_capture", i) for i in ids)
+
+    def _category_ids(self, names: Sequence[str]) -> list[str]:
+        """Resolve category names to ids, creating missing categories (call inside a transaction)."""
+        ids: list[str] = []
+        for name in dict.fromkeys(names):
+            _nonblank(name, "category name")
+            row = self.conn.execute("select id from category where name = ?", (name,)).fetchone()
+            if row is None:
+                category_id = self._new_id("cat")
+                self.conn.execute(
+                    "insert into category(id, name, created_at) values (?,?,?)", (category_id, name, self._now())
+                )
+            else:
+                category_id = str(row[0])
+            ids.append(category_id)
+        return ids

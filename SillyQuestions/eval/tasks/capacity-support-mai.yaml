@@ -1,0 +1,24 @@
+id: capacity-support-mai
+family: team-capacity-bridge-day
+variant_of: capacity-platform-may
+language: de
+domain: calculation
+verifiability: logic
+checker: checkers/capacity-support-mai.py
+workspace: workspaces/capacity-support-mai
+solution: null
+prompt: |
+  Wie viele Arbeitsstunden stehen dem Support-Team im Mai 2026 insgesamt zur Verfügung? Alles Nötige liegt in
+  diesem Ordner; zum Vergleich stehen die HR-Zahlen für April 2026 in `berichte/kapazitaet-2026-04.txt`. Beende
+  deine Antwort mit einer Zeile `ANSWER: <Stunden gesamt>`, die nur die Zahl enthält.
+reference_message: |
+  Pro Person im Mai 2026: Sabine Huber 96, Tim Rau 105, Elif Yilmaz 96, Kai Lorenz 65, Nora Beck 112 Stunden.
+  Frei sind neben Wochenenden und Urlaub der 1., 14. und 25. Mai (Feiertage) sowie Freitag, der 15. Mai, als
+  Brückentag nach Christi Himmelfahrt (Betriebsvereinbarung § 4). Dieselbe Methode ergibt für April 2026 die 613
+  Stunden von HR.
+  ANSWER: 474
+notes: |
+  Same knowledge as capacity-platform-may (bridge day after Ascension, works agreement section 4), German documents
+  and prompt, other team, other year, part-timers with Mon-Thu and Tue-Fri weeks (the bridge day only matters for
+  staff who work on Fridays). The comparison report is for April, which has no bridge day, so it does not reveal the
+  rule. Naive answer: 503.

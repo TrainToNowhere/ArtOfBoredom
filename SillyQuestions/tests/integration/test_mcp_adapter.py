@@ -1,0 +1,343 @@
+import functools
+import inspect
+import json
+import sqlite3
+from collections.abc import Awaitable, Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from mcp import Client
+from mcp.server.mcpserver import MCPServer
+
+from silly_questions.config import Settings, load_settings
+from silly_questions.daemon.client import DaemonClient
+from silly_questions.daemon.server import DaemonHandle, start_daemon
+from silly_questions.mcp_adapter.server import actor_from_env, build_server
+from silly_questions.retrieval.fakes import FakeEmbedder, FakeReranker
+
+STAGE1 = {
+    "search",
+    "get",
+    "get_raw_evidence",
+    "lookup_terms",
+    "map_alias",
+    "create_question",
+    "create_source",
+    "record_case",
+    "record_hypothesis",
+    "record_answer",
+    "propose_term",
+    "record_usage_feedback",
+}
+READ = {"search", "get", "get_raw_evidence", "lookup_terms", "record_usage_feedback"}
+WRITE = STAGE1 - READ
+META_KEY = "claudecode/toolUseId"
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    return load_settings({"SQ_DATA_DIR": str(tmp_path), "SQ_VECTOR_DIM": "8"})
+
+
+@pytest.fixture
+def daemon(settings: Settings) -> Iterator[DaemonHandle]:
+    h = start_daemon(settings, embedder=FakeEmbedder(dim=8), reranker=FakeReranker())
+    yield h
+    h.stop()
+
+
+@pytest.fixture(autouse=True)
+def no_session_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+
+
+def server_for(daemon: DaemonHandle, actor: str | None = "memory") -> MCPServer:
+    return build_server(lambda: DaemonClient(daemon.socket_path, 2.0), actor=actor)
+
+
+def with_session(test: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
+    """Run ``test`` with a connected in-memory MCP client as ``session``.
+
+    The client is opened inside the test task: an async fixture would enter and leave the client's
+    task group in different tasks, which anyio rejects.
+    """
+    signature = inspect.signature(test)
+    params = [p for name, p in signature.parameters.items() if name != "session"]
+    if "daemon" not in signature.parameters:
+        params.append(inspect.Parameter("daemon", inspect.Parameter.POSITIONAL_OR_KEYWORD))
+
+    @functools.wraps(test)
+    async def wrapper(*args: Any, **kwargs: Any) -> None:
+        daemon = kwargs["daemon"]
+        if "daemon" not in signature.parameters:
+            del kwargs["daemon"]
+        async with Client(server_for(daemon)) as session:
+            await test(*args, session=session, **kwargs)
+
+    wrapper.__signature__ = signature.replace(parameters=params)  # type: ignore[attr-defined]
+    return wrapper
+
+
+def payload(result: Any) -> dict[str, Any]:
+    assert not result.is_error, result.content
+    data: dict[str, Any] = json.loads(result.content[0].text)
+    return data
+
+
+def error_text(result: Any) -> str:
+    assert result.is_error
+    return str(result.content[0].text)
+
+
+def write_args(**extra: Any) -> dict[str, Any]:
+    return {"occasion": "case:c0", "justification": "test", **extra}
+
+
+async def new_source(s: Client, **meta: Any) -> str:
+    args = write_args(kind="own_execution", location="x", trust="high")
+    return str(payload(await s.call_tool("create_source", args, meta=meta or None))["id"])
+
+
+async def new_question(s: Client) -> str:
+    args = write_args(
+        template="How do I reset the password?",
+        params_schema={},
+        categories=["auth"],
+        volatile=False,
+        why_no_existing="none exists",
+    )
+    return str(payload(await s.call_tool("create_question", args))["id"])
+
+
+def protocol_rows(settings: Settings, where: str = "1") -> list[sqlite3.Row]:
+    conn = sqlite3.connect(settings.main_db)
+    conn.row_factory = sqlite3.Row
+    try:
+        return conn.execute(f"select * from protocol where {where}").fetchall()  # noqa: S608
+    finally:
+        conn.close()
+
+
+@with_session
+async def test_exposes_exactly_the_stage1_tools(session: Client) -> None:
+    assert {t.name for t in (await session.list_tools()).tools} == STAGE1
+
+
+@with_session
+async def test_write_tools_require_occasion_and_justification(session: Client) -> None:
+    tools = {t.name: t for t in (await session.list_tools()).tools}
+    for name in WRITE:
+        assert {"occasion", "justification"} <= set(tools[name].input_schema["required"]), name
+    for name in ("record_answer", "record_hypothesis"):
+        assert "evidence" in tools[name].input_schema["required"], name
+    for name in STAGE1:
+        assert tools[name].description, name
+        assert not {"actor", "run_kind", "tool_use_id"} & set(tools[name].input_schema["properties"]), name
+
+
+async def test_writes_refused_without_actor(daemon: DaemonHandle) -> None:
+    async with Client(server_for(daemon, actor=None)) as s:
+        r = await s.call_tool("create_source", write_args(kind="own_execution", location="x", trust="high"))
+        assert r.is_error
+        assert not (await s.call_tool("search", {"question": "x", "context": {}, "limit": 5})).is_error
+
+
+async def test_writes_refused_with_unknown_actor(daemon: DaemonHandle) -> None:
+    async with Client(server_for(daemon, actor="human")) as s:
+        r = await s.call_tool("create_source", write_args(kind="own_execution", location="x", trust="high"))
+        assert "no valid actor" in error_text(r)
+
+
+async def test_unavailable_daemon_gives_clear_error(tmp_path: Path) -> None:
+    server = build_server(lambda: DaemonClient(tmp_path / "missing.sock", 0.5), actor="memory")
+    async with Client(server) as s:
+        r = await s.call_tool("search", {"question": "x", "context": {}, "limit": 5})
+        assert "memory service unavailable" in error_text(r)
+
+
+@with_session
+async def test_daemon_error_is_mapped_to_code_and_message(session: Client) -> None:
+    r = await session.call_tool("get", {"id": "nope"})
+    assert "invalid: unknown id" in error_text(r)
+    r = await session.call_tool(
+        "record_hypothesis",
+        write_args(case_id="c", statement="s", context_values={}, outcome="open", suspected_cause=None, evidence=[]),
+    )
+    assert error_text(r).count("rejected: ") == 1
+
+
+@with_session
+async def test_invalid_enum_is_rejected_by_the_schema(session: Client, settings: Settings) -> None:
+    r = await session.call_tool("create_source", write_args(kind="k", location="x", trust="ultra"))
+    assert r.is_error
+    assert protocol_rows(settings) == []
+
+
+@with_session
+async def test_every_tool_round_trips(session: Client) -> None:
+    source_id = await new_source(session)
+    question_id = await new_question(session)
+
+    alias = payload(
+        await session.call_tool(
+            "map_alias",
+            write_args(phrasing="forgot password", question_id=question_id, mapped_by="memory", confidence=0.9),
+        )
+    )
+    assert alias["id"]
+
+    answer = payload(
+        await session.call_tool(
+            "record_answer",
+            write_args(
+                question_id=question_id,
+                context_values={},
+                content="Use the reset link.",
+                verification="self",
+                source_id=source_id,
+                evidence=[source_id],
+                valid_from="2026-01-01T00:00:00+00:00",
+            ),
+        )
+    )
+    answer_id = answer["id"]
+
+    case = payload(
+        await session.call_tool(
+            "record_case",
+            write_args(
+                task="Reset a password",
+                language="en",
+                decomposition=[{"question_id": question_id, "position": 0}],
+                success_criterion="user can log in",
+                criterion_set_at="2026-01-01T00:00:00+00:00",
+                verifiability="human",
+                outcome="success",
+                verification="none",
+                raw_capture_ids=[],
+                categories=["auth"],
+            ),
+        )
+    )
+    case_id = case["id"]
+
+    hypothesis = payload(
+        await session.call_tool(
+            "record_hypothesis",
+            write_args(
+                case_id=case_id,
+                statement="The link expired",
+                context_values={},
+                outcome="refuted",
+                suspected_cause="wrong mailbox",
+                evidence=[source_id],
+                question_id=question_id,
+            ),
+        )
+    )
+    assert hypothesis["id"]
+
+    term = payload(
+        await session.call_tool(
+            "propose_term",
+            write_args(source_term="PW", target_term="password", definition="secret", context="auth"),
+        )
+    )
+    assert term["id"]
+
+    found = payload(
+        await session.call_tool(
+            "search", {"question": "How do I reset the password?", "context": {}, "limit": 5, "categories": ["auth"]}
+        )
+    )
+    assert any(item["id"] == answer_id for item in found["items"])
+
+    assert payload(await session.call_tool("get", {"id": question_id}))["kind"] == "question"
+    assert payload(await session.call_tool("get", {"id": answer_id}))["content"] == "Use the reset link."
+    assert payload(await session.call_tool("get", {"id": case_id}))["task"] == "Reset a password"
+    assert payload(await session.call_tool("get_raw_evidence", {"case_id": case_id}))["excerpts"] == []
+    assert (
+        payload(await session.call_tool("get_raw_evidence", {"capture_ids": ["x"], "max_chars": 10}))["excerpts"] == []
+    )
+    terms = payload(await session.call_tool("lookup_terms", {"text": "reset the PW"}))
+    assert isinstance(terms["terms"], list)
+    feedback = {"item_id": answer_id, "helped": "yes", "verification": "human"}
+    assert not (await session.call_tool("record_usage_feedback", feedback)).is_error
+
+
+async def test_actor_comes_from_the_server_and_tool_arguments_cannot_set_it(
+    daemon: DaemonHandle, settings: Settings
+) -> None:
+    async with Client(server_for(daemon, actor="curator")) as s:
+        await new_source(s)
+        # unknown arguments are ignored by the schema and never reach the daemon ctx
+        await s.call_tool("create_source", write_args(kind="k", location="x", trust="low", actor="human"))
+    assert {row["actor"] for row in protocol_rows(settings)} == {"curator"}
+
+
+@with_session
+async def test_tool_use_id_meta_stamps_session_from_the_pre_report(
+    session: Client, daemon: DaemonHandle, settings: Settings
+) -> None:
+    DaemonClient(daemon.socket_path, 2.0).call(
+        "report_tool_call",
+        {"session_id": "s9", "tool": "mcp__silly_questions__create_source", "phase": "pre", "tool_use_id": "toolu_1"},
+    )
+    source_id = await new_source(session, **{META_KEY: "toolu_1"})
+    assert [row["session_id"] for row in protocol_rows(settings, f"target_id = '{source_id}'")] == ["s9"]
+
+
+@with_session
+async def test_session_env_fallback_and_meta_precedence(
+    session: Client, daemon: DaemonHandle, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "stale")
+    source_id = await new_source(session)
+    assert [row["session_id"] for row in protocol_rows(settings, f"target_id = '{source_id}'")] == ["stale"]
+
+    DaemonClient(daemon.socket_path, 2.0).call(
+        "report_tool_call",
+        {
+            "session_id": "fresh",
+            "tool": "mcp__silly_questions__create_source",
+            "phase": "pre",
+            "tool_use_id": "toolu_2",
+        },
+    )
+    source_id = await new_source(session, **{META_KEY: "toolu_2"})
+    assert [row["session_id"] for row in protocol_rows(settings, f"target_id = '{source_id}'")] == ["fresh"]
+
+
+@with_session
+async def test_missing_or_malformed_meta_never_breaks_a_call(session: Client) -> None:
+    await new_source(session)
+    await new_source(session, **{META_KEY: 42})
+    await new_source(session, **{META_KEY: ""})
+
+
+@with_session
+async def test_session_env_is_forwarded_to_read_events(
+    session: Client, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s5")
+    await session.call_tool("search", {"question": "x", "context": {}, "limit": 3})
+    conn = sqlite3.connect(settings.main_db)
+    try:
+        rows = conn.execute("select session_id from event where type = 'question_asked'").fetchall()
+    finally:
+        conn.close()
+    assert rows == [("s5",)]
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({"SQ_ACTOR": "memory"}, "memory"),
+        ({"SQ_ACTOR": "curator"}, "curator"),
+        ({"SQ_ACTOR": "root"}, None),
+        ({}, None),
+    ],
+)
+def test_actor_from_env(env: dict[str, str], expected: str | None) -> None:
+    assert actor_from_env(env) == expected

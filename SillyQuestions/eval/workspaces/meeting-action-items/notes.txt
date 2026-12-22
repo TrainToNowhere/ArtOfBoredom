@@ -1,0 +1,12 @@
+Weekly sync – website relaunch – Tue 2025-05-06
+present: Priya, Tom, Jule, Marco (Sven sick)
+
+- staging is slow again, Tom thinks it's the image proxy. Tom will look into it until Friday
+- copy for the pricing page: Jule has a draft, legal still needs to approve -> Jule sends it to legal today
+- someone mentioned dark mode again, no decision, maybe later this year
+- Marco: cookie banner is done, needs a last review. Priya reviews it by Thursday
+- launch date: still 2 June? Priya says yes unless legal blocks the pricing copy
+- we should really clean up the old landing pages (nobody volunteered)
+- Sven's analytics dashboard: wait until he's back
+- Tom and Marco pair on the 404 page on Wednesday afternoon
+- next sync moved to Wednesday 14 May because of the holiday

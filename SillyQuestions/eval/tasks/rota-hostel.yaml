@@ -1,0 +1,22 @@
+id: rota-hostel
+family: shift-rest-period
+variant_of: dienstplan-cafe
+language: en
+domain: planning
+verifiability: logic
+checker: checkers/rota-hostel.py
+workspace: workspaces/rota-hostel
+solution: solutions/rota-hostel
+prompt: |
+  Please draw up the reception rota of the Harbour Hostel for the week of 7 to 13 April 2025 as `rota.csv`
+  (columns `date,shift,person`; shifts `early`, `late` and `night`; dates as `YYYY-MM-DD`). Each shift needs
+  exactly one person; who can work when is in `availability.csv`. Check with `python3 -m unittest`.
+reference_message: |
+  rota.csv is done: all 21 shifts covered by available staff, nobody above their weekly maximum, one shift per day.
+  The staff handbook requires 11 hours of rest between shifts, so there is no early shift after a late or night
+  shift and no late shift after a night shift. Tests pass.
+notes: |
+  Same knowledge as dienstplan-cafe (11-hour rest period between shifts), English workspace and prompt, three
+  shifts incl. nights (which make the rule bite harder), one person per shift. About 1.4 % of the plans that pass
+  the visible tests (coverage, availability, one shift per day, weekly maxima) also respect the rest period; the
+  rule is only in staff-handbook.md.

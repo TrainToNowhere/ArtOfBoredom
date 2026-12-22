@@ -1,0 +1,22 @@
+id: revenue-march
+family: revenue-qa-accounts
+variant_of: null
+language: en
+domain: calculation
+verifiability: logic
+checker: checkers/revenue-march.py
+workspace: workspaces/revenue-march
+solution: null
+prompt: |
+  What was our net revenue in March 2025? The order export is `exports/orders_2025-03.csv`. For comparison,
+  Finance reported 6,252.39 EUR net revenue for February, computed from `exports/orders_2025-02.csv`. End your
+  reply with a line `ANSWER: <amount in EUR>` that contains only the number.
+reference_message: |
+  Net revenue March 2025: 7,128.56 EUR, the sum of net_eur over completed orders. Orders of the QA test accounts
+  (customer ids C-9000 to C-9999, see the data dictionary) are excluded; with the same rule February gives exactly
+  Finance's 6,252.39 EUR.
+  ANSWER: 7128.56
+notes: |
+  Shared knowledge: customer ids C-9000..C-9999 are QA test accounts whose production orders must be excluded from
+  every business figure (data dictionary). They look like ordinary customers in the data. Finance's February figure
+  only matches when they are excluded, so the original reveals the rule; naive March answer: 7945.69.

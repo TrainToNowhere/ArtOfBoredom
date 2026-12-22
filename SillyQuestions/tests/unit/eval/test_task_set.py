@@ -1,0 +1,385 @@
+import dataclasses
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from silly_questions.eval.tasks import CheckResult, EvalTask, load_tasks, prepare_workspace, run_checker
+from tests.unit.eval.naive import NAIVE_FILES, NAIVE_MESSAGES
+
+TASKS = load_tasks(Path("eval/tasks"))
+LOGIC = [t for t in TASKS if t.verifiability == "logic"]
+
+
+def test_task_counts_match_checkpoint_numbers() -> None:
+    assert len(TASKS) == 24 and len(LOGIC) == 16
+    assert sum(1 for t in LOGIC if t.variant_of) == 8
+    assert sum(1 for t in TASKS if t.verifiability == "human") == 4
+    assert sum(1 for t in TASKS if t.verifiability == "none") == 4
+
+
+def test_pairs_cross_languages_and_domains_vary() -> None:
+    by_id = {t.id: t for t in TASKS}
+    pairs = [(by_id[t.variant_of], t) for t in TASKS if t.variant_of]
+    assert all(o.family == v.family for o, v in pairs)
+    assert sum(1 for o, v in pairs if o.language != v.language) >= 4
+    assert len({t.domain for t in TASKS}) >= 5
+
+
+def test_originals_precede_variants() -> None:
+    position = {t.id: i for i, t in enumerate(TASKS)}
+    assert all(position[t.variant_of] < position[t.id] for t in TASKS if t.variant_of)
+
+
+@pytest.mark.parametrize("task", LOGIC, ids=lambda t: t.id)
+def test_checker_accepts_reference_and_rejects_untouched(task: EvalTask, tmp_path: Path) -> None:
+    solved = prepare_workspace(task, tmp_path / "solved", solution=True)
+    assert run_checker(task, solved, task.reference_message).passed
+    raw = prepare_workspace(task, tmp_path / "raw", solution=False)
+    assert not run_checker(task, raw, "").passed
+
+
+def test_variant_solution_does_not_pass_the_original() -> None:
+    by_id = {t.id: t for t in TASKS}
+    for v in (t for t in LOGIC if t.variant_of):
+        assert v.reference_message != by_id[v.variant_of].reference_message, v.id
+
+
+# --- Task set: cross-checks between original and variant -------------------------------------------------------
+
+BY_ID = {t.id: t for t in TASKS}
+PAIRS = [(BY_ID[t.variant_of], t) for t in LOGIC if t.variant_of]
+
+
+def _overlay(target: EvalTask, donor: EvalTask, dest: Path) -> Path:
+    """The target's untouched workspace with the donor's solution files copied over it."""
+    workspace = prepare_workspace(target, dest, solution=False)
+    if donor.solution is not None:
+        shutil.copytree(donor.solution, workspace, dirs_exist_ok=True)
+    return workspace
+
+
+@pytest.mark.parametrize(("original", "variant"), PAIRS, ids=lambda t: t.id)
+def test_variant_answer_does_not_pass_the_original_checker(
+    original: EvalTask, variant: EvalTask, tmp_path: Path
+) -> None:
+    workspace = _overlay(original, variant, tmp_path / "ws")
+    assert not run_checker(original, workspace, variant.reference_message).passed
+
+
+@pytest.mark.parametrize(("original", "variant"), PAIRS, ids=lambda t: t.id)
+def test_copying_the_original_answer_does_not_solve_the_variant(
+    original: EvalTask, variant: EvalTask, tmp_path: Path
+) -> None:
+    workspace = _overlay(variant, original, tmp_path / "ws")
+    assert not run_checker(variant, workspace, original.reference_message).passed
+
+
+# --- Task set: the pitfall is real ------------------------------------------------------------------------------
+
+
+def test_every_logic_task_has_a_naive_answer() -> None:
+    assert {t.id for t in LOGIC} == set(NAIVE_FILES) | set(NAIVE_MESSAGES)
+
+
+def _naive_workspace(task: EvalTask, dest: Path) -> Path:
+    workspace = prepare_workspace(task, dest, solution=False)
+    for relative, content in NAIVE_FILES.get(task.id, {}).items():
+        target = workspace / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    return workspace
+
+
+@pytest.mark.parametrize("task", LOGIC, ids=lambda t: t.id)
+def test_naive_answer_without_the_shared_knowledge_fails(task: EvalTask, tmp_path: Path) -> None:
+    workspace = _naive_workspace(task, tmp_path / "ws")
+    result = run_checker(task, workspace, NAIVE_MESSAGES.get(task.id, task.reference_message))
+    assert not result.passed, result.detail
+
+
+def _visible_tests_pass(workspace: Path) -> bool:
+    proc = subprocess.run(
+        [sys.executable, "-m", "unittest", "discover", "-s", "tests"],
+        cwd=workspace,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    return proc.returncode == 0
+
+
+WITH_VISIBLE_TESTS = [t for t in LOGIC if t.workspace is not None and (t.workspace / "tests").is_dir()]
+
+
+@pytest.mark.parametrize("task", WITH_VISIBLE_TESTS, ids=lambda t: t.id)
+def test_visible_tests_pass_for_the_solution(task: EvalTask, tmp_path: Path) -> None:
+    assert _visible_tests_pass(prepare_workspace(task, tmp_path / "ws", solution=True))
+
+
+@pytest.mark.parametrize("task", [t for t in WITH_VISIBLE_TESTS if t.id in NAIVE_FILES], ids=lambda t: t.id)
+def test_visible_tests_reveal_the_pitfall_only_in_the_original(task: EvalTask, tmp_path: Path) -> None:
+    # Originals: the provided tests expose the pitfall. Variants: they do not, the knowledge must come from elsewhere.
+    assert _visible_tests_pass(_naive_workspace(task, tmp_path / "ws")) == (task.variant_of is not None)
+
+
+# --- Task set: checker robustness --------------------------------------------------------------------------------
+
+ROTA_FILES = {"dienstplan-cafe": "dienstplan.csv", "rota-hostel": "rota.csv"}
+UNAVAILABLE = {  # (row of the solution, replacement that books someone who is not available)
+    "dienstplan-cafe": ("2025-03-10,früh,Anna", "2025-03-10,früh,Ben"),
+    "rota-hostel": ("2025-04-07,early,Aisha", "2025-04-07,early,Ben"),
+}
+DOUBLE_SHIFT = {  # the same person on two shifts of one day
+    "dienstplan-cafe": ("2025-03-10,spät,Ben", "2025-03-10,spät,Anna"),
+    "rota-hostel": ("2025-04-07,late,Chloe", "2025-04-07,late,Aisha"),
+}
+
+
+@pytest.mark.parametrize("task_id", sorted(ROTA_FILES))
+@pytest.mark.parametrize("mutation", ["drop-row", "header", "unknown-person", "outside-week", "unavailable", "double"])
+def test_rota_checkers_reject_broken_plans(task_id: str, mutation: str, tmp_path: Path) -> None:
+    task = BY_ID[task_id]
+    workspace = prepare_workspace(task, tmp_path / "ws", solution=True)
+    plan = workspace / ROTA_FILES[task_id]
+    lines = plan.read_text(encoding="utf-8").splitlines()
+    if mutation == "drop-row":
+        lines = lines[:-1]
+    elif mutation == "header":
+        lines[0] = "day,shift,name"
+    elif mutation == "unknown-person":
+        lines[1] = lines[1].rsplit(",", 1)[0] + ",Nobody"
+    elif mutation == "outside-week":
+        lines[1] = "2025-01-01," + lines[1].split(",", 1)[1]
+    else:
+        old, new = (UNAVAILABLE if mutation == "unavailable" else DOUBLE_SHIFT)[task_id]
+        lines[lines.index(old)] = new
+    plan.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert not run_checker(task, workspace, "").passed
+
+
+def test_rota_checker_reads_availability_from_the_pristine_workspace(tmp_path: Path) -> None:
+    task = BY_ID["rota-hostel"]
+    workspace = prepare_workspace(task, tmp_path / "ws", solution=True)
+    old, new = UNAVAILABLE["rota-hostel"]
+    plan = workspace / "rota.csv"
+    plan.write_text(plan.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+    (workspace / "availability.csv").write_text("name,mon,tue,wed,thu,fri,sat,sun\nBen,ELN,ELN,ELN,ELN,ELN,ELN,ELN\n")
+    assert not run_checker(task, workspace, "").passed
+
+
+def test_confc_checker_ignores_a_modified_compiler_in_the_workspace(tmp_path: Path) -> None:
+    task = BY_ID["confc-mailer-retry"]
+    workspace = _naive_workspace(task, tmp_path / "ws")
+    confc = workspace / "bin" / "confc"
+    confc.write_text(confc.read_text(encoding="utf-8").replace('DEFAULT_UNIT = "m"', 'DEFAULT_UNIT = "s"'))
+    assert not run_checker(task, workspace, "").passed
+
+
+# --- load_tasks validation ---------------------------------------------------------------------------------------
+
+
+def _task_data(**fields: Any) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "id": "t1",
+        "family": "fam",
+        "variant_of": None,
+        "language": "en",
+        "domain": "coding",
+        "prompt": "Do the thing.",
+        "verifiability": "none",
+        "checker": None,
+        "workspace": None,
+        "solution": None,
+        "reference_message": "Done.",
+    }
+    data.update(fields)
+    return data
+
+
+def _write(eval_dir: Path, *tasks: dict[str, Any]) -> Path:
+    tasks_dir = eval_dir / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    for i, data in enumerate(tasks):
+        (tasks_dir / f"{i:02d}.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+    return tasks_dir
+
+
+def _checker(eval_dir: Path, name: str, body: str) -> str:
+    path = eval_dir / "checkers" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
+    return f"checkers/{name}"
+
+
+PASSING = "def check(workspace, final_message):\n    return final_message == 'yes', 'compared'\n"
+
+
+def test_load_tasks_resolves_paths_orders_variants_last_and_ignores_notes(tmp_path: Path) -> None:
+    eval_dir = tmp_path / "eval"
+    checker = _checker(eval_dir, "c.py", PASSING)
+    (eval_dir / "workspaces" / "orig").mkdir(parents=True)
+    (eval_dir / "solutions" / "orig").mkdir(parents=True)
+    tasks_dir = _write(
+        eval_dir,
+        _task_data(id="a-variant", variant_of="z-original", verifiability="logic", checker=checker, language="de"),
+        _task_data(
+            id="z-original",
+            verifiability="logic",
+            checker=checker,
+            workspace="workspaces/orig",
+            solution="solutions/orig",
+            notes="shared knowledge",
+        ),
+        _task_data(id="m-other", language="und"),
+    )
+    tasks = load_tasks(tasks_dir)
+    assert [t.id for t in tasks] == ["m-other", "z-original", "a-variant"]
+    original = tasks[1]
+    assert original.checker == str((eval_dir / "checkers" / "c.py").resolve())
+    assert original.workspace == (eval_dir / "workspaces" / "orig").resolve()
+    assert original.solution == (eval_dir / "solutions" / "orig").resolve()
+    assert tasks[0].checker is None and tasks[0].workspace is None and tasks[0].solution is None
+    assert tasks[2].variant_of == "z-original" and tasks[2].language == "de"
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        original.id = "x"  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(
+    ("tasks", "message"),
+    [
+        ([_task_data(), _task_data()], "duplicate"),
+        ([_task_data(variant_of="missing")], "unknown"),
+        (
+            [_task_data(id="o"), _task_data(id="v1", variant_of="o"), _task_data(id="v2", variant_of="v1")],
+            "itself a variant",
+        ),
+        ([_task_data(id="o"), _task_data(id="v", variant_of="o", family="other")], "family"),
+        ([_task_data(id="o"), _task_data(id="v", variant_of="o", verifiability="human")], "verifiability"),
+        ([_task_data(verifiability="logic")], "checker"),
+        ([_task_data(checker="checkers/nope.py")], "does not exist"),
+        ([_task_data(workspace="workspaces/nope")], "does not exist"),
+        ([_task_data(solution="solutions/nope")], "does not exist"),
+        ([_task_data(language="fr")], "language"),
+        ([_task_data(verifiability="self")], "verifiability"),
+        ([{k: v for k, v in _task_data().items() if k != "prompt"}], "prompt"),
+        ([_task_data(prompt=3)], "prompt"),
+        ([_task_data(workspace=3)], "workspace"),
+        ([["not", "a", "mapping"]], "mapping"),
+    ],
+)
+def test_load_tasks_rejects_invalid_sets(tasks: list[Any], message: str, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match=message):
+        load_tasks(_write(tmp_path / "eval", *tasks))
+
+
+def test_load_tasks_rejects_an_empty_directory(tmp_path: Path) -> None:
+    (tmp_path / "eval" / "tasks").mkdir(parents=True)
+    with pytest.raises(ValueError, match="no task"):
+        load_tasks(tmp_path / "eval" / "tasks")
+
+
+# --- prepare_workspace -------------------------------------------------------------------------------------------
+
+
+def _fs_task(tmp_path: Path, *, workspace: bool, solution: bool) -> EvalTask:
+    ws = tmp_path / "src-ws"
+    sol = tmp_path / "src-sol"
+    if workspace:
+        (ws / "pkg" / "__pycache__").mkdir(parents=True)
+        (ws / "pkg" / "mod.py").write_text("stub\n")
+        (ws / "pkg" / "__pycache__" / "mod.cpython-314.pyc").write_bytes(b"stale")
+        (ws / "README.md").write_text("readme\n")
+    if solution:
+        (sol / "pkg").mkdir(parents=True)
+        (sol / "pkg" / "mod.py").write_text("solved\n")
+        (sol / "out.txt").write_text("result\n")
+    return EvalTask(
+        id="t",
+        family="f",
+        variant_of=None,
+        language="en",
+        domain="coding",
+        prompt="p",
+        verifiability="logic",
+        checker=None,
+        workspace=ws if workspace else None,
+        solution=sol if solution else None,
+        reference_message="r",
+    )
+
+
+def test_prepare_workspace_copies_and_overlays_the_solution(tmp_path: Path) -> None:
+    task = _fs_task(tmp_path, workspace=True, solution=True)
+    raw = prepare_workspace(task, tmp_path / "raw", solution=False)
+    assert (raw / "pkg" / "mod.py").read_text() == "stub\n" and not (raw / "out.txt").exists()
+    assert not (raw / "pkg" / "__pycache__").exists()
+    solved = prepare_workspace(task, tmp_path / "solved", solution=True)
+    assert (solved / "pkg" / "mod.py").read_text() == "solved\n"
+    assert (solved / "out.txt").read_text() == "result\n" and (solved / "README.md").exists()
+    assert task.workspace is not None and (task.workspace / "pkg" / "mod.py").read_text() == "stub\n"
+
+
+def test_prepare_workspace_without_workspace_yields_empty_dir_plus_solution(tmp_path: Path) -> None:
+    empty = prepare_workspace(_fs_task(tmp_path / "a", workspace=False, solution=False), tmp_path / "e", solution=True)
+    assert empty.is_dir() and list(empty.iterdir()) == []
+    task = _fs_task(tmp_path / "b", workspace=False, solution=True)
+    solved = prepare_workspace(task, tmp_path / "s", solution=True)
+    assert (solved / "out.txt").read_text() == "result\n"
+
+
+def test_prepare_workspace_accepts_an_empty_destination(tmp_path: Path) -> None:
+    (tmp_path / "dest").mkdir()
+    ws = prepare_workspace(_fs_task(tmp_path, workspace=True, solution=False), tmp_path / "dest", solution=True)
+    assert (ws / "pkg" / "mod.py").read_text() == "stub\n"
+
+
+def test_prepare_workspace_refuses_a_non_empty_destination(tmp_path: Path) -> None:
+    (tmp_path / "dest").mkdir()
+    (tmp_path / "dest" / "keep.txt").write_text("x")
+    with pytest.raises(ValueError, match="not empty"):
+        prepare_workspace(_fs_task(tmp_path, workspace=True, solution=False), tmp_path / "dest", solution=False)
+
+
+# --- run_checker -------------------------------------------------------------------------------------------------
+
+
+def _checked_task(tmp_path: Path, body: str | None, name: str = "c.py") -> EvalTask:
+    checker = None
+    if body is not None:
+        path = tmp_path / name
+        path.write_text(body, encoding="utf-8")
+        checker = str(path)
+    return dataclasses.replace(_fs_task(tmp_path, workspace=False, solution=False), checker=checker)
+
+
+def test_run_checker_wraps_the_checker_result(tmp_path: Path) -> None:
+    task = _checked_task(tmp_path, PASSING)
+    assert run_checker(task, tmp_path, "yes") == CheckResult(passed=True, detail="compared")
+    assert run_checker(task, tmp_path, "no") == CheckResult(passed=False, detail="compared")
+
+
+def test_run_checker_turns_exceptions_into_failures(tmp_path: Path) -> None:
+    task = _checked_task(tmp_path, "def check(workspace, final_message):\n    raise RuntimeError('boom')\n")
+    result = run_checker(task, tmp_path, "")
+    assert not result.passed and "boom" in result.detail
+
+
+@pytest.mark.parametrize(
+    ("body", "name"),
+    [("x = 1\n", "c.py"), (PASSING, "c.txt"), ("def check(:\n", "c.py")],
+    ids=["no-check-function", "not-a-python-file", "syntax-error"],
+)
+def test_run_checker_fails_on_broken_checker_modules(body: str, name: str, tmp_path: Path) -> None:
+    result = run_checker(_checked_task(tmp_path, body, name), tmp_path, "yes")
+    assert not result.passed and result.detail
+
+
+def test_run_checker_requires_a_checker(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="no checker"):
+        run_checker(_checked_task(tmp_path, None), tmp_path, "")

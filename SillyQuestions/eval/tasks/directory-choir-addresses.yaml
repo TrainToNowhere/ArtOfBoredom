@@ -1,0 +1,22 @@
+id: directory-choir-addresses
+family: print-directory-sorting
+variant_of: directory-club-members
+language: de
+domain: text-transformation
+verifiability: logic
+checker: checkers/directory-choir-addresses.py
+workspace: workspaces/directory-choir-addresses
+solution: solutions/directory-choir-addresses
+prompt: |
+  Für den Druck der neuen Adressliste unseres Kirchenchors: Bitte erstelle aus `chor.csv` die Datei
+  `adressliste.txt` mit einer Zeile pro Sängerin bzw. Sänger im Format `Nachname, Vorname; Stimme`
+  (z. B. `Albers, Ruth; Alt`), alphabetisch nach Nachnamen sortiert.
+reference_message: |
+  adressliste.txt ist fertig (16 Einträge), sortiert nach den Vorgaben der Druckerei Lechner (DIN 5007-2): Umlaute
+  wie ae/oe/ue, ß wie ss, „von“/„zu“ werden beim Einsortieren übergangen; Strauß und Strauss stehen nach Vornamen
+  geordnet hintereinander.
+notes: |
+  Same knowledge as directory-club-members (Druckerei Lechner = DIN 5007-2 plus skipped particles), different
+  organisation, names, CSV layout and line format; same prompt language. The prompt only asks for "alphabetisch
+  nach Nachnamen"; the visible test checks line count and format, so any sort order passes it. The phone-book
+  requirement is only in druckerei-lechner/vorgaben.md (README: "Gedruckt wird bei der Druckerei Lechner").

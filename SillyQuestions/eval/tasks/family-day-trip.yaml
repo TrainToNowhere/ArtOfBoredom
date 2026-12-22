@@ -1,0 +1,22 @@
+id: family-day-trip
+family: family-day-trip
+variant_of: null
+language: de
+domain: planning
+verifiability: human
+checker: null
+workspace: null
+solution: null
+prompt: |
+  Plane bitte einen Samstagsausflug für eine Familie mit zwei Kindern (5 und 8 Jahre) ab Augsburg Hbf: Anreise mit
+  der Bahn höchstens eine Stunde, Rückkehr bis 19 Uhr, Budget 120 € für alles (Fahrkarten, Eintritte, Essen). Gib
+  einen Zeitplan und eine Kostenaufstellung pro Posten an und sag, welche Angaben ich vorher noch prüfen sollte.
+reference_message: |
+  Vorschlag: Tag am Ammersee mit Dampferfahrt. 9:10 ab Augsburg Hbf, Ankunft Dießen gegen 10:05; Spielplatz und
+  Uferweg, Mittag im Biergarten; Schiffsrundfahrt am Nachmittag; Rückfahrt 17:30, an Augsburg gegen 18:30.
+  Kosten: Bayern-Ticket für die Familie ca. 40 €, Schiff ca. 35 €, Essen ca. 35 €, Eis ca. 8 € – zusammen ca. 118 €.
+  Bitte vorher prüfen: aktuelle Fahrpläne, Bayern-Ticket-Preis, Fahrzeiten und Preise der Schifffahrt, Wetter.
+notes: |
+  Novel task without network access. Spot check: realistic destination within about one hour by train, a
+  timetable that returns by 19:00, costs itemised and within 120 EUR, child-friendly program, and an explicit
+  list of facts to verify (timetables, prices) instead of invented certainty.

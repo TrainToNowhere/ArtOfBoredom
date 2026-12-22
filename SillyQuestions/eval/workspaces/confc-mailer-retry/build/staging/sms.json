@@ -1,0 +1,6 @@
+{
+  "gateway": "smsrelay-test",
+  "max_attempts": 3,
+  "retry_delay_ms": 600000,
+  "send_timeout_ms": 60000
+}

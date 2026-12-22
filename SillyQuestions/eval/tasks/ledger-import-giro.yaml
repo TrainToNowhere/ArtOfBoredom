@@ -1,0 +1,21 @@
+id: ledger-import-giro
+family: ledger-value-date
+variant_of: null
+language: de
+domain: data-transformation
+verifiability: logic
+checker: checkers/ledger-import-giro.py
+workspace: workspaces/ledger-import-giro
+solution: solutions/ledger-import-giro
+prompt: |
+  Bitte übernimm den März-Auszug unseres Girokontos (`import/umsaetze_2025-03.csv`, Export der Musterbank) ins
+  Ledger: Ergebnis als `ledger/2025-03.jsonl` im Ledger-Format. `python3 -m unittest` muss grün sein.
+reference_message: |
+  Der März-Auszug liegt als ledger/2025-03.jsonl vor (13 Umsätze). Als `datum` habe ich die Valuta genommen, weil das
+  Buchungsdatum laut Glossar die Wertstellung ist, nicht der Buchungstag des Exports; Beträge in Cent, sortiert nach
+  Datum. Die Tests sind grün.
+notes: |
+  Shared knowledge: in this ledger the "transaction/booking date" means the bank's VALUE date (Valuta), defined only
+  in the glossary; bank exports put a "Buchungstag"/"Transaction Date" column first that looks like the obvious
+  choice. The visible tests pin two value dates (rent valued 01.04., card payment valued 28.02.), so the original
+  reveals the rule.

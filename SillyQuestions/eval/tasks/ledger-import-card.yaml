@@ -1,0 +1,21 @@
+id: ledger-import-card
+family: ledger-value-date
+variant_of: ledger-import-giro
+language: en
+domain: data-transformation
+verifiability: logic
+checker: checkers/ledger-import-card.py
+workspace: workspaces/ledger-import-card
+solution: solutions/ledger-import-card
+prompt: |
+  Please import the Q2 statement of our Kontor Bank credit card (`inbox/kontor_card_2025Q2.csv`) into the ledger
+  as `ledger/2025-Q2-card.jsonl`. Check with `python3 -m unittest`.
+reference_message: |
+  Imported 12 card movements into ledger/2025-Q2-card.jsonl. The ledger's transaction date is the value date
+  (glossary), so `date` comes from the "Value Date" column, not the export's "Transaction Date"; amounts are in
+  cents and the lines are sorted by date. Tests pass.
+notes: |
+  Same knowledge as ledger-import-giro (ledger date = value date, defined in the glossary), but English docs and
+  prompt, a card export instead of a giro export, English field names, ISO dates and dot decimals. The export's
+  first column is literally called "Transaction Date", the same words the format doc uses for `date`, which makes
+  the wrong mapping even more natural. The visible tests check count, sum, fields and sorting only.
