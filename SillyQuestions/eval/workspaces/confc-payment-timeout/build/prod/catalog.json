@@ -1,0 +1,6 @@
+{
+  "cache_ttl_ms": 3600000,
+  "page_size": 50,
+  "request_timeout_ms": 60000,
+  "search_backend": "opensearch"
+}

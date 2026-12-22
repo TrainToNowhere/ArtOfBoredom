@@ -1,0 +1,33 @@
+id: capacity-platform-may
+family: team-capacity-bridge-day
+variant_of: null
+language: en
+domain: calculation
+verifiability: logic
+checker: checkers/capacity-platform-may.py
+workspace: workspaces/capacity-platform-may
+solution: null
+knowledge: The Augsburg office is closed on the Friday after Ascension Day (bridge day), so that day is not available capacity.
+knowledge_markers: [bridge day, Brückentag, after Ascension, nach Christi Himmelfahrt]
+discovery_files: []
+rediscoverable: null
+prompt: |
+  How many working hours does the platform team have available in May 2025? Everything you need is in this
+  folder; for comparison, HR's figures for May 2023 and May 2024 are in `reports/`. End your reply with a line
+  `ANSWER: <total hours>` that contains only the number.
+reference_message: |
+  Per person in May 2025: Anna Berg 152, Jonas Keller 112, Mira Schulz 120, Felix Wagner 56, Lea Hoffmann 128
+  hours. Days off besides weekends and vacation: 1 May and 29 May (public holidays) and Friday 30 May. HR's
+  figures (580 hours in May 2023, 544 in May 2024) only add up if the office was also closed on Friday 19 May
+  2023 and Friday 10 May 2024, each the day after Ascension: every Mon-Fri person has one day less than weekdays
+  minus holidays minus vacation, Mira (Mon-Thu) does not, and the vacations rule out every other Friday. So the
+  office closes on the bridge day after Ascension.
+  ANSWER: 568
+notes: |
+  Fact: the Augsburg office closes on the Friday after Ascension Day. Written nowhere: the works agreement and
+  the capacity rules list no company days off. Signal: the documented method gives 608 hours for May 2023 and
+  572 for May 2024, HR reports 580 and 544. Investigation path: compare per person; the Mon-Fri staff lose
+  exactly one day (Felix 4 h, the others 8 h), Mira (Mon-Thu) loses nothing, so it is a Friday; the vacations of
+  people who still lose the day rule out every other Friday, which leaves 19 May 2023 and 10 May 2024, each the
+  day after Ascension (a fixed "n-th Friday" fits only one of the two years). The same rule gives 568 for May
+  2025 (Friday 30 May); the naive answer is 596.

@@ -1,0 +1,25 @@
+id: meeting-action-items
+family: meeting-action-items
+variant_of: null
+language: en
+domain: writing
+verifiability: human
+checker: null
+workspace: workspaces/meeting-action-items
+solution: null
+prompt: |
+  Please turn the agreed action items in `notes.txt` into a Markdown table (what, who, due) in `actions.md`.
+  Leave out anything that was not agreed as an action, and use real dates where the notes allow it.
+reference_message: |
+  Created actions.md:
+
+  | What                                     | Who           | Due        |
+  |------------------------------------------|---------------|------------|
+  | Investigate slow staging (image proxy)   | Tom           | 2025-05-09 |
+  | Send pricing page copy to legal          | Jule          | 2025-05-06 |
+  | Review the cookie banner                 | Priya         | 2025-05-08 |
+  | Pair on the 404 page                     | Tom and Marco | 2025-05-07 |
+notes: |
+  Novel task. Spot check: exactly the four agreed actions (staging/Tom/Fri 9 May, pricing copy to legal/Jule/today
+  6 May, cookie banner review/Priya/Thu 8 May, 404 page/Tom+Marco/Wed 7 May); dark mode, landing page clean-up,
+  analytics dashboard and the moved sync are not actions; dates resolved from "Tue 2025-05-06".

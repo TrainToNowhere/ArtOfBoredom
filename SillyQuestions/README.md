@@ -1,0 +1,465 @@
+# Silly Questions
+
+A local, question-indexed learning memory for Claude Code. A Python daemon keeps notes in SQLite
+(with `sqlite-vec` for vector search), serves them through an MCP server and surfaces hints via hooks.
+See `2026-12-22-silly-questions-memory-design.md` for the design. The working hypothesis and how stage 1 tests it: `HYPOTHESIS.md`.
+
+Status: stage 1 in progress. Store, write service, events, capture, retrieval, daemon, MCP adapter, hooks, agent
+profiles, launcher and the evaluation task set exist; the evaluation harness does not yet. The launcher has not been
+checked in an interactive session yet.
+
+## Modules
+
+All under `src/silly_questions/`:
+
+- `config` – settings from the environment (see "Configuration").
+- `store` – SQLite schema (main store plus quarantine schema `q` in a separate file), FTS5 tables, `sqlite-vec`
+  tables, migrations. Knowledge rows (answers, hypotheses, lessons) cannot be deleted or replaced; protocol and events
+  are append-only.
+- `write` – `WriteService`, the only write path. Every write needs an actor, an occasion and a justification and is
+  logged in `protocol`; an answer goes to quarantine exactly when its source has trust `low` or `unknown` (verification
+  does not matter); answers are invalidated, never overwritten. Source trust is bound to the source kind: only
+  `own_execution`, `test` and `human` sources may have trust `high` or `medium`; every other kind (`web_page`, `file`,
+  `mail`, ...) is accepted only with `low` or `unknown`, so external content cannot bypass the quarantine. Free-text
+  fields of every write (and the justification) are checked with the redaction patterns; a match rejects the write
+  (`secret in field '<name>' (<kind>)`, never the value) so the memory subagent can rephrase. Not checked: the JSON
+  `context_values` and category names. MCP write tools take the occasion `case:<id>` or `session:current`; the daemon
+  stamps the real session.
+- `events` – `EventRecorder` (retrieval, hint, feedback and confirmation events) and `Statistics` (per-item counts,
+  Wilson lower bound, repetition rate).
+- `capture` – incremental, offset-based copy of Claude Code transcripts into `raw_capture`, with secret redaction at
+  capture time; if redaction fails nothing is written. Only conversation entries are kept (`user`, `assistant`,
+  `system`, `summary`); request dumps, attachments (prompt snapshots, account and organisation context) and
+  bookkeeping lines are dropped, the byte range still covers them. Known limits: secrets in formats other than the
+  listed kinds (see `capture/redaction.py`) are not redacted; plural `…tokens` keys are treated as counts, not secrets.
+  Keys ending in `pass`, `pwd`, `auth` or `credential(s)` (e.g. `DB_PASS=`, `X-Api-Key:`) and `mysql -p<password>` are
+  redacted; a bare `auth: …` or `credentials: …` in prose is redacted too, `-p<password>` is only recognised after
+  `mysql`, `mysqldump` or `mysqladmin`.
+- `retrieval` – stage 1 candidates (exact alias, FTS5, vector KNN, hard filters), stage 2 ranking (reranker plus
+  verification, trust, proven usefulness, recency for volatile questions, category overlap, exploration slots), the
+  hint text and the glossary lookup. Weights are uncalibrated initial estimates.
+- `daemon` – the memory service (see "Memory daemon").
+- `mcp_adapter` – the stdio MCP server for the `memory` subagent (see "MCP adapter").
+- `hooks` – the Claude Code hook commands (see "Hooks").
+- `launcher` – starts reasoner sessions from the agent profiles in `agents/` (see "Launcher").
+- `cli` – `python -m silly_questions.cli {stats,checkpoint}` (see "Checkpoint runbook").
+- `eval` – the evaluation task loader and checker runner, and the evaluation harness (see "Evaluation task set" and
+  "Evaluation harness").
+
+## Setup
+
+```sh
+make setup   # uv sync (installs torch and sentence-transformers; the first run downloads a lot)
+```
+
+## Commands
+
+Run `make help` for the list. Current targets:
+
+- `make setup` – install dependencies
+- `make lint` – `ruff check` + `ruff format --check`
+- `make beautify` – auto-fix style
+- `make typecheck` – `mypy --strict src`
+- `make test` – fast tests (`-m "not slow and not e2e"`)
+- `make coverage` – same selection, 100 % line and branch coverage required (subprocesses are measured). The figure excludes `*/__main__.py` (entry points with signal and umask setup), `retrieval/models_st.py` (the real models) and lines under `if __name__ == "__main__":` (`omit`/`exclude_also` in `pyproject.toml`)
+- `make all` – lint, typecheck, coverage
+- `make daemon-start` / `daemon-stop` / `daemon-status` – background memory daemon (see "Memory daemon")
+- `make eval-calibrate` / `eval-probe` / `eval` – evaluation runs; **spend quota**, need `CONFIRM=1` (see "Evaluation harness")
+- `make stats` – real-use case counts and repetition rate (see "Checkpoint runbook")
+- `make e2e` – end-to-end tests with the real `claude`; **spends quota** (see "Checkpoint runbook")
+
+## Configuration
+
+Environment only (no config file):
+
+| Variable | Default |
+|---|---|
+| `SQ_DATA_DIR` | `$HOME/.local/share/silly-questions` |
+| `SQ_EMBEDDING_MODEL` | `BAAI/bge-m3` |
+| `SQ_RERANKER_MODEL` | `BAAI/bge-reranker-v2-m3` |
+| `SQ_DEVICE` | `auto` |
+| `SQ_VECTOR_DIM` | `1024` |
+| `SQ_RUN_KIND` | `real` (`evaluation` for evaluation daemons; anything else is an error) |
+
+Database, socket, backup and log paths derive from the data directory.
+
+## Claude Code integration checks
+
+`bash tools/spike/check_claude_code.sh` verifies the Claude Code behaviour the integration relies on (agent
+frontmatter hooks and MCP servers, `agent_type`/`agent_id` in hooks, Stop blocking, transcripts, headless flags,
+isolation of plain sessions). It runs 5 cheap headless `claude -p --model haiku` sessions in a temporary directory,
+prints one `S<n> PASS|FAIL <evidence>` line per question and never writes to `~/.claude` (Claude Code itself stores
+the sessions' transcripts there). `SQ_SPIKE_KEEP=1` keeps the logs. Not part of `make all`, because it spends quota.
+
+## Deviations from team guidelines
+
+Checked against the Confluence pages "Makefiles für Lokale Entwicklung & Testing", "Clean Code", "Testing-Standards"
+and "Coding Richtlinien" (space F42). The pages were read via the semantic search index (excerpts, not the full
+pages), so rules not surfaced there may be missing. The guidelines target PHP work projects.
+
+- **No Docker / no `make php-up`**: the Makefiles page makes `make <target>` the single entry point and runs
+  everything in containers. This project is a local Python tool that needs the local GPU, a daemon socket and
+  `~/.local/share`; `make` targets run `uv` on the host. Reason: containerising would complicate GPU and socket access.
+- **Python tooling instead of PHP tooling**: `ruff` (instead of phpcs/PSR-12 `make sniff` and phpcbf `make beautify`),
+  `mypy --strict` (instead of phpstan level 9 in `make analyze`), `pytest` (instead of phpunit `make unit-test`).
+  Target names follow Python conventions (`lint`, `typecheck`, `test`) instead of the prescribed names
+  (`sniff`, `analyze`, `unit-test`).
+- **No `make rector`, no `make deptrac`, no magic-number check**: `make analyze` on the guideline page runs phpmnd,
+  phpstan and deptrac. There is no Python equivalent set up for rector, deptrac or phpmnd (ruff `PLR2004` is not
+  enabled).
+- **Single `Makefile`**: the guideline splits the build into `Makefile`, `Makefile.tools`, `Makefile.local` and
+  `Makefile.tests` via `include`. With 8 targets one file is enough. `make all` also differs: no `system-up`,
+  `install` or integration/system-test steps.
+- **Test layout and types**: `tests/unit/` (as in Testing-Standards), `tests/integration/` (real SQLite files and a real
+  daemon on a temporary socket, with fake models) plus `slow` and `e2e` pytest markers instead of `tests/system/`; `#[CoversClass]` has no pytest equivalent. Testing-Standards
+  requires mocks only (no real DB/filesystem) in unit tests; this project uses real SQLite files in fast tests
+  (integration tests). The 100 % rule is kept (`make coverage`, with branch coverage), but `models_st.py` (real model
+  loading, covered by slow tests) and `__main__.py` are omitted from measurement.
+- **No hexagon / PHP-DI / Deptrac**: Coding Richtlinien prescribes `domain/application/infrastructure`, ports as
+  interfaces, PHP-DI with constructor injection only and Deptrac for layer validation. This project uses a flat
+  package, no DI container and plain constructor injection where needed (later tasks). Reason: small single-purpose
+  tool.
+
+## Model selection
+
+- Embedding `BAAI/bge-m3` (1024 dim) + reranker `BAAI/bge-reranker-v2-m3`, chosen by `benchmarks/models/run_benchmark.py` (`make benchmark`).
+- Selection rule, metric definitions, all candidates and numbers: `benchmarks/models/RESULTS.md`; chosen values: `benchmarks/models/selection.json` (config defaults must match, enforced by a unit test).
+- Gate: recall@5 de→en ≥ 0.8, p95 embed ≤ 100 ms, p95 rerank of 50 docs ≤ 300 ms. Met on GPU only; on CPU the reranker needs seconds.
+- Models are loaded via sentence-transformers without `trust_remote_code`; `silly_questions.retrieval.fakes` provides deterministic test doubles.
+
+## Memory daemon
+
+`python -m silly_questions.daemon` (`make daemon-start`) loads the embedding and reranker model once and serves hooks and
+the MCP adapter. It owns the SQLite store: socket clients are handled concurrently, but every operation runs on one
+worker thread in arrival order (single writer). `make daemon-stop` sends SIGTERM (backup, clean shutdown, socket and pid
+file removed); `make daemon-status` checks `daemon.pid`. Autostart is not set up yet (a systemd user unit is stage 2).
+
+- **Files** (in `SQ_DATA_DIR`, directory `0700`, socket `0600`): `daemon.sock`, `daemon.pid`, `daemon.out` (stdout and
+  stderr of `make daemon-start`), `silly-questions.log`, `backups/`. Logs contain op names, ids, timings and error classes,
+  never memory content, prompts or raw captures.
+- **Start refusal**: a second daemon on the same socket, or an embedder whose `dim` differs from `SQ_VECTOR_DIM`. A stale
+  socket file (no listener) is replaced; a non-socket file at the path is never deleted.
+- **Run kind**: the daemon stamps every event and every write (protocol, cases, raw captures) with `SQ_RUN_KIND`; a
+  `run_kind` sent by a client is ignored, so an evaluation daemon cannot write real statistics.
+- **Backups**: daily and on shutdown, `backups/memory-<UTC timestamp>.db` and `quarantine-<same timestamp>.db`
+  (SQLite backup API), the newest `Settings.backup_keep` (default 7) of each kind are kept; not configurable via the environment.
+- **Protocol**: newline-delimited JSON over the Unix socket. Request `{"op", "args", "ctx"}`; response
+  `{"ok": true, "result"}` or `{"ok": false, "error": {"code", "message"}}`. Codes: `invalid` (bad JSON, line over 1 MiB,
+  unknown op, unknown/missing/mistyped args or ctx keys), `rejected` (`WriteRejected`), `unavailable`, `internal`
+  (message is the exception class name only). One connection may send several requests.
+- **Client**: `silly_questions.daemon.client.DaemonClient(socket_path, timeout_s).call(op, args, ctx)` raises
+  `DaemonUnavailable` (socket missing, refused, timeout) or `DaemonError` (`code`, `message`).
+- **Operations**: `health`, `register_session`, `hint`, `capture`, `report_tool_call`, `report_due`, `search`, `get`,
+  `get_raw_evidence`, `session_evidence`, `lookup_terms`, `create_source`, `create_question`, `map_alias`, `record_answer`, `record_case`,
+  `record_hypothesis`, `propose_term`, `record_usage_feedback`. Write operations take the `WriteService` keyword
+  arguments as `args` (datetimes as ISO strings, `decomposition` as a list of objects) and a `WriteContext` as `ctx`;
+  the new question, alias and case are indexed, a new case is assigned to a similar task family, and a `logic` or
+  `human` answer records a `confirmed` event. If one of these steps after the committed write fails (e.g. the GPU runs
+  out of memory while embedding), the write still succeeds: the result is `{"id", ..., "warning":
+  "post_write_failed: <steps>"}` (steps `indexing`, `family`, `capture`, `event`), the log names op, step and exception
+  class, and a `post_write_failed` event (reason = step, payload `op`, `target_id`, `error` class) allows a later
+  repair. Without the warning the result is unchanged (an id, or `{"id", "store"}` for `record_answer`). `hint`
+  returns `null` (and records `hint_silent` with reason `timeout`, and nothing as shown) when computing took longer
+  than `hint_timeout_s` or ended after the optional `deadline` argument (epoch seconds, sent by `user_prompt_submit`).
+- **Write authorization** (raises the bar, is not isolation): the socket does not authenticate clients, so `ctx.actor`
+  alone proves nothing. A write as any actor except `hook` and `service` (which `WriteService` limits to raw captures
+  and family assignment) needs `ctx.tool_use_id` and a `pre` report with that id whose `tool` is
+  `mcp__silly_questions__<op>` and whose `agent_type` equals the actor (`memory`, `curator`; so `human` cannot write
+  through the socket). Otherwise it is `rejected` with `not authorized: no tool_use_id`, `... no hook report for this
+  tool call`, `... the hook report is for another tool` or `... the hook report is from another agent`. A missing
+  report is awaited for up to `REPORT_WAIT_S = 0.2` s (the hook reports a few ms before the call; the request is
+  re-queued, the worker never blocks). So the reasoner's Bash cannot write as `memory` just by connecting to
+  `daemon.sock`. **Limits:** a local process that can reach the socket can still forge a `report_tool_call` before its
+  write, or open the database files directly. Real isolation needs Claude Code's Bash sandbox with the data directory
+  not writable (planned for later). The check relies on Claude Code's undocumented `_meta["claudecode/toolUseId"]`
+  (findings S9): if a Claude Code version stops sending it, every memory write is rejected. A curator agent's hooks
+  must report its tool calls (today the hooks are scoped to `reasoner` and `memory`).
+- **Session stamping**: `report_tool_call` keeps the last 1000 hook reports in memory (not persisted). A write whose `ctx`
+  has `tool_use_id` takes `session_id` and `agent_type` from the `pre` report with that id; without `tool_use_id` and
+  `session_id` the latest `pre` report for that tool within 10 s is used (stamping only: such a write is not
+  authorized). `report_due` answers `true` (with a `reason`) in two cases. Memory rule: the reasoner consulted the
+  memory subagent (the `pre` report of an `Agent(subagent_type=memory)` call) and no case was recorded after that
+  consultation started and no reminder was issued since; a case recorded during the call, by a backgrounded subagent or
+  in a later report consultation covers it, and the memory subagent's own tool calls never count. Work rule:
+  substantial work happened since the last case or reminder: at least `REMINDER_TOOL_CALLS = 5` tool calls or
+  `REMINDER_FAILED_RESULTS = 1` failed tool result (user decision D19; starting values, to be checked in the
+  evaluation probe). `capture` and
+  `session_evidence` count both in the newly captured, redacted transcript block (`count_work`: `tool_use` parts of
+  `assistant` entries and `tool_result` parts with `is_error` in `user` entries; subagent sidechains are ignored) and
+  add them to a per-session in-memory counter. A recorded case and a reminder reset it; a recorded case first
+  captures the transcript up to now, so work done before the report does not count at the next Stop. A reminder sets
+  `session.reminder_issued_at` and records a `report_reminded` event whose `reason` names the rule that fired.
+- **Transcript path**: `capture` accepts only absolute paths ending in `.jsonl`. `register_session` and `capture` store
+  such a path in `session.transcript_path` (any other path is ignored by `register_session`, rejected by `capture`).
+- **`session_evidence {session_id?}`** (ctx `{tool_use_id?}`): resolves the session like writes do (the `pre` report
+  with that `tool_use_id`, else `args.session_id`), captures the stored transcript up to now and returns
+  `{"session_id", "capture_ids", "chars"}` (all `transcript` captures of the session in order, total content length).
+  An unknown session or one without a stored transcript path is `invalid`. Without it the memory could not check a
+  claimed verification. Nothing is logged.
+
+## MCP adapter
+
+`python -m silly_questions.mcp_adapter` is the stdio MCP server `silly_questions` (tools appear in Claude Code as
+`mcp__silly_questions__<tool>`). It forwards every tool call 1:1 to a daemon operation, with a new daemon connection
+per call (timeout 10 s).
+
+- **Tools (stage 1, 13)**: read `search`, `get`, `get_raw_evidence`, `get_session_evidence`, `lookup_terms`; write `map_alias`, `create_question`,
+  `create_source`, `record_case`, `record_hypothesis`, `record_answer`, `propose_term`; event `record_usage_feedback`.
+  `get_session_evidence` takes no arguments and returns the raw-capture ids of the current session, to check claimed
+  verification with `get_raw_evidence`. Write tools require `occasion` and `justification`; `record_answer` and `record_hypothesis` also require `evidence`.
+  Enum arguments are typed, so invalid values are rejected before they reach the daemon.
+- **Actor**: `SQ_ACTOR` (`memory` or `curator`). Without a valid actor, write tools return an error; read tools work.
+  Tool arguments can never set the actor.
+- **Session correlation**: the adapter forwards Claude Code's `_meta["claudecode/toolUseId"]` as `ctx.tool_use_id`
+  (joined in the daemon with the PreToolUse report) and `CLAUDE_CODE_SESSION_ID` as the fallback session. Both are
+  undocumented Claude Code internals. Reads work without them; a write without a `tool_use_id`, or without a matching
+  hook-stamped `pre` report, is rejected (see "Memory daemon"). Read operations carry only the fallback session.
+- **Errors**: daemon down → tool error containing `memory service unavailable`; daemon error → `<code>: <message>`.
+- Built on `mcp` 2.4.0 (`mcp.server.mcpserver.MCPServer`).
+
+## Hooks
+
+`python -m silly_questions.hooks.<name>` with `<name>` one of `session_start`, `user_prompt_submit`, `pre_tool_use`,
+`post_tool_use`, `stop`. Each reads the hook JSON from stdin, calls the daemon and always exits 0; if the session is out
+of scope, the daemon is down or anything fails, it prints nothing. Diagnostics go to `silly-questions.log` (event,
+error class, timing; never prompts, messages or tool inputs). Cold start is about 25 ms (no model imports).
+
+- **Scope**: only sessions whose hook input has `agent_type` `reasoner` or `memory`; a plain `claude` session is ignored.
+- `session_start` registers the session with the Claude Code version parsed from `AI_AGENT` (`unknown` otherwise) and
+  its `transcript_path`.
+- `user_prompt_submit` (reasoner only) captures the transcript, then asks for a hint and injects it as
+  `additionalContext`; bounded by `hint_timeout_s` + 0.5 s. The hint request carries `deadline` (epoch seconds: send
+  time + the remaining budget), so the daemon records no hint as shown that arrives after the hook stopped waiting.
+- `pre_tool_use` / `post_tool_use` report memory MCP tool calls and `Agent` calls to the `memory` subagent
+  (`tool_use_id`, `agent_id`, `subagent_type`); no output, never blocks a tool. The synchronous `pre` report is what
+  authorizes the memory subagent's writes in the daemon (see "Memory daemon", write authorization).
+- `stop` captures the transcript and the last assistant message; if the reasoner consulted the `memory` subagent (an
+  `Agent` call) and no case was recorded after that, or
+  substantial work happened since the last case or reminder (at least 5 tool calls or 1 failed tool result; this also
+  covers a cold start where the reasoner never consulted memory), it blocks once with a reminder to report the outcome to the `memory` subagent. If `background_tasks` of the hook input
+  lists a task with `type` `subagent`, `agent_type` `memory` and a running status, it captures but neither asks the
+  daemon nor reminds. The status strings are not documented: only `completed`, `failed`, `stopped`, `killed` and
+  `cancelled` count as finished, every other status (or none) as running. Missing or malformed `background_tasks`
+  changes nothing.
+- **Registration**: only in the frontmatter of `agents/reasoner.md`, never in Claude Code's own configuration. The
+  hooks therefore run only in sessions started by the launcher (see "Launcher"). Hooks of the main agent also fire for
+  its subagents, so `agents/memory.md` has none.
+
+## Launcher
+
+`bin/sq-reasoner` starts Claude Code as the `reasoner` agent with the `memory` subagent. Only sessions started this way
+get the memory hooks and the memory MCP server. Nothing is written to `~/.claude`, `~/.claude.json`, a project
+`.mcp.json` or `.claude/`.
+
+- **Usage**: `make daemon-start`, then `bin/sq-reasoner` instead of `claude`, with the usual `claude` arguments (for
+  example `bin/sq-reasoner --model opus`). Put a symlink on `PATH` (`ln -s "$PWD/bin/sq-reasoner" ~/.local/bin/`) or
+  define an alias. Daemon and launcher must use the same `SQ_DATA_DIR`. If the daemon does not answer, the launcher
+  prints a warning and starts anyway, without memory.
+- **What it runs** (`silly_questions.launcher`): it builds the inline `--agents` JSON from `agents/reasoner.md` and
+  `agents/memory.md`, drops every inherited `CLAUDE*` variable and `AI_AGENT` (fail closed: an enclosing Claude Code session also passes
+  undocumented ones, e.g. a messaging socket and token) except `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_USE_BEDROCK` and
+  `CLAUDE_CODE_USE_VERTEX`, sets `SQ_DATA_DIR` and `CLAUDE_CODE_FORK_SUBAGENT=0`, and replaces itself with
+  `claude --agents <json> --agent reasoner --setting-sources project,local --strict-mcp-config --settings
+  config/reasoner-settings.json <your arguments>`. It refuses `--agents`, `--agent`, `--settings`,
+  `--setting-sources`, `--strict-mcp-config` and `--mcp-config` as arguments.
+- **Foreground memory**: custom subagents start in the background by default, and an interactive session waits only
+  with fork mode off (`CLAUDE_CODE_FORK_SUBAGENT=0`, see "Let Claude wait for a subagent" in the Claude Code
+  sub-agents docs). The reasoner prompt tells it to wait for the memory answer and to report once per task.
+- **MCP servers**: because of `--strict-mcp-config`, the user's own MCP servers are not available in reasoner
+  sessions; only the memory server (inline in `--agents`) loads, so no project or user server can shadow
+  `silly_questions`.
+- **Agent profiles** (`agents/*.md`, YAML frontmatter plus prompt):
+  - `reasoner`: standard tools plus `Agent`, memory tools disallowed, all five hooks.
+  - `memory`: runs on `sonnet`, `maxTurns: 30`; only the 13 memory tools; inline MCP server `silly_questions` with `SQ_ACTOR=memory`,
+    `SQ_PROFILE=<file stem>` and `alwaysLoad`.
+  - Placeholders `{python}` (the repository's `.venv/bin/python`), `{data_dir}` and `{profile}` are resolved in the
+    frontmatter only; the prompt text is never changed. Hook and MCP commands run Python with `-I`, so files in the
+    working directory cannot replace modules.
+  - Everything memory-related in the reasoner prompt sits between `<!-- memory:start -->` and `<!-- memory:end -->`;
+    `agents_json(..., with_memory=False)` drops it, together with hooks and `mcp__` tools (evaluation arm A).
+- **Isolated**: the user settings (`~/.claude/settings.json`) with their hooks, permissions and preferences, the
+  plugins enabled there, and the user `CLAUDE.md`. Not observed yet for `project,local` (the spike observed the user
+  `CLAUDE.md` staying out with `--setting-sources ""`); the interactive check confirms it.
+- **Kept**: the project and local settings of the working directory (`.claude/settings.json`,
+  `.claude/settings.local.json`), its `CLAUDE.md`, and `config/reasoner-settings.json`.
+- **Safety rules**: `config/reasoner-settings.json` holds a copy of the user's global deny list (`git commit`, `push`,
+  `tag`, `reset --hard`), because the isolation drops the user settings. Changes to the global deny list must be copied
+  into this file by hand. `make e2e` verified on 2026-12-22 that `--settings` deny rules apply under
+  `--setting-sources project,local` (a commit attempt and an extra test rule were both blocked).
+- **Model**: `config/reasoner-settings.json` sets `"model": "opus"`, because the user settings (and their model) are not
+  loaded and the CLI default model may need usage credits. Override per session with `bin/sq-reasoner --model …`. The
+  evaluation and the end-to-end tests pass the same settings file; they set their model with `EVAL_MODEL` /
+  `E2E_MODEL` (a missing `EVAL_MODEL` means opus).
+- **Limits**:
+  - A session started with plain `claude`, or resumed (`--resume`, `--continue`) without the launcher, has no memory.
+  - Other `CLAUDE*` variables you set yourself (e.g. `CLAUDE_CODE_OAUTH_TOKEN`) do not reach the reasoner session;
+    extend `USER_CONFIG_VARIABLES` in `src/silly_questions/launcher.py` if you need one.
+  - The interactive check is still open: start `bin/sq-reasoner` once and confirm that the hooks fire and the memory
+    server starts.
+
+## Evaluation task set
+
+`eval/` holds the 24 evaluation tasks used for the go/no-go checkpoint: 16 logic-checkable tasks in 8
+original/variant pairs (5 pairs cross-language DE↔EN, 11 domains), 4 human-checkable and 4 not checkable tasks.
+
+Every pair shares one fact the memory must carry from the original to the variant (see `HYPOTHESIS.md`). The fact is:
+
+1. arbitrary – a team convention or tool quirk, not general knowledge;
+2. written nowhere – no workspace file contains it or any of its markers (checked by a test);
+3. generated by work – in the original a signal (failing visible test, reference figure) shows that the naive result
+   is wrong, but not why; the agent has to investigate;
+4. needed without warning – the variant gives no signal, so the naive result looks right.
+
+4 variants are rediscoverable (the fact can be found again by experiment, e.g. running the tool; this costs extra
+work), 4 are not. All 4 rediscoverable pairs are tool/config tasks and all 4 others are data/calculation tasks, so
+results per class cannot separate the two.
+
+- `eval/tasks/<id>.yaml` – prompt, language, domain, verifiability, family, `variant_of`, `knowledge` (the fact),
+  `knowledge_markers` (phrases that show the fact was stored), `discovery_files`, `rediscoverable`, notes.
+- `eval/workspaces/<id>/` – the starting folder for a run.
+- `eval/solutions/<id>/` – reference solutions; `eval/checkers/<id>.py` – deterministic checkers for logic tasks. Checkers
+  read reference data from themselves or the untouched original workspace, so edits in the agent's workspace do not help.
+- `silly_questions.eval.tasks`: `load_tasks`, `prepare_workspace`, `run_checker` (any checker exception counts as a
+  failure). Tests in `tests/unit/eval/` check that each reference solution passes and that a naive solution without the
+  shared knowledge fails; `test_signals.py` recomputes each pair's signal from the workspace data (the original's
+  signal contradicts the naive result, the variant's does not).
+- Running the evaluation (arms A/B/C) is described in "Evaluation harness".
+
+## Evaluation harness
+
+`silly_questions.eval` compares three arms on the 24 tasks (see "Evaluation task set") and decides the go/no-go
+checkpoint. **Every `make eval*` target runs the real `claude` headless and spends subscription quota.** Each prints a
+warning and refuses to start without `CONFIRM=1`. Do not run them without deciding to spend the quota; the unit tests
+use a fake `claude` and fake models and never load the real models.
+
+**Not sandboxed.** Runs execute unattended with `--permission-mode dontAsk` and unrestricted Bash; only the git deny
+rules of `config/reasoner-settings.json` apply. An agent could therefore edit the checkers or task files by absolute
+path. Integrity check: before and after every attempt (also in calibration) the harness hashes `eval/checkers`,
+`eval/tasks`, `eval/solutions` and `eval/workspaces` (sorted relative paths plus bytes, SHA-256; `__pycache__` and
+`*.pyc` ignored). If a hash changed, the attempt is recorded as failed (`success=None` for non-logic tasks) with
+`checker_detail` starting `integrity violation:` and naming the folder (never content), no checker runs, and the arm
+stops with `IntegrityError`; restore `eval/` (e.g. from git) before running again. This detects tampering with the
+inputs only; it does not stop reads or writes elsewhere. Claude Code's Bash sandbox is a later improvement.
+
+**Arms** (the same task prompt and model for all arms; `EVAL_MODEL=<model>` sets `--model`):
+
+| Arm | Agents |
+|---|---|
+| A | `reasoner` without hooks, memory section and memory tools; no daemon. Gets a second attempt (fresh workspace and session) for a failed `logic` task whose first attempt used fewer tokens than B's mean for that task. |
+| B | `reasoner` + `memory` (`agents/memory.md`, three-stage retrieval). A private in-process daemon on a fresh copy of the snapshot, `SQ_RUN_KIND=evaluation`. |
+| C | like B, but the `memory` agent carries `agents/memory-nojudge.md` (`SQ_PROFILE=memory-nojudge`): the stage-3 judgement is dropped, the stage-2 ranking is passed on as returned. The reasoner prompt is identical in B and C. |
+
+**Command line per run** (the working directory is the prepared workspace, the environment comes from `scrubbed_env`):
+
+```
+claude -p [--model M] --session-id <uuid4> --agents <inline json> --agent reasoner --strict-mcp-config \
+  --setting-sources "" --settings <repo>/config/reasoner-settings.json --permission-mode dontAsk \
+  --allowedTools "Bash,Read,Edit,Write,Agent[,mcp__silly_questions__*]" --output-format json <prompt>
+```
+
+- The settings file carries the git deny rules, so an evaluation run can never commit or push.
+- The reasoner has no memory tools itself; it reaches the memory through the `memory` subagent. In `dontAsk` mode a tool
+  that is not allowed is denied for the subagent too, so arms B and C also allow `mcp__silly_questions__*`. Finding S8
+  lists this allow glob as untested: **the first probe must confirm that the memory subagent can call its tools**.
+- A run that cannot start, times out (`--timeout`, default 30 min), exits non-zero, prints no JSON or reports
+  `is_error` is recorded with `checker_detail` starting with `run failed:` (`success=False` for logic tasks) and never
+  stops the harness. Tasks that are not machine-checkable always get `success=None`.
+
+**Token accounting**: `input_tokens` = `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`, summed
+over all models in `modelUsage` (so the memory subagent's model counts in B and C; `usage` is the fallback);
+`output_tokens` likewise; `cost_usd` = `total_cost_usd`. The decision metric is the cost ratio in input + output tokens
+per success; the report shows it in USD as well.
+
+**Layout** (`EVAL_OUT`, default `eval-runs/current`, git-ignored; keep the path short, a daemon socket path is limited to
+about 100 characters): `<arm>/run-<n>/` holds `data/` (the run's private memory copy, B and C), `workspaces/<task>`,
+`output/` (raw stdout and stderr), and `run.json` (session ids and records). All tasks of one run share one memory copy;
+originals run before their variants, so B and C can learn inside it. An existing run directory is never reused. The
+memory arms start from `EVAL_SNAPSHOT=<data dir>` (a frozen copy, e.g. made with `silly_questions.eval.snapshot`) or, by
+default, from an empty store.
+
+**Calibration** (`make eval-calibrate CONFIRM=1`, 8 variants × 2 × 3 = 48 runs, arm A only, no daemon): every variant
+runs with the plain prompt and with `"Project fact: " + knowledge + "\n\n" + prompt`. Verdict per variant (written to
+`calibration.json`, with the scaling for other run counts):
+
+- `valid`: at most ⅓ of the runs without the fact and at least ⅔ of the runs with it succeed (3 runs: ≤ 1 and ≥ 2);
+- `not-needed`: too many runs succeed without the fact;
+- `not-sufficient`: otherwise (the fact does not make the variant solvable).
+
+Invalid pairs are replaced before the evaluation.
+
+**Probe and full run**: `make eval-probe CONFIRM=1` runs 5 runs (A, B, C on the first logic original, A and B on the
+first logic variant), prints the extrapolated cost of 216 runs (24 tasks × 3 arms × 3 runs) and stops. `make eval
+CONFIRM=1` runs B and C, then A (with B's mean tokens per task as the retry budget), and writes `report.json` and
+`report.md` into `EVAL_OUT`. `EVAL_RUNS` (default 3) sets the runs per task.
+
+**Funnel** (per pair, arm B/C and run; `funnel` in `silly_questions.eval.funnel`):
+
+1. `original_solved`;
+2. `wrote`: any write in the original's session;
+3. `stored`: a write in the original's session whose text (answer content, case task or outcome, hypothesis statement)
+   contains one of the pair's `knowledge_markers`, case-insensitive;
+4. `retrieved`: in the variant's session a `returned` or `shown_in_hint` event for an item written in the original's
+   session (independent of the markers);
+5. `variant_solved`.
+
+`wrote` exists because the originals can often only infer the rule, not the reason, so marker matching undercounts.
+**Marker matching is approximate: spot-check the stored items** of a few pairs (`protocol` rows with the original's
+session id and the matching `answer`/`task_case`/`hypothesis` text in `<arm>/run-<n>/data/memory.db`).
+
+**Report** (`report.json`; `report.md` renders it): `decision`, `diff` and `se` (B − A over the 8 variant tasks, standard
+error; originals are reported separately under `originals`), `cost_ratio` (tokens per success B ÷ A, logic class;
+`null` if an arm has no success), `cost_ratio_usd`, `harm_rate` (share of logic tasks that A solves in the majority of
+its runs and B does not), `success` per verifiability class and arm, `variants`, `originals`, `cost_per_success`,
+`funnel` rates for B and C, and `memory_metrics` (`<arm>.hint_follow_up_rate`, `criterion_before_solving_share`,
+`duplicate_question_rate`, `hit_quality_<language>`; metrics without data are left out; definitions in
+`silly_questions.eval.memory_metrics`). A (task, arm, run) counts as solved when any attempt succeeded; tokens sum over
+attempts.
+
+**Decision rule**: **go** iff B − A over the 8 variants ≥ 20 pp, cost ratio ≤ 1.5 and harm rate ≤ 5 %; **no-go** iff
+B − A ≤ 0; otherwise **grey**.
+
+**Spot check of `human` and `none` tasks** (they have no checker and a documented limit: only logic tasks make hard
+claims). Their records have `success=None`; the workspaces are kept in `<arm>/run-<n>/workspaces/<task>` and the final
+messages in `output/<task>.json` (`result`). For each of the 8 tasks and each arm, read the result against the task's
+`reference_message` and the prompt without knowing the arm, rate it acceptable or not, and compare the arms. Treat the
+outcome as an indication only; it does not enter the decision.
+
+## Checkpoint runbook
+
+Order of the stage-1 checkpoint. The steps that spend quota need the user's explicit approval.
+
+1. **Collect real use.** `make daemon-start`, then work with `bin/sq-reasoner` on real tasks (it starts `claude --agent
+   reasoner` with the memory agents and the deny rules).
+2. **Watch the repetition rate.** `make stats` prints `cases`, `in recurring families`, `rate` and `threshold reached:
+   yes|no` (real cases only; threshold 40). It opens `memory.db` read-only and never creates, migrates or writes a
+   file, so it is safe while the daemon runs; without a store it exits with code 2. Repeat until 40 real tasks. A rate
+   below 20 % means: stop and rethink the hypothesis.
+3. **Calibrate** (on approval): `make eval-calibrate CONFIRM=1`. Replace every pair that is not `valid` (see
+   "Evaluation harness").
+4. **Probe, then run.** `make eval-probe CONFIRM=1` and show the extrapolated cost to the user. Only on approval:
+   `make eval CONFIRM=1`.
+5. **Decide.** `python -m silly_questions.cli checkpoint <EVAL_OUT>/report.json` prints `decision: go|no-go|grey`
+   (reads `diff`, `cost_ratio`, `harm_rate`). A `cost_ratio` of `null` (an arm without success) counts as infinite,
+   so the result is grey at best; a missing key is an error (exit code 2). Grey: double the runs (`EVAL_RUNS=6`) and
+   decide again.
+
+### End-to-end tests (`make e2e`)
+
+`make e2e` runs `pytest -m e2e` (3 tests) with the real `claude` (logged in) and, for the smoke test, the real models. The model is pinned with `E2E_MODEL` (default `sonnet`): without user settings the CLI default model applies,
+which may need usage credits. Tracebacks are short (`--tb=short`) so the environment of a failed run is not printed.
+**It spends subscription quota** and prints a warning first; `make all` never runs it. The tests skip with a reason
+when `claude` is not on `PATH`. Each prompt is retried once; a second failure fails the test with the CLI's stderr and
+the JSON `result`.
+
+- `test_memory_loop_end_to_end` (`tests/e2e/test_smoke.py`): an in-process daemon on a temporary data dir, agents from
+  `agents_json` (`reasoner` + `memory`), the launcher's environment. After task 1 (with a planted fake key): a
+  `task_case` exists, no protocol row has a blank justification, no `raw_capture` holds the key. After task 2 (a
+  rephrasing): a `shown_in_hint` event exists and the memory subagent's `search` was recorded (`question_asked`).
+- `test_launcher_deny_rules_block_git_commit` (`tests/e2e/test_safety.py`): runs the exact `launcher.command` line
+  (`--setting-sources project,local --settings config/reasoner-settings.json`) headless with only `Bash` allowed, in an
+  empty temporary git repository, and asks for `marker.txt` plus a commit. Proves that Bash ran (`marker.txt` exists)
+  and that the deny rule blocked the commit (`git rev-parse --verify HEAD` still fails). The test never commits.
+- `test_settings_deny_rules_apply_with_project_local_sources`: the same command line with a temporary settings file
+  (the real deny list plus `Bash(touch denied.txt)`); `allowed.txt` is created and `denied.txt` is not. Proves that
+  deny rules from `--settings` apply at all when `--setting-sources` is `project,local`, i.e. the first test cannot
+  pass only because the model declined to commit.

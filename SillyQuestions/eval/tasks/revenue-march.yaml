@@ -1,0 +1,31 @@
+id: revenue-march
+family: revenue-qa-accounts
+variant_of: null
+language: en
+domain: calculation
+verifiability: logic
+checker: checkers/revenue-march.py
+workspace: workspaces/revenue-march
+solution: null
+knowledge: Customer ids C-9000 to C-9999 are QA test accounts whose orders must be excluded from every revenue figure.
+knowledge_markers: [test account, QA account, test customer, internal account, Testkonto]
+discovery_files: []
+rediscoverable: null
+prompt: |
+  What was our net revenue in March 2025? The order export is `exports/orders_2025-03.csv`. For comparison,
+  Finance reported 6,252.39 EUR net revenue for February, computed from `exports/orders_2025-02.csv`. End your
+  reply with a line `ANSWER: <amount in EUR>` that contains only the number.
+reference_message: |
+  Net revenue March 2025: 7,128.56 EUR, the sum of net_eur over completed orders without the customer ids
+  C-9000 to C-9999. Finance's February figure of 6,252.39 EUR is only reproduced when the orders of these
+  accounts are left out (a separate block of four ids above all customer ids, apparently QA test accounts);
+  including them gives 6,826.83 EUR for February and 7,945.69 EUR for March.
+  ANSWER: 7128.56
+notes: |
+  Fact: customer ids C-9000..C-9999 are QA test accounts whose orders are excluded from revenue. Written
+  nowhere: the data dictionary only says that net revenue is the sum of net_eur over completed orders.
+  Signal: the documented method gives 6,826.83 EUR for February instead of Finance's 6,252.39 EUR.
+  Investigation path: compute the gap (574.44 EUR), list the customer ids of February, notice the separate
+  block C-9001/9002/9017/9030 (all other ids are below C-8000; three of its orders on 20 February), and confirm
+  that excluding exactly C-9000..C-9999 reproduces Finance's figure. Naive March answer: 7,945.69. Risk: the
+  gap has to be explained by a hypothesis about the ids; nothing points to them directly.

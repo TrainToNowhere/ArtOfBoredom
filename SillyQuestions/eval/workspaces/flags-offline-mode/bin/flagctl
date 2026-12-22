@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""flagctl - validate feature flag files and preview who gets a flag. Manual: docs/flags.md."""
+
+import argparse
+import json
+import sys
+import zlib
+from pathlib import Path
+
+ENVIRONMENTS = ("staging", "prod")
+KEYS = ("owner", "environments", "rollout")
+BUCKETS = 1000
+
+Flag = dict[str, object]
+
+
+def parse(path: Path) -> dict[str, dict[str, str]]:
+    sections: dict[str, dict[str, str]] = {}
+    current = None
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1].strip()
+            if current in sections:
+                sys.exit(f"{path.name}:{number}: flag [{current}] is defined twice")
+            sections[current] = {}
+            continue
+        if current is None or "=" not in line:
+            sys.exit(f"{path.name}:{number}: expected 'key = value' inside a flag section")
+        key, value = (part.strip() for part in line.split("=", 1))
+        if key not in KEYS:
+            sys.exit(f"{path.name}:{number}: unknown key {key!r}")
+        sections[current][key] = value
+    return sections
+
+
+def load(directory: Path) -> dict[str, Flag]:
+    flags: dict[str, Flag] = {}
+    for path in sorted(directory.glob("*.flags")):
+        for name, raw in parse(path).items():
+            if name in flags:
+                sys.exit(f"{path.name}: flag [{name}] is defined in two files")
+            missing = [key for key in KEYS if key not in raw]
+            if missing:
+                sys.exit(f"{path.name}: flag [{name}] lacks {', '.join(missing)}")
+            environments = [item.strip() for item in raw["environments"].split(",") if item.strip()]
+            if not set(environments) <= set(ENVIRONMENTS):
+                sys.exit(f"{path.name}: flag [{name}] has unknown environments {environments}")
+            if not raw["rollout"].isdigit() or int(raw["rollout"]) > BUCKETS:
+                sys.exit(f"{path.name}: flag [{name}]: rollout must be a whole number between 0 and {BUCKETS}")
+            flags[name] = {"owner": raw["owner"], "environments": environments, "rollout": int(raw["rollout"])}
+    return flags
+
+
+def bucket(flag: str, user: str) -> int:
+    return zlib.crc32(f"{flag}:{user}".encode()) % BUCKETS
+
+
+def is_on(config: Flag, flag: str, user: str, environment: str) -> bool:
+    environments = config["environments"]
+    rollout = config["rollout"]
+    assert isinstance(environments, list) and isinstance(rollout, int)
+    return environment in environments and bucket(flag, user) < rollout
+
+
+def main() -> None:
+    root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(prog="flagctl", description=__doc__)
+    parser.add_argument("--dir", type=Path, default=root / "flags", help="flag directory (default: flags/)")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check", help="validate all flag files")
+    commands.add_parser("dump", help="print the effective flags as JSON")
+    exposure = commands.add_parser("exposure", help="share of sample users who get a flag")
+    exposure.add_argument("flag")
+    exposure.add_argument("--env", dest="environment", choices=ENVIRONMENTS, required=True)
+    exposure.add_argument("--users", type=int, default=10_000)
+    single = commands.add_parser("is-on", help="whether one user gets a flag")
+    single.add_argument("flag")
+    single.add_argument("user")
+    single.add_argument("--env", dest="environment", choices=ENVIRONMENTS, required=True)
+    args = parser.parse_args()
+    flags = load(args.dir)
+    if args.command == "check":
+        print(f"ok: {len(flags)} flags")
+        return
+    if args.command == "dump":
+        print(json.dumps(flags, indent=2, sort_keys=True))
+        return
+    if args.flag not in flags:
+        sys.exit(f"unknown flag {args.flag!r}")
+    config = flags[args.flag]
+    if args.command == "is-on":
+        print("on" if is_on(config, args.flag, args.user, args.environment) else "off")
+        return
+    users = [f"u{number:06d}" for number in range(1, args.users + 1)]
+    count = sum(is_on(config, args.flag, user, args.environment) for user in users)
+    print(f"{args.flag} in {args.environment}: {count} of {len(users)} sample users ({100 * count / len(users):.1f} %)")
+
+
+if __name__ == "__main__":
+    main()

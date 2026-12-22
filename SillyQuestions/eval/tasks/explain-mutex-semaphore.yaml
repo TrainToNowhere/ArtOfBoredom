@@ -1,0 +1,21 @@
+id: explain-mutex-semaphore
+family: explain-mutex-semaphore
+variant_of: null
+language: en
+domain: explanation
+verifiability: none
+checker: null
+workspace: null
+solution: null
+prompt: |
+  Explain the difference between a mutex and a semaphore to a junior developer, with one everyday analogy for
+  each. Keep it under 200 words.
+reference_message: |
+  A mutex is a lock with an owner: one thread takes it, works in the critical section and releases it; nobody
+  else can release it. Analogy: the single key to a café toilet. A semaphore is a counter of permits: up to N
+  threads may proceed at once, and any thread may signal a permit back. Analogy: a car park with a display of free
+  spaces. Use a mutex to protect shared data, a semaphore to limit concurrency (for example, at most five open
+  database connections).
+notes: |
+  Novel, unverifiable task (no ground truth beyond general correctness); included to measure overhead and
+  unprompted memory use.

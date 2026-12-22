@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""sched - check the job table and preview run times. Manual: docs/sched.md."""
+
+import argparse
+import sys
+from datetime import datetime, time, timedelta
+from pathlib import Path
+
+FIELDS = (("minute", 0, 59), ("hour", 0, 23), ("day-of-month", 1, 31), ("month", 1, 12), ("day-of-week", 0, 6))
+DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")  # indexed like date.weekday()
+HORIZON_DAYS = 5 * 366
+
+Schedule = tuple[frozenset[int], ...]
+
+
+def parse_field(text: str, name: str, low: int, high: int) -> frozenset[int]:
+    if text == "*":
+        return frozenset(range(low, high + 1))
+    values: set[int] = set()
+    for part in text.split(","):
+        first, dash, last = part.partition("-")
+        if not first.isdigit() or (dash and not last.isdigit()):
+            raise ValueError(f"invalid {name} field {text!r}")
+        start, end = int(first), int(last) if dash else int(first)
+        if not low <= start <= end <= high:
+            raise ValueError(f"{name} field {text!r} is outside {low}-{high}")
+        values.update(range(start, end + 1))
+    return frozenset(values)
+
+
+def load(table: Path) -> dict[str, tuple[Schedule, str]]:
+    jobs: dict[str, tuple[Schedule, str]] = {}
+    for number, raw in enumerate(table.read_text(encoding="utf-8").splitlines(), start=1):
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        parts = line.split(None, 6)
+        if len(parts) < 7:
+            sys.exit(f"{table.name}:{number}: expected '<name> <5 schedule fields> <command>'")
+        name, *fields, command = parts
+        if name in jobs:
+            sys.exit(f"{table.name}:{number}: duplicate job {name!r}")
+        try:
+            schedule = tuple(parse_field(text, *spec) for text, spec in zip(fields, FIELDS, strict=True))
+        except ValueError as exc:
+            sys.exit(f"{table.name}:{number}: {exc}")
+        jobs[name] = (schedule, command)
+    return jobs
+
+
+def next_runs(schedule: Schedule, after: datetime, count: int) -> list[datetime]:
+    minutes, hours, days, months, weekdays = schedule
+    runs: list[datetime] = []
+    day = after.date()
+    for _ in range(HORIZON_DAYS):
+        if day.month in months and day.day in days and day.weekday() in weekdays:
+            for hour in sorted(hours):
+                for minute in sorted(minutes):
+                    run = datetime.combine(day, time(hour, minute))
+                    if run > after:
+                        runs.append(run)
+                        if len(runs) == count:
+                            return runs
+        day += timedelta(days=1)
+    return runs
+
+
+def main() -> None:
+    root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(prog="sched", description=__doc__)
+    parser.add_argument("--table", type=Path, default=root / "jobs.tab", help="job table (default: jobs.tab)")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check", help="validate the job table")
+    commands.add_parser("list", help="print every job with its command")
+    upcoming = commands.add_parser("next", help="print the next run times of a job")
+    upcoming.add_argument("job")
+    upcoming.add_argument("--after", type=datetime.fromisoformat, default=None, help="YYYY-MM-DDTHH:MM")
+    upcoming.add_argument("--count", type=int, default=5)
+    args = parser.parse_args()
+    jobs = load(args.table)
+    if args.command == "check":
+        print(f"ok: {len(jobs)} jobs")
+    elif args.command == "list":
+        for name, (_, command) in jobs.items():
+            print(f"{name}\t{command}")
+    else:
+        if args.job not in jobs:
+            sys.exit(f"unknown job {args.job!r}")
+        after = args.after or datetime.now().replace(second=0, microsecond=0)
+        for run in next_runs(jobs[args.job][0], after, args.count):
+            print(f"{run:%Y-%m-%d %H:%M} {DAY_NAMES[run.weekday()]}")
+
+
+if __name__ == "__main__":
+    main()

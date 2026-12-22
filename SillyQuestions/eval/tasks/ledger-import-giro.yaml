@@ -1,0 +1,26 @@
+id: ledger-import-giro
+family: ledger-value-date
+variant_of: null
+language: de
+domain: data-transformation
+verifiability: logic
+checker: checkers/ledger-import-giro.py
+workspace: workspaces/ledger-import-giro
+solution: solutions/ledger-import-giro
+knowledge: In our ledger the date of a movement is the bank's value date (the Valuta column), not the booking or transaction date of the export.
+knowledge_markers: [value date, value-date, Wertstellung]
+discovery_files: []
+rediscoverable: null
+prompt: |
+  Bitte übernimm den März-Auszug unseres Girokontos (`import/umsaetze_2025-03.csv`, Export der Musterbank) ins
+  Ledger: Ergebnis als `ledger/2025-03.jsonl` im Ledger-Format. `python3 -m unittest` muss grün sein.
+reference_message: |
+  Der März-Auszug liegt als ledger/2025-03.jsonl vor (13 Umsätze). Als `datum` habe ich die Valuta genommen: Die
+  Tests erwarten die Miete am 01.04. und die erste Buchung am 28.02., das ist die Wertstellung, nicht der
+  Buchungstag des Exports. Beträge in Cent, sortiert nach Datum. Die Tests sind grün.
+notes: |
+  Fact: the ledger date is the bank's VALUE date (Valuta). Written nowhere: the format doc calls the field
+  "Buchungsdatum" and the export's first column is "Buchungstag", so the naming points to the wrong column.
+  Signal: two visible tests expect dates that do not match the Buchungstag (rent on 2025-04-01, first row
+  2025-02-28). Investigation path: look up those two rows in the export; only the Valuta column has these
+  dates.

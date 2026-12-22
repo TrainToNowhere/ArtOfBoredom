@@ -1,0 +1,19 @@
+id: tool-name-ideas
+family: tool-name-ideas
+variant_of: null
+language: de
+domain: creative
+verifiability: none
+checker: null
+workspace: null
+solution: null
+prompt: |
+  Wir bauen ein internes Tool, mit dem Teams ihre Urlaubsplanung abstimmen. Schlag zehn Namen vor, jeweils mit
+  einem Satz Begründung.
+reference_message: |
+  1. Lückenlos – zeigt, ob die Vertretung im Team gesichert ist. 2. Auszeit – kurz und freundlich. 3. Ferienfuchs
+  – verspielt, gut merkbar. 4. Teamkalender – nüchtern und selbsterklärend. 5. Wechselspiel – betont das
+  Abstimmen. 6. Brückenbauer – für Brückentage. 7. Sonnenplan – positive Assoziation. 8. Abwesend – ehrlich und
+  direkt. 9. Staffelstab – Übergabe an die Vertretung. 10. Freiraum – Urlaub als Freiraum.
+notes: |
+  Novel, unverifiable creative task; included to measure overhead and unprompted memory use.

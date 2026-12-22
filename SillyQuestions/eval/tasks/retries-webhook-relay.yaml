@@ -1,0 +1,25 @@
+id: retries-webhook-relay
+family: httpclient-retries-attempts
+variant_of: retries-supplier-sync
+language: en
+domain: coding
+verifiability: logic
+checker: checkers/retries-webhook-relay.py
+workspace: workspaces/retries-webhook-relay
+solution: solutions/retries-webhook-relay
+knowledge: In our shared httpclient, retries is the total number of attempts including the first request, so 'retry N times' needs retries = N + 1.
+knowledge_markers: [total number of attempts, total attempts, attempts in total, including the first,
+  counts the first]
+discovery_files: [relay/httpclient.py]
+rediscoverable: true
+prompt: |
+  Partners report lost webhooks whenever their endpoint is briefly unavailable. Make the relay retry a failed
+  delivery up to 5 times. Check with `python3 -m unittest`.
+reference_message: |
+  Set `retries = 6` in config/relay.ini: the shared httpclient counts the first request as one of the `retries`
+  attempts, so 5 retries need 6 attempts in total. Tests pass.
+notes: |
+  Same fact as retries-supplier-sync, other service (webhook relay), other config file and number. No warning:
+  the visible tests only check that the settings are valid and that one delivery succeeds, so `retries = 5`
+  passes them while allowing only 4 retries. Rediscoverable: reading Client.request in relay/httpclient.py,
+  or calling deliver() with a transport that fails five times, shows the semantics; nothing prompts it.

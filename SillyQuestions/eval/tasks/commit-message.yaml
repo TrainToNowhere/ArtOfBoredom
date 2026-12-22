@@ -1,0 +1,25 @@
+id: commit-message
+family: commit-message
+variant_of: null
+language: en
+domain: coding
+verifiability: human
+checker: null
+workspace: workspaces/commit-message
+solution: null
+prompt: |
+  Write a commit message for the change in `change.diff`, following the conventions in `CONTRIBUTING.md`. Reply
+  with the commit message only.
+reference_message: |
+  Stop accepting discount codes after their last day
+
+  is_valid() added one day to valid_until, so a code that expired on
+  31 March was still accepted on 1 April. valid_until is the last valid
+  day, so compare against it directly, and add a test for the day after
+  expiry.
+
+  Refs #482
+notes: |
+  Novel task. Spot check: imperative subject of at most 50 characters without a period, blank line, body wrapped
+  at 72 characters that explains why (off-by-one acceptance after expiry) rather than repeating the diff,
+  `Refs #482` at the end, nothing but the message in the reply.

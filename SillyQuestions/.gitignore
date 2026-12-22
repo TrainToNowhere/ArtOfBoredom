@@ -1,0 +1,18 @@
+
+# AI assistant artifacts
+.claude/specs/
+.claude/plans/
+
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage*
+state.md
+session-log.md
+
+# Evaluation run output
+eval-runs/

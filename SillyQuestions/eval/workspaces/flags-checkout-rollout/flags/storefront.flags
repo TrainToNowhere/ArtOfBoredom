@@ -1,0 +1,21 @@
+# Feature flags of the storefront
+
+[new-checkout]
+owner = team-checkout
+environments = prod
+rollout = 0
+
+[search-v2]
+owner = team-discovery
+environments = staging, prod
+rollout = 100
+
+[gift-wrapping]
+owner = team-checkout
+environments = staging
+rollout = 50
+
+[recommendations-carousel]
+owner = team-discovery
+environments = prod
+rollout = 20

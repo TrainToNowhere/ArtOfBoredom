@@ -1,0 +1,21 @@
+# Feature flags of the shop app
+
+[biometric-login]
+owner = team-app
+environments = staging, prod
+rollout = 100
+
+[offline-mode]
+owner = team-app
+environments = prod
+rollout = 0
+
+[new-onboarding]
+owner = team-growth
+environments = staging
+rollout = 30
+
+[push-reminders]
+owner = team-growth
+environments = prod
+rollout = 5

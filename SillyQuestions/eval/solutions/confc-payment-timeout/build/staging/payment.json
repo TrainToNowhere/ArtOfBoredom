@@ -1,0 +1,7 @@
+{
+  "log_level": "debug",
+  "max_retries": 3,
+  "provider": "paygate-sandbox",
+  "request_timeout_ms": 180000,
+  "retry_delay_ms": 120000
+}

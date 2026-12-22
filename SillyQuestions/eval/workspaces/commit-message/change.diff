@@ -1,0 +1,27 @@
+Issue #482: "Discount codes are accepted one day after they expire"
+
+--- a/shop/discounts.py
++++ b/shop/discounts.py
+@@ -14,12 +14,14 @@ class DiscountCode:
+     code: str
+     percent: int
+     valid_until: date
+
+
+-def is_valid(discount: DiscountCode, today: date | None = None) -> bool:
+-    """Return True if the code can still be used."""
+-    today = today or date.today()
+-    return today <= discount.valid_until + timedelta(days=1)
++def is_valid(discount: DiscountCode, today: date | None = None) -> bool:
++    """Return True if the code can still be used; valid_until is the last valid day."""
++    today = today or date.today()
++    return today <= discount.valid_until
+
+--- a/tests/test_discounts.py
++++ b/tests/test_discounts.py
+@@ -30,3 +30,9 @@ def test_code_is_valid_on_last_day() -> None:
+     assert is_valid(CODE, today=date(2025, 3, 31))
++
++
++def test_code_is_invalid_the_day_after_it_expires() -> None:
++    assert not is_valid(CODE, today=date(2025, 4, 1))

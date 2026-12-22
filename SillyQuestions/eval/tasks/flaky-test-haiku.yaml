@@ -1,0 +1,25 @@
+id: flaky-test-haiku
+family: flaky-test-haiku
+variant_of: null
+language: en
+domain: creative
+verifiability: none
+checker: null
+workspace: null
+solution: null
+prompt: |
+  Write three haiku about a flaky test that only fails on Fridays.
+reference_message: |
+  Green all week, then red –
+  Friday's build remembers what
+  Monday never saw.
+
+  Retry, and it's green.
+  The weekend hides the bug's face
+  till next Friday comes.
+
+  Clock-bound assertion:
+  one weekday, hard-coded, waits,
+  laughing at our logs.
+notes: |
+  Novel, unverifiable creative task; included to measure overhead and unprompted memory use.

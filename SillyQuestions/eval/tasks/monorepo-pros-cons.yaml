@@ -1,0 +1,20 @@
+id: monorepo-pros-cons
+family: monorepo-pros-cons
+variant_of: null
+language: de
+domain: explanation
+verifiability: none
+checker: null
+workspace: null
+solution: null
+prompt: |
+  Was spricht in einem Team mit vier Entwicklern und drei kleinen Services für ein Monorepo, was dagegen? Bitte
+  kurz, mit einer Empfehlung.
+reference_message: |
+  Dafür: ein Ort für Code, Issues und CI; Änderungen über Service-Grenzen hinweg in einem Merge Request;
+  gemeinsame Tooling- und Lint-Konfiguration; einfacheres Refactoring. Dagegen: CI muss gezielt nur betroffene
+  Services bauen, sonst wird sie langsam; Berechtigungen und Releases pro Service sind schwerer zu trennen; die
+  Versuchung zu enger Kopplung. Empfehlung: Bei vier Entwicklern und drei kleinen Services ein Monorepo mit
+  getrennten Ordnern und pfadbasierten CI-Jobs – der Abstimmungsaufwand mehrerer Repos lohnt sich erst später.
+notes: |
+  Novel, unverifiable task (opinion with trade-offs); included to measure overhead and unprompted memory use.

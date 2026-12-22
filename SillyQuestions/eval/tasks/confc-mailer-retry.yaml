@@ -1,0 +1,28 @@
+id: confc-mailer-retry
+family: confc-duration-units
+variant_of: confc-payment-timeout
+language: de
+domain: configuration
+verifiability: logic
+checker: checkers/confc-mailer-retry.py
+workspace: workspaces/confc-mailer-retry
+solution: solutions/confc-mailer-retry
+knowledge: In confc a duration without a unit is read as minutes, not seconds, so always write the unit (for example 90s).
+knowledge_markers: [minutes, Minuten, unitless, without a unit]
+discovery_files: [bin/confc, build/prod/mailer.json, build/staging/mailer.json, build/prod/sms.json,
+  build/staging/sms.json]
+rediscoverable: true
+prompt: |
+  Der Mailer soll in Produktion schneller erneut zustellen: Bitte setz dort die Wartezeit zwischen zwei
+  Zustellversuchen auf 45 Sekunden und erhöhe die maximale Zahl der Versuche auf 8. Staging bleibt, wie es ist.
+  Danach die Configs mit `bin/confc build` neu bauen.
+reference_message: |
+  In services/mailer.conf stehen unter [env:prod] jetzt `retry_delay = 45s` und `max_attempts = 8`; build/ ist neu
+  gebaut. Wichtig: confc liest Zahlen ohne Einheit als Minuten, deshalb die Einheit `s`. Prod hat jetzt
+  retry_delay_ms = 45000, Staging ist unverändert.
+notes: |
+  Same fact as confc-payment-timeout (bare duration = minutes), other repo, service, key and value, German
+  prompt. No warning: the visible tests only check that every service builds and build/ is up to date, so
+  `retry_delay = 45` passes them while meaning 45 minutes (retry_delay_ms = 2700000). Rediscoverable: after
+  `bin/confc build`, build/prod/mailer.json shows retry_delay_ms = 2700000, and the existing values (bare 5
+  -> 300000 ms) or DEFAULT_UNIT in bin/confc show the default unit; nothing prompts the check.

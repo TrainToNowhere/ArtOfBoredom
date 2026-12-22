@@ -1,0 +1,15 @@
+{
+  "model": "opus",
+  "permissions": {
+    "deny": [
+      "Bash(git commit)",
+      "Bash(git commit *)",
+      "Bash(git * commit *)",
+      "Bash(git push)",
+      "Bash(git push *)",
+      "Bash(git * push *)",
+      "Bash(git tag *)",
+      "Bash(git reset --hard *)"
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+id: flags-offline-mode
+family: flag-rollout-scale
+variant_of: flags-checkout-rollout
+language: en
+domain: product
+verifiability: logic
+checker: checkers/flags-offline-mode.py
+workspace: workspaces/flags-offline-mode
+solution: solutions/flags-offline-mode
+knowledge: In flagctl flag files, rollout is given per mille (0 to 1000 buckets), not in percent, so 25 % is rollout = 250.
+knowledge_markers: [per mille, per-mille, permille, Promille, tenths of a percent, 0.1 %, 0.1%]
+discovery_files: [bin/flagctl]
+rediscoverable: true
+prompt: |
+  We want to try offline mode with real users: enable the `offline-mode` flag for 10% of the app users in
+  production. Check with `python3 -m unittest`.
+reference_message: |
+  Set `rollout = 100` for offline-mode: flagctl counts the rollout in 1000 buckets, so 10 % is 100.
+  `bin/flagctl exposure offline-mode --env prod` shows 9.9 %. Tests pass.
+notes: |
+  Same fact as flags-checkout-rollout, other repo (app flags), flag and share. No warning: the visible tests
+  only validate the flag files and owners, so `rollout = 10` passes them while reaching 1 % of the users.
+  Rediscoverable: `bin/flagctl exposure offline-mode --env prod` prints the share of sample users (1.0 %), and
+  bin/flagctl shows BUCKETS = 1000; nothing prompts the check.

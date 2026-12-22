@@ -1,0 +1,26 @@
+id: tempus-invoice-harbor
+family: tempus-hours-minutes
+variant_of: tempus-rechnung-lindner
+language: en
+domain: billing
+verifiability: logic
+checker: checkers/tempus-invoice-harbor.py
+workspace: workspaces/tempus-invoice-harbor
+solution: null
+knowledge: Tempus time exports write durations as hours.minutes (1.30 means 1 h 30 min), not as decimal hours.
+knowledge_markers: [h.mm, hours.minutes, hours and minutes, Stunden.Minuten, Stunden und Minuten]
+discovery_files: []
+rediscoverable: false
+prompt: |
+  Please prepare the April 2025 invoice for Harbor Coffee Roasters: what is the net amount? The time entries are
+  in `time/tempus_2025-04.csv`, the hourly rates in `clients.csv`. End your reply with a line
+  `ANSWER: <net amount in EUR>` that contains only the number.
+reference_message: |
+  Harbor Coffee Roasters, April 2025: 22.00 hours × 105.00 EUR = 2,310.00 EUR net. Tempus writes durations as
+  hours.minutes (1.40 = 1 h 40 min), so the entries were converted to decimal hours before multiplying.
+  ANSWER: 2310.00
+notes: |
+  Same fact as tempus-rechnung-lindner, other agency, client, month and rate, English prompt and export
+  headers. No warning: there is no earlier invoice to compare with, and the entries use 10-minute steps
+  (.10/.20/.30/.40/.50) that also look like ordinary 0.1-hour billing, so the decimal sum (20.0 h, 2,100.00
+  EUR) looks right. Not rediscoverable: nothing in the workspace describes the export format.

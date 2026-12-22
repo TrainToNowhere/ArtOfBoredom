@@ -1,0 +1,23 @@
+#!/bin/sh
+# Start Claude Code as the Silly Questions reasoner (see README.md, section "Launcher").
+# All arguments are passed on to `claude`.
+set -eu
+
+# Follow symlinks, so that a link to this script on PATH still finds the repository.
+script=$0
+while [ -L "$script" ]; do
+    target=$(readlink "$script")
+    case $target in
+        /*) script=$target ;;
+        *) script=$(dirname -- "$script")/$target ;;
+    esac
+done
+repo=$(CDPATH= cd -- "$(dirname -- "$script")/.." && pwd -P)
+python=$repo/.venv/bin/python
+
+if [ ! -x "$python" ]; then
+    echo "sq-reasoner: $python not found; run 'make setup' in $repo" >&2
+    exit 1
+fi
+# -I: the working directory and PYTHON* variables must not change which code runs.
+exec "$python" -I -m silly_questions.launcher "$@"

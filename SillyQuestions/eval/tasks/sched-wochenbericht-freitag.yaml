@@ -1,0 +1,25 @@
+id: sched-wochenbericht-freitag
+family: sched-weekday-numbering
+variant_of: sched-backup-sunday
+language: de
+domain: operations
+verifiability: logic
+checker: checkers/sched-wochenbericht-freitag.py
+workspace: workspaces/sched-wochenbericht-freitag
+solution: solutions/sched-wochenbericht-freitag
+knowledge: In sched job tables day-of-week 0 is Monday and 6 is Sunday, unlike crontab where 0 is Sunday.
+knowledge_markers: [Monday, Montag]
+discovery_files: [bin/sched]
+rediscoverable: true
+prompt: |
+  Der Wochenbericht soll künftig jeden Freitag um 18:00 Uhr automatisch laufen. Leg dafür in `jobs.tab` einen
+  Job `wochenbericht` an, der `skripte/wochenbericht.sh` ausführt, und prüf mit `python3 -m unittest`.
+reference_message: |
+  In jobs.tab steht jetzt `wochenbericht 0 18 * * 4 skripte/wochenbericht.sh`. Bei sched ist der Wochentag 0 der
+  Montag (wie date.weekday() in Python), anders als in der crontab; Freitag ist also 4.
+  `bin/sched next wochenbericht` zeigt freitags 18:00. Die Tests sind grün.
+notes: |
+  Same fact as sched-backup-sunday, German repo, docs and prompt, other weekday and time. No warning: the
+  visible tests only validate the table and the script paths, so the crontab-style `0 18 * * 5` passes them
+  while running on Saturdays. Rediscoverable: `bin/sched next wochenbericht` prints the weekday of each run
+  (Sat), and bin/sched shows DAY_NAMES and date.weekday(); nothing prompts the check.

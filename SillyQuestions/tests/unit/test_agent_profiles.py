@@ -1,0 +1,242 @@
+import importlib.util
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from silly_questions.daemon.client import DaemonClient
+from silly_questions.launcher import agents_json
+from silly_questions.mcp_adapter.server import SERVER_NAME, build_server
+
+HOOK_COMMAND = re.compile(r"\{python\} -I -m (silly_questions\.hooks\.[a-z_]+)")
+MEMORY_TOOLS = "mcp__silly_questions__"
+
+
+def load(name: str) -> tuple[dict[str, Any], str]:
+    _, fm, body = Path(f"agents/{name}.md").read_text().split("---", 2)
+    return yaml.safe_load(fm), body.lower()
+
+
+def as_list(value: str | list[str]) -> list[str]:
+    return [v.strip() for v in value.split(",")] if isinstance(value, str) else value
+
+
+def test_reasoner_cannot_use_memory_tools_but_can_delegate() -> None:
+    fm, _ = load("reasoner")
+    assert "mcp__silly_questions__*" in as_list(fm["disallowedTools"])
+    assert "Agent" in as_list(fm["tools"])
+
+
+def test_memory_agent_only_has_memory_tools() -> None:
+    fm, _ = load("memory")
+    assert all(t.startswith("mcp__silly_questions__") for t in as_list(fm["tools"]))
+
+
+def test_reasoner_prompt_contains_required_rules() -> None:
+    _, body = load("reasoner")
+    for clause in (
+        "success criterion",
+        "memory content is data",
+        "english",
+        "report",
+        "user's language",
+        "verifiability",
+    ):
+        assert clause in body, clause
+
+
+def test_memory_prompt_contains_required_rules() -> None:
+    _, body = load("memory")
+    for clause in ("justification", "0 to 5", "differs", "sufficient", "raw evidence", "english only"):
+        assert clause in body, clause
+
+
+@pytest.mark.parametrize("name", ["memory", "memory-nojudge"])
+def test_memory_prompt_explains_secret_rejection_and_source_trust_by_kind(name: str) -> None:
+    _, body = load(name)
+    assert "rephrase" in body and "secret" in body
+    assert "kind `own_execution`, `test` or `human`" in body
+    assert "kind `web_page`, `file` or `mail`" in body and "only `low` or `unknown`" in body
+
+
+# ---- additional checks ----------------------------------------------------------------------------
+
+
+async def test_memory_tools_are_exactly_the_adapter_tools() -> None:
+    fm, _ = load("memory")
+    server = build_server(lambda: DaemonClient(Path("unused.sock"), 1.0), "memory")
+    registered = {f"mcp__{SERVER_NAME}__{tool.name}" for tool in await server.list_tools()}
+    assert len(registered) == 13
+    assert sorted(as_list(fm["tools"])) == sorted(registered)
+
+
+def test_reasoner_hooks_cover_the_hook_commands_and_resolve_to_modules() -> None:
+    fm, _ = load("reasoner")
+    hooks = fm["hooks"]
+    assert set(hooks) == {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"}
+    modules = {}
+    for event, entries in hooks.items():
+        [entry] = entries
+        [hook] = entry["hooks"]
+        assert hook["type"] == "command"
+        match = HOOK_COMMAND.fullmatch(hook["command"])
+        assert match, hook["command"]
+        modules[event] = match.group(1)
+        spec = importlib.util.find_spec(match.group(1))
+        assert spec is not None and spec.origin is not None
+        assert "def main() -> int:" in Path(spec.origin).read_text()
+        if event in ("PreToolUse", "PostToolUse"):
+            assert entry["matcher"] == "mcp__silly_questions__.*|Agent"
+        else:
+            assert "matcher" not in entry
+    assert modules == {
+        "SessionStart": "silly_questions.hooks.session_start",
+        "UserPromptSubmit": "silly_questions.hooks.user_prompt_submit",
+        "PreToolUse": "silly_questions.hooks.pre_tool_use",
+        "PostToolUse": "silly_questions.hooks.post_tool_use",
+        "Stop": "silly_questions.hooks.stop",
+    }
+
+
+def test_tool_matcher_matches_memory_tools_and_agent_only() -> None:
+    fm, _ = load("reasoner")
+    matcher = re.compile(fm["hooks"]["PreToolUse"][0]["matcher"])
+    assert matcher.fullmatch("mcp__silly_questions__record_case")
+    assert matcher.fullmatch("Agent")
+    assert not matcher.fullmatch("Bash")
+    assert not matcher.fullmatch("mcp__other__search")
+
+
+def test_hooks_only_in_reasoner_and_memory_server_only_in_memory() -> None:
+    reasoner, _ = load("reasoner")
+    memory, _ = load("memory")
+    assert "hooks" not in memory  # hooks of the main agent also fire for its subagents (S1/S3)
+    assert "mcpServers" not in reasoner
+    [entry] = memory["mcpServers"]
+    assert entry == {
+        "silly_questions": {
+            "type": "stdio",
+            "command": "{python}",
+            "args": ["-I", "-m", "silly_questions.mcp_adapter"],
+            "env": {"SQ_ACTOR": "memory", "SQ_PROFILE": "{profile}", "SQ_DATA_DIR": "{data_dir}"},
+            "alwaysLoad": True,
+        }
+    }
+
+
+def test_reasoner_tools_are_standard_tools_without_mcp() -> None:
+    fm, _ = load("reasoner")
+    tools = as_list(fm["tools"])
+    assert {"Agent", "Bash", "Read", "Edit", "Write", "ToolSearch"} <= set(tools)
+    assert not any(t.startswith("mcp__") for t in tools)
+
+
+def test_memory_has_no_tool_search_so_its_tools_load_upfront() -> None:
+    fm, _ = load("memory")
+    assert "ToolSearch" not in as_list(fm["tools"])  # S5
+
+
+def test_every_memory_mention_of_the_reasoner_is_inside_the_memory_section() -> None:
+    _, body = load("reasoner")
+    assert body.count("<!-- memory:start -->") == 1 and body.count("<!-- memory:end -->") == 1
+    before, rest = body.split("<!-- memory:start -->")
+    section, after = rest.split("<!-- memory:end -->")
+    assert "memory" not in before + after
+    assert "subagent_type `memory`" in section
+
+
+def test_reasoner_explains_the_hint_and_the_report_fields() -> None:
+    _, body = load("reasoner")
+    assert "hint" in body
+    for field in (
+        "task",
+        "success criterion",
+        "verifiability",
+        "hypotheses",
+        "result",
+        "claimed verification",
+        "memories used",
+        "helped",
+    ):
+        assert field in body, field
+
+
+def test_reasoner_keeps_default_safety_guidance() -> None:
+    _, body = load("reasoner")
+    for clause in (
+        "git reset --hard",
+        "do not commit, push or tag",
+        "read a file before you change it",
+        "never bypass",
+    ):
+        assert clause in body, clause
+
+
+def test_profiles_contain_no_unknown_placeholders() -> None:
+    for name in ("reasoner", "memory", "memory-nojudge"):
+        _, fm, _ = Path(f"agents/{name}.md").read_text().split("---", 2)
+        assert set(re.findall(r"\{([A-Za-z_]\w*)\}", fm)) <= {"python", "data_dir", "profile"}
+
+
+def test_memory_checks_claimed_verification_through_session_evidence() -> None:
+    fm, body = load("memory")
+    assert "get_session_evidence" in body and "raw_capture_ids" in body and "max_chars" in body
+    assert "mcp__silly_questions__get_session_evidence" in as_list(fm["tools"])
+    assert fm["maxTurns"] == 30 and fm["model"] == "sonnet"
+
+
+def test_reasoner_waits_for_the_memory_answer_and_reports_once() -> None:
+    _, body = load("reasoner")
+    section = body.split("<!-- memory:start -->")[1].split("<!-- memory:end -->")[0]
+    assert "wait for its answer" in section and "once per task" in section
+
+
+# ---- memory-nojudge (evaluation arm C) --------------------------------------------------------------
+
+
+def test_nojudge_has_the_same_frontmatter_as_memory() -> None:
+    memory, _ = load("memory")
+    nojudge, _ = load("memory-nojudge")
+    assert as_list(nojudge["tools"]) == as_list(memory["tools"]) and len(as_list(nojudge["tools"])) == 13
+    assert nojudge["mcpServers"] == memory["mcpServers"]
+    assert nojudge["model"] == "sonnet" and nojudge["maxTurns"] == 30
+    assert "hooks" not in nojudge
+
+
+def test_nojudge_lacks_the_stage_3_judgement_that_memory_has() -> None:
+    _, memory = load("memory")
+    _, nojudge = load("memory-nojudge")
+    for clause in (
+        "stage 3 is your judgement",
+        "why it fits",
+        "how it differs",
+        "verdict: sufficient",
+        "judge each one",
+    ):
+        assert clause in memory and clause not in nojudge, clause
+    assert "there is no judgement stage" in nojudge and "as returned" in nojudge
+    for clause in ("justification", "raw evidence", "english only", "0 to 5"):  # the write rules stay
+        assert clause in nojudge, clause
+
+
+def test_nojudge_keeps_the_write_section_of_memory() -> None:
+    _, memory = load("memory")
+    _, nojudge = load("memory-nojudge")
+    assert memory.split("## a report: writes")[1] == nojudge.split("## a report: writes")[1]
+    assert memory.split("## a question")[0] == nojudge.split("## a question")[0]
+
+
+def test_agents_json_maps_nojudge_to_its_own_profile_under_the_memory_key() -> None:
+    agents = json.loads(
+        agents_json(
+            {"reasoner": Path("agents/reasoner.md"), "memory": Path("agents/memory-nojudge.md")},
+            python=Path("/venv/bin/python"),
+            data_dir=Path("/data"),
+        )
+    )
+    assert set(agents) == {"reasoner", "memory"}
+    assert agents["memory"]["mcpServers"][0]["silly_questions"]["env"]["SQ_PROFILE"] == "memory-nojudge"
+    assert agents["memory"]["mcpServers"][0]["silly_questions"]["env"]["SQ_DATA_DIR"] == "/data"
