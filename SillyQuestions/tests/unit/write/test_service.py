@@ -1,7 +1,5 @@
 import json
-from collections.abc import Iterator
 from datetime import UTC, datetime
-from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -17,14 +15,6 @@ from silly_questions.write.service import (
 )
 
 NOW = datetime(2026, 12, 22, tzinfo=UTC)
-
-
-@pytest.fixture
-def svc(tmp_path: Path) -> Iterator[WriteService]:
-    conn = open_store(tmp_path / "m.db", tmp_path / "q.db", vector_dim=4)
-    n = count()
-    yield WriteService(conn, clock=lambda: NOW, new_id=lambda prefix: f"{prefix}{next(n)}")
-    conn.close()
 
 
 def ctx(**kw: Any) -> WriteContext:
@@ -249,16 +239,16 @@ def test_supersede_invalidates_old_answer_without_changing_content(svc: WriteSer
 
 def test_blank_occasion_is_rejected(svc: WriteService) -> None:
     with pytest.raises(WriteRejected, match="occasion"):
-        source_args = dict(kind="k", location="l", trust="high")
+        source_args = dict(kind="test", location="l", trust="high")
         svc.create_source(ctx(occasion=" "), **source_args)  # type: ignore[arg-type]
     assert rows(svc, "protocol") == 0
 
 
 def test_invalid_actor_and_run_kind_are_rejected(svc: WriteService) -> None:
     with pytest.raises(WriteRejected, match="actor"):
-        svc.create_source(ctx(actor="root"), kind="k", location="l", trust="high")
+        svc.create_source(ctx(actor="root"), kind="test", location="l", trust="high")
     with pytest.raises(WriteRejected, match="run_kind"):
-        svc.create_source(ctx(run_kind="prod"), kind="k", location="l", trust="high")
+        svc.create_source(ctx(run_kind="prod"), kind="test", location="l", trust="high")
 
 
 def test_invalid_enum_value_is_rejected(svc: WriteService) -> None:
@@ -271,12 +261,12 @@ def test_blank_source_fields_are_rejected(svc: WriteService) -> None:
     with pytest.raises(WriteRejected):
         svc.create_source(ctx(), kind="", location="l", trust="high")
     with pytest.raises(WriteRejected):
-        svc.create_source(ctx(), kind="k", location=" ", trust="high")
+        svc.create_source(ctx(), kind="test", location=" ", trust="high")
 
 
 def test_service_actor_may_only_assign_family(svc: WriteService) -> None:
     with pytest.raises(WriteRejected, match="service"):
-        svc.create_source(ctx(actor="service"), kind="k", location="l", trust="high")
+        svc.create_source(ctx(actor="service"), kind="test", location="l", trust="high")
     c = case(svc)
     fam = svc.assign_family(ctx(actor="service"), case_id=c, family_id=None)
     assert fam.startswith("fam")
@@ -786,9 +776,9 @@ def test_protocol_row_copies_context(svc: WriteService) -> None:
 def test_database_constraint_violation_becomes_write_rejected(tmp_path: Path) -> None:
     conn = open_store(tmp_path / "m.db", tmp_path / "q.db", vector_dim=4)
     svc = WriteService(conn, clock=lambda: NOW, new_id=lambda prefix: f"{prefix}-fixed")
-    svc.create_source(ctx(), kind="k", location="l", trust="high")
+    svc.create_source(ctx(), kind="test", location="l", trust="high")
     with pytest.raises(WriteRejected, match="constraint"):
-        svc.create_source(ctx(), kind="k", location="l", trust="high")
+        svc.create_source(ctx(), kind="test", location="l", trust="high")
     assert rows(svc, "source") == 1
     assert rows(svc, "protocol") == 1
     conn.close()
@@ -796,5 +786,5 @@ def test_database_constraint_violation_becomes_write_rejected(tmp_path: Path) ->
 
 def test_rejected_write_leaves_no_open_transaction(svc: WriteService) -> None:
     with pytest.raises(WriteRejected):
-        svc.create_source(ctx(), kind="k", location="l", trust="bogus")
+        svc.create_source(ctx(), kind="test", location="l", trust="bogus")
     assert not svc.conn.in_transaction

@@ -61,8 +61,8 @@ def vec_upsert(conn: sqlite3.Connection, table: VecTable, key: str, vector: Sequ
     _check_table(table)
     blob = sqlite_vec.serialize_float32(list(vector))
     with transaction(conn):
-        conn.execute(f"delete from {table} where key = ?", (key,))
-        conn.execute(f"insert into {table}(key, embedding) values (?, ?)", (key, blob))
+        conn.execute(f"delete from {table} where key = ?", (key,))  # noqa: S608 - table checked by _check_table
+        conn.execute(f"insert into {table}(key, embedding) values (?, ?)", (key, blob))  # noqa: S608 - same
 
 
 def vec_knn(conn: sqlite3.Connection, table: VecTable, vector: Sequence[float], k: int) -> list[tuple[str, float]]:
@@ -70,7 +70,7 @@ def vec_knn(conn: sqlite3.Connection, table: VecTable, vector: Sequence[float], 
     _check_table(table)
     blob = sqlite_vec.serialize_float32(list(vector))
     rows = conn.execute(
-        f"select key, distance from {table} where embedding match ? and k = ? order by distance",
+        f"select key, distance from {table} where embedding match ? and k = ? order by distance",  # noqa: S608 - same
         (blob, k),
     ).fetchall()
     return [(str(key), float(distance)) for key, distance in rows]

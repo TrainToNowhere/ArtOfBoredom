@@ -1,4 +1,4 @@
-Transaction Date,Value Date,Merchant,Reference,Amount (EUR)
+Transaction Date,Valuta,Merchant,Reference,Amount (EUR)
 2025-04-02,2025-04-04,Lechfeld Fuel Station,Card 4471 fuel,-71.20
 2025-04-05,2025-04-08,Hardware Depot South,Card 4471 tools,-149.99
 2025-04-11,2025-04-14,Office Supplies Online,Order 55120,-38.47

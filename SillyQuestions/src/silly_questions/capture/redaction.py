@@ -9,11 +9,15 @@ from dataclasses import dataclass
 
 from silly_questions.store.types import Redaction
 
-_TOKEN_CHARS = r"[A-Za-z0-9_\-]"
+_TOKEN_CHARS = r"[A-Za-z0-9_\-]"  # noqa: S105 - a regex character class, not a password
 # Assembled from pieces so this file itself never contains a literal key header.
 _PEM_BEGIN = "-----" + "BEGIN " + r"[A-Z ]*" + "PRIVATE" + " KEY" + "-----"
 _PEM_END = "-----" + "END " + r"[A-Z ]*" + "PRIVATE" + " KEY" + "-----"
-_KEY_WORDS = r"(?:password|passwd|secret|token|api_?key|apikey|private)"
+# "tokens" (plural) names counts such as usage.input_tokens in transcripts, not secrets.
+_KEY_WORDS = r"(?:password|passwd|secret|token(?!s)|api[_\-]?key|private)"
+# Short or generic words (pass, pwd, auth, credential(s)) only count as a whole key component at the END of the key
+# (DB_PASS=, proxy_auth:), so "bypass", "author", "passage", "auth_flow" and "credentials_rotation" stay untouched.
+_WEAK_KEY_WORDS = r"(?<![A-Za-z0-9])(?:pass|pwd|auth|credentials?)"
 _KEY_CHAR = r"[A-Za-z0-9_.\-]"
 # Value forms: JSON-escaped quote (\"..\"), double quote, single quote, or bare up to whitespace/quote.
 _VALUE = (
@@ -24,7 +28,10 @@ _VALUE = (
     r'|(?P<v4>(?:[^\s"\'\\]|\\(?![nrt"]))+)'
     r")"
 )
-_ASSIGNMENT = rf"(?<!{_KEY_CHAR}){_KEY_CHAR}*{_KEY_WORDS}{_KEY_CHAR}*" r"(?:\\?[\"'])?[ \t]*[:=][ \t]*" + _VALUE
+_ASSIGNMENT = (
+    rf"(?<!{_KEY_CHAR}){_KEY_CHAR}*(?:{_KEY_WORDS}{_KEY_CHAR}*|{_WEAK_KEY_WORDS})"
+    r"(?:\\?[\"'])?[ \t]*[:=][ \t]*" + _VALUE
+)
 
 
 @dataclass(frozen=True)
@@ -48,6 +55,10 @@ _PATTERNS: tuple[_Pattern, ...] = (
         "url_credentials",
         re.compile(r"\b[A-Za-z][A-Za-z0-9+.\-]*://[^\s/:@\"'\\]+:(?P<v>[^\s/\"']+)@"),
         ("v",),
+    ),
+    # mysql/mysqldump/mysqladmin take the password attached to -p (-pSECRET); a bare -p only prompts.
+    _Pattern(
+        "cli_password", re.compile(r"\bmysql(?:dump|admin)?\b(?:(?!\s-p(?:\s|$))[^\n|;&])*?\s-p(?P<v>\S+)"), ("v",)
     ),
     _Pattern("secret_assignment", re.compile(_ASSIGNMENT, re.IGNORECASE), ("v1", "v2", "v3", "v4")),
 )

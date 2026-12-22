@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, get_args
 
+from silly_questions.capture.redaction import redact
 from silly_questions.store.db import transaction
 from silly_questions.store.text import normalize_phrasing
 from silly_questions.store.types import (
@@ -27,6 +28,9 @@ from silly_questions.store.types import (
 
 HOOK_JUSTIFICATION = "automatic raw capture"
 _LOW_TRUST: frozenset[str] = frozenset({"low", "unknown"})
+# Source kinds whose content the reasoner produced or a human vouched for; every other kind (web page, file, mail, ...)
+# is external content and may only be low or unknown trust, so it always goes through the quarantine (spec §5.2).
+_HIGH_TRUST_KINDS: frozenset[str] = frozenset({"own_execution", "test", "human"})
 _RAW_REQUIRED: frozenset[str] = frozenset({"logic", "human"})
 _Schema = Literal["main", "q"]
 _Table = Literal["source", "question", "raw_capture", "memory_item", "task_case", "task_family", "answer"]
@@ -84,6 +88,16 @@ def _nonblank(value: str | None, name: str) -> None:
         raise WriteRejected(f"{name} must not be blank")
 
 
+def _no_secret(value: str | None, name: str) -> None:
+    """Fail closed when free text contains a credential; the message names the field and kind, never the value."""
+    if value is None:
+        return
+    _, found = redact(value)
+    if found:
+        kinds = ", ".join(dict.fromkeys(red.kind for red in found))
+        raise WriteRejected(f"secret in field {name!r} ({kinds}); rephrase without it")
+
+
 def _dump(value: object, name: str) -> str:
     try:
         return json.dumps(value, sort_keys=True)
@@ -109,7 +123,10 @@ class WriteService:
         self._authorize(ctx, "create_source")
         _nonblank(kind, "kind")
         _nonblank(location, "location")
+        _no_secret(location, "location")
         _enum(trust, Trust, "trust")
+        if trust not in _LOW_TRUST and kind not in _HIGH_TRUST_KINDS:
+            raise WriteRejected(f"source kind {kind!r} may only have trust low or unknown, not {trust!r}")
         source_id = self._new_id("src")
         with self._write():
             self.conn.execute(
@@ -132,6 +149,8 @@ class WriteService:
         self._authorize(ctx, "create_question")
         _nonblank(template, "template")
         _nonblank(why_no_existing, "why_no_existing")
+        _no_secret(template, "template")
+        _no_secret(why_no_existing, "why_no_existing")
         schema_json = _dump(params_schema, "params_schema")
         question_id = self._new_id("q")
         with self._write():
@@ -154,6 +173,7 @@ class WriteService:
         self._authorize(ctx, "map_alias")
         normalized = normalize_phrasing(phrasing)
         _nonblank(normalized, "phrasing")
+        _no_secret(phrasing, "phrasing")
         _enum(mapped_by, MappedBy, "mapped_by")
         if not 0.0 <= confidence <= 1.0:
             raise WriteRejected(f"confidence must be within [0, 1]: {confidence!r}")
@@ -191,6 +211,7 @@ class WriteService:
     ) -> RecordResult:
         self._authorize(ctx, "record_answer")
         _nonblank(content, "content")
+        _no_secret(content, "content")
         _enum(verification, Verification, "verification")
         context_json = _dump(context_values, "context_values")
         valid_from_s, valid_to_s = _iso_or_none(valid_from), _iso_or_none(valid_to)
@@ -261,6 +282,8 @@ class WriteService:
     ) -> str:
         self._authorize(ctx, "record_case")
         _nonblank(task, "task")
+        _no_secret(task, "task")
+        _no_secret(success_criterion, "success_criterion")
         _enum(language, Language, "language")
         _enum(verifiability, Verifiability, "verifiability")
         _enum(outcome, Outcome, "outcome")
@@ -328,6 +351,8 @@ class WriteService:
     ) -> str:
         self._authorize(ctx, "record_hypothesis")
         _nonblank(statement, "statement")
+        _no_secret(statement, "statement")
+        _no_secret(suspected_cause, "suspected_cause")
         _enum(outcome, HypothesisOutcome, "outcome")
         if outcome == "refuted":
             _nonblank(suspected_cause, "suspected_cause of a refuted hypothesis")
@@ -352,6 +377,13 @@ class WriteService:
         self._authorize(ctx, "propose_term")
         _nonblank(source_term, "source_term")
         _nonblank(target_term, "target_term")
+        for name, text in (
+            ("source_term", source_term),
+            ("target_term", target_term),
+            ("definition", definition),
+            ("context", context),
+        ):
+            _no_secret(text, name)
         term_id = self._new_id("term")
         with self._write():
             self.conn.execute(
@@ -463,6 +495,8 @@ class WriteService:
         _enum(ctx.run_kind, RunKind, "run_kind")
         _nonblank(ctx.occasion, "occasion")
         _nonblank(ctx.justification, "justification")
+        if operation != "append_raw_capture":
+            _no_secret(ctx.justification, "justification")
         if operation == "append_raw_capture":
             if ctx.actor != "hook":
                 raise WriteRejected("only the hook actor may append raw captures")

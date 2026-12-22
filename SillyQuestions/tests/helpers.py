@@ -1,8 +1,41 @@
 """Shared test helpers."""
 
 import sqlite3
+import uuid
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from silly_questions.daemon.client import DaemonClient
 
 NOW = "2026-01-01T00:00:00Z"
+HOOKED_ACTORS = frozenset({"memory", "curator"})
+
+
+class HookedClient(DaemonClient):
+    """Daemon client that plays the PreToolUse hook for writes, for tests that are not about write authorization.
+
+    Before a write as ``memory`` or ``curator`` whose ``ctx`` has no ``tool_use_id``, it sends the ``pre`` report the
+    hook would send (``agent_type`` = actor, session from ``ctx`` or ``session_id``) and passes the report's id.
+    """
+
+    def __init__(self, socket_path: Path, timeout_s: float = 2.0, *, session_id: str = "hooked") -> None:
+        super().__init__(socket_path, timeout_s)
+        self._session_id = session_id
+
+    def call(self, op: str, args: Mapping[str, Any], ctx: Mapping[str, Any] | None = None) -> Any:
+        if ctx is not None and ctx.get("actor") in HOOKED_ACTORS and "tool_use_id" not in ctx:
+            tool_use_id = f"toolu_{uuid.uuid4().hex}"
+            report = {
+                "session_id": ctx.get("session_id", self._session_id),
+                "agent_type": ctx["actor"],
+                "tool": f"mcp__silly_questions__{op}",
+                "phase": "pre",
+                "tool_use_id": tool_use_id,
+            }
+            super().call("report_tool_call", report)
+            ctx = {**ctx, "tool_use_id": tool_use_id}
+        return super().call(op, args, ctx)
 
 
 def seed_basic(conn: sqlite3.Connection) -> dict[str, str]:

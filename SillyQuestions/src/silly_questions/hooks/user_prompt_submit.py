@@ -1,4 +1,8 @@
-"""UserPromptSubmit hook: catch up the capture, then inject the hint (reasoner only)."""
+"""UserPromptSubmit hook: catch up the capture, then inject the hint (reasoner only).
+
+The hint request carries ``deadline``, the wall-clock time (epoch seconds) at which this hook stops waiting for the
+answer. The daemon drops a hint it finishes later, so that it never records a hint as shown that did not arrive.
+"""
 
 import sys
 import time
@@ -16,9 +20,9 @@ def handle(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     client(max(deadline - time.monotonic(), 0.05)).call(
         "capture", {"session_id": session_id, "transcript_path": payload["transcript_path"]}
     )
-    result = client(max(deadline - time.monotonic(), 0.05)).call(
-        "hint", {"session_id": session_id, "prompt": payload["prompt"]}
-    )
+    budget = max(deadline - time.monotonic(), 0.05)
+    hint_args = {"session_id": session_id, "prompt": payload["prompt"], "deadline": time.time() + budget}
+    result = client(budget).call("hint", hint_args)
     if result["text"] is None:
         return None
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": result["text"]}}

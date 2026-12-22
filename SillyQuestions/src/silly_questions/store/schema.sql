@@ -164,7 +164,8 @@ create table session (
     cc_version text,
     agent_type text,
     started_at text not null,
-    reminder_issued_at text
+    reminder_issued_at text,
+    transcript_path text
 );
 
 create table protocol (

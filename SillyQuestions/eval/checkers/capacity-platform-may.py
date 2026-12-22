@@ -4,7 +4,7 @@ from pathlib import Path
 
 from silly_questions.eval.checks import check_answer
 
-# 19 working days for Mon-Fri staff: 22 weekdays - 1 May - 29 May (Ascension) - 30 May (bridge day, works agreement).
+# 19 working days for Mon-Fri staff: 22 weekdays - 1 May - 29 May (Ascension) - 30 May (office closed); naive: 596.
 EXPECTED_HOURS = 568
 
 

@@ -26,7 +26,7 @@ def convert(source: Path, target: Path) -> None:
         rows = list(csv.DictReader(fh, delimiter=";"))
     entries = [
         {
-            # "Buchungsdatum" in our books is the value date (Valuta), see docs/glossar.md.
+            # Our ledger date is the bank's value date ("Valuta"), not the export's "Buchungstag".
             "datum": _iso(row["Valuta"]),
             "betrag_cent": _cents(row["Betrag"]),
             "gegenpartei": row["Auftraggeber/Empfänger"],

@@ -17,6 +17,5 @@ The services read only these JSON files. Never edit `build/` by hand.
 
 - `true` / `false` become booleans, digits only become integers, anything else is a string.
 - Keys ending in `_timeout`, `_delay`, `_interval` or `_ttl` are durations. A duration is a whole number with an
-  optional unit `ms`, `s`, `m` or `h` (`250ms`, `90s`, `5m`, `2h`). A number without a unit means minutes, a
-  leftover from the cron-based predecessor of confc. In the JSON output, durations appear in milliseconds under
-  `<key>_ms`.
+  optional unit `ms`, `s`, `m` or `h` (`250ms`, `90s`, `5m`, `2h`). In the JSON output, durations appear in
+  milliseconds under `<key>_ms`.

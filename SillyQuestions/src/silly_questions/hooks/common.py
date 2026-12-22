@@ -63,7 +63,7 @@ def log(event: str, started: float, error: BaseException | None = None) -> None:
         line = f"{stamp} hook={event} error={error_class} ms={(time.monotonic() - started) * 1000:.0f}\n"
         with path.open("a", encoding="utf-8") as handle:
             handle.write(line)
-    except Exception:  # noqa: BLE001 - diagnostics must never break a hook
+    except Exception:  # noqa: S110 - diagnostics must never break a hook
         pass
 
 
@@ -77,6 +77,6 @@ def run_hook(event: str, handler: Handler, *, scoped: bool = True) -> int:
         answer = handler(payload)
         if answer is not None:
             sys.stdout.write(json.dumps(answer))
-    except Exception as exc:  # noqa: BLE001 - a hook never fails the session
+    except Exception as exc:  # a hook never fails the session
         log(event, started, exc)
     return 0

@@ -1,7 +1,7 @@
 # Ledger-Format
 
 Eine Datei pro Kontoauszug, JSON Lines (UTF-8), ein Objekt pro Umsatz. Alle Umsätze des Auszugs kommen in die
-Datei, auch wenn ein Datum außerhalb des Auszugsmonats liegt.
+Datei.
 
 | Feld          | Typ                  | Inhalt                                              |
 |---------------|----------------------|-----------------------------------------------------|

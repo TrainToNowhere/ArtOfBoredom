@@ -23,6 +23,8 @@ EventType = Literal[
     "refuted",
     "capture_skipped",
     "mapping_corrected",
+    "report_reminded",
+    "post_write_failed",
 ]
 _EVENT_TYPES: frozenset[str] = frozenset(get_args(EventType))
 _RUN_KINDS: frozenset[str] = frozenset(get_args(RunKind))
@@ -54,7 +56,7 @@ class EventRecorder:
 
     def record(
         self,
-        type: EventType,  # noqa: A002 - part of the specified interface
+        type: EventType,  # part of the specified interface
         *,
         session_id: str | None = None,
         item_id: str | None = None,

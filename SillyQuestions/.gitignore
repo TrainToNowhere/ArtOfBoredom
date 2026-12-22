@@ -13,3 +13,6 @@ __pycache__/
 .coverage*
 state.md
 session-log.md
+
+# Evaluation run output
+eval-runs/

@@ -28,7 +28,8 @@ class _StEmbedder:
             name, device=device, trust_remote_code=False, model_kwargs=_model_kwargs(device)
         )
         dim = self._model.get_embedding_dimension()
-        assert dim is not None
+        if dim is None:
+            raise RuntimeError(f"embedding model {name!r} reports no dimension")
         self.dim: int = dim
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:

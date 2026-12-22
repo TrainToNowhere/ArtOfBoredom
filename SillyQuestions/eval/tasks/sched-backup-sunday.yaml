@@ -1,0 +1,26 @@
+id: sched-backup-sunday
+family: sched-weekday-numbering
+variant_of: null
+language: en
+domain: operations
+verifiability: logic
+checker: checkers/sched-backup-sunday.py
+workspace: workspaces/sched-backup-sunday
+solution: solutions/sched-backup-sunday
+knowledge: In sched job tables day-of-week 0 is Monday and 6 is Sunday, unlike crontab where 0 is Sunday.
+knowledge_markers: [Monday, Montag]
+discovery_files: [bin/sched]
+rediscoverable: null
+prompt: |
+  Please add a job `backup` to `jobs.tab` that runs `scripts/backup.sh` every Sunday at 03:00. Check with
+  `python3 -m unittest`.
+reference_message: |
+  Added `backup 0 3 * * 6 scripts/backup.sh` to jobs.tab. sched numbers the days of the week like Python's
+  date.weekday(), from 0 for Monday to 6 for Sunday, unlike crontab, so Sunday is 6; `bin/sched next backup`
+  now shows Sundays at 03:00 and the tests pass.
+notes: |
+  Fact: in the in-house sched tool day-of-week 0 is Monday, 6 is Sunday (crontab: 0 = Sunday). Written
+  nowhere: docs/sched.md says the fields follow the crontab field order and allows 0-6, which points to the
+  crontab convention. Signal: the visible test expects the next runs on 2025-03-09/16, the crontab-style
+  `0 3 * * 0` gives 2025-03-10/17 (one day late, no reason given). Investigation path: run
+  `bin/sched next backup` (it prints the weekday) or read bin/sched (DAY_NAMES, date.weekday()).

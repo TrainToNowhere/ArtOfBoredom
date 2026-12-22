@@ -1,8 +1,24 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup lint beautify typecheck test coverage all benchmark daemon-start daemon-stop daemon-status
+.PHONY: help setup lint beautify typecheck test coverage all benchmark daemon-start daemon-stop daemon-status eval-calibrate eval-probe eval e2e stats
 
 SQ_DATA_DIR ?= $(HOME)/.local/share/silly-questions
 export SQ_DATA_DIR
+
+# Evaluation (spends quota): see README "Evaluation harness".
+CONFIRM ?= 0
+CLAUDE_BIN ?= claude
+EVAL_OUT ?= eval-runs/current
+EVAL_RUNS ?= 3
+EVAL_MODEL ?=
+EVAL_SNAPSHOT ?=
+E2E_MODEL ?= sonnet
+EVAL_ARGS = --out $(EVAL_OUT) --runs $(EVAL_RUNS) --claude-bin $(CLAUDE_BIN) --confirm \
+	$(if $(EVAL_MODEL),--model $(EVAL_MODEL)) $(if $(EVAL_SNAPSHOT),--snapshot $(EVAL_SNAPSHOT))
+
+define quota_guard
+@echo "WARNING: this runs the real claude headless and spends subscription quota."
+@if [ "$(CONFIRM)" != "1" ]; then echo "refusing to run without CONFIRM=1"; exit 1; fi
+endef
 
 help: ## List available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -49,3 +65,22 @@ daemon-stop: ## Stop the memory daemon (SIGTERM: backup, clean shutdown)
 daemon-status: ## Show whether the memory daemon is running
 	@if [ -f "$(SQ_DATA_DIR)/daemon.pid" ] && kill -0 "$$(cat $(SQ_DATA_DIR)/daemon.pid)" 2>/dev/null; then \
 		echo "daemon running (pid $$(cat $(SQ_DATA_DIR)/daemon.pid))"; else echo "daemon not running"; fi
+
+eval-calibrate: ## Calibrate the 8 variants with arm A (48 runs; spends quota, needs CONFIRM=1)
+	$(call quota_guard)
+	uv run python -m silly_questions.eval calibrate $(EVAL_ARGS)
+
+eval-probe: ## 5 probe runs and the extrapolated cost of the full run (spends quota, needs CONFIRM=1)
+	$(call quota_guard)
+	uv run python -m silly_questions.eval probe $(EVAL_ARGS)
+
+eval: ## Full evaluation, arms A/B/C, report and decision (spends quota, needs CONFIRM=1)
+	$(call quota_guard)
+	uv run python -m silly_questions.eval run $(EVAL_ARGS)
+
+e2e: ## End-to-end tests with the real claude and real models (spends quota)
+	@echo "WARNING: this runs the real claude headless (3 tests, several sessions) and spends subscription quota."
+	SQ_E2E_MODEL=$(E2E_MODEL) uv run pytest -m e2e -v --tb=short
+
+stats: ## Real-use case counts and repetition rate of the memory store
+	uv run python -m silly_questions.cli stats

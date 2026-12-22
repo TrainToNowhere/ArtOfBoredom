@@ -15,12 +15,7 @@ Kernarbeitszeit ist an vertraglichen Arbeitstagen von 10:00 bis 15:00 Uhr; auße
 
 Mobiles Arbeiten ist an bis zu drei Tagen pro Woche möglich. Teamtage stimmt jedes Team selbst ab.
 
-## § 4 Betriebliche freie Tage
-
-Am Freitag nach Christi Himmelfahrt (Brückentag) sowie am 24. und 31. Dezember bleibt der Standort geschlossen.
-Dafür wird kein Urlaub genommen; die Tage gelten als bezahlte freie Tage.
-
-## § 5 Überstunden
+## § 4 Überstunden
 
 Bis zu 40 Überstunden können ins nächste Quartal übertragen werden. Darüber hinaus ist die Zustimmung der
 Teamleitung nötig; der Ausgleich erfolgt in Freizeit.

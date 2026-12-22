@@ -15,6 +15,7 @@ def handle(payload: Mapping[str, Any]) -> None:
             "session_id": payload["session_id"],
             "cc_version": claude_code_version(os.environ),
             "agent_type": payload["agent_type"],
+            "transcript_path": payload["transcript_path"],
         },
     )
 

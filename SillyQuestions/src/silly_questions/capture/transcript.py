@@ -1,5 +1,16 @@
-"""Incremental, idempotent, fail-closed capture of Claude Code session transcripts."""
+"""Incremental, idempotent, fail-closed capture of Claude Code session transcripts.
 
+Only conversation entries are kept: JSON lines whose ``type`` is in ``CONVERSATION_TYPES`` (tool calls and their
+results are part of ``assistant`` and ``user`` entries); lines that are not a JSON object, or have no ``type``, are
+kept as they are.
+Claude Code 2.1.355 also writes request dumps (``api-request*``), attachments (prompt snapshots, agent listings,
+credential and organisation context) and bookkeeping entries into the transcript (observed: about nine tenths of a
+small session's bytes). They duplicate the conversation, crowd out the evidence the memory subagent reads with a
+character limit, skew language detection and hold personal context. The capture's byte range still covers them, so
+the offset moves past them.
+"""
+
+import json
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,12 +21,15 @@ from silly_questions.events.recorder import EventRecorder
 from silly_questions.store.types import RawKind, Redaction
 from silly_questions.write.service import WriteContext, WriteService
 
+CONVERSATION_TYPES = frozenset({"user", "assistant", "system", "summary"})
+
 
 @dataclass(frozen=True)
 class CaptureResult:
     new_bytes: int
     capture_ids: tuple[str, ...]
     skipped: bool
+    work: tuple[int, int] = (0, 0)  # (tool calls, failed tool results) of the newly stored transcript block
 
 
 class TranscriptCapturer:
@@ -38,10 +52,10 @@ class TranscriptCapturer:
             block = data[:end]
         except FileNotFoundError:
             pass
-        text = block.decode("utf-8", errors="replace")
+        text = _conversation(block.decode("utf-8", errors="replace"))
         snapshot = last_assistant_message if last_assistant_message and last_assistant_message.strip() else None
         try:
-            redacted, redactions = redact(text) if block else ("", [])
+            redacted, redactions = redact(text) if text else ("", [])
             snap = redact(snapshot) if snapshot is not None else None
         except Exception as exc:  # fail closed: any scanner error means nothing is written
             return self._skip(session_id, f"redaction failed: {type(exc).__name__}")
@@ -52,13 +66,15 @@ class TranscriptCapturer:
             occasion=f"session:{session_id}",
             justification="automatic raw capture",
         )
-        new_offset = offset + len(block)
+        new_offset = offset + len(block) if text else offset  # a dump-only block is read again next time
         ids: list[str] = []
-        if block:
+        if text:
             ids.append(self._append(ctx, session_id, "transcript", offset, new_offset, redacted, redactions, True))
         if snap is not None:
             ids.append(self._append(ctx, session_id, "stop_snapshot", new_offset, new_offset, snap[0], snap[1], False))
-        return CaptureResult(new_bytes=len(block), capture_ids=tuple(ids), skipped=False)
+        return CaptureResult(
+            new_bytes=new_offset - offset, capture_ids=tuple(ids), skipped=False, work=count_work(redacted)
+        )
 
     def _append(
         self,
@@ -92,3 +108,42 @@ class TranscriptCapturer:
     def _skip(self, session_id: str, reason: str) -> CaptureResult:
         self._events.record("capture_skipped", session_id=session_id, reason=reason)
         return CaptureResult(new_bytes=0, capture_ids=(), skipped=True)
+
+
+def _conversation(text: str) -> str:
+    return "".join(line for line in text.splitlines(keepends=True) if _is_conversation(line))
+
+
+def _is_conversation(line: str) -> bool:
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return True
+    return not isinstance(entry, dict) or "type" not in entry or entry["type"] in CONVERSATION_TYPES
+
+
+def count_work(transcript_text: str) -> tuple[int, int]:
+    """Count (tool calls, failed tool results) in JSONL conversation text; subagent (sidechain) entries are ignored.
+
+    Lenient: unparseable lines and unexpected shapes count as nothing, and nothing raises.
+    """
+    calls = failed = 0
+    for line in transcript_text.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or entry.get("isSidechain") is True:
+            continue
+        message = entry.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            if entry.get("type") == "assistant" and part.get("type") == "tool_use":
+                calls += 1
+            elif entry.get("type") == "user" and part.get("type") == "tool_result" and part.get("is_error") is True:
+                failed += 1
+    return calls, failed

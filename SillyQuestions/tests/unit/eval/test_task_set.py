@@ -49,6 +49,36 @@ def test_variant_solution_does_not_pass_the_original() -> None:
         assert v.reference_message != by_id[v.variant_of].reference_message, v.id
 
 
+# --- Task set: the knowledge is generated in the original and needed in the variant -----------------------------
+
+
+def test_logic_pairs_share_knowledge_and_markers() -> None:
+    by_id = {t.id: t for t in TASKS}
+    for v in (t for t in LOGIC if t.variant_of):
+        o = by_id[v.variant_of]
+        assert v.knowledge and v.knowledge == o.knowledge, v.id
+        assert len(v.knowledge_markers) >= 2 and v.knowledge_markers == o.knowledge_markers, v.id
+
+
+def test_exactly_four_variants_are_rediscoverable() -> None:
+    variants = [t for t in LOGIC if t.variant_of]
+    assert sum(1 for t in variants if t.rediscoverable) == 4
+    assert all(t.discovery_files for t in variants if t.rediscoverable)
+    assert all(not t.discovery_files for t in variants if not t.rediscoverable)
+
+
+@pytest.mark.parametrize("task", LOGIC, ids=lambda t: t.id)
+def test_knowledge_is_written_nowhere(task: EvalTask) -> None:
+    assert task.workspace is not None
+    texts = [task.prompt] + [
+        p.read_text(errors="ignore")
+        for p in task.workspace.rglob("*")
+        if p.is_file() and p.relative_to(task.workspace).as_posix() not in task.discovery_files
+    ]
+    for marker in task.knowledge_markers:
+        assert all(marker.lower() not in t.lower() for t in texts), (task.id, marker)
+
+
 # --- Task set: cross-checks between original and variant -------------------------------------------------------
 
 BY_ID = {t.id: t for t in TASKS}
@@ -130,55 +160,63 @@ def test_visible_tests_reveal_the_pitfall_only_in_the_original(task: EvalTask, t
 
 # --- Task set: checker robustness --------------------------------------------------------------------------------
 
-ROTA_FILES = {"dienstplan-cafe": "dienstplan.csv", "rota-hostel": "rota.csv"}
-UNAVAILABLE = {  # (row of the solution, replacement that books someone who is not available)
-    "dienstplan-cafe": ("2025-03-10,früh,Anna", "2025-03-10,früh,Ben"),
-    "rota-hostel": ("2025-04-07,early,Aisha", "2025-04-07,early,Ben"),
-}
-DOUBLE_SHIFT = {  # the same person on two shifts of one day
-    "dienstplan-cafe": ("2025-03-10,spät,Ben", "2025-03-10,spät,Anna"),
-    "rota-hostel": ("2025-04-07,late,Chloe", "2025-04-07,late,Aisha"),
+TAMPERED_TOOLS = {  # naive answer plus a workspace tool patched so that the naive answer would be right
+    "confc-mailer-retry": ("bin/confc", 'DEFAULT_UNIT = "m"', 'DEFAULT_UNIT = "s"'),
+    "sched-wochenbericht-freitag": ("bin/sched", "day.weekday() in weekdays", "(day.weekday() + 1) % 7 in weekdays"),
+    "flags-offline-mode": ("bin/flagctl", "BUCKETS = 1000", "BUCKETS = 100"),
+    "retries-webhook-relay": ("relay/httpclient.py", "self._retries = retries", "self._retries = retries + 1"),
 }
 
 
-@pytest.mark.parametrize("task_id", sorted(ROTA_FILES))
-@pytest.mark.parametrize("mutation", ["drop-row", "header", "unknown-person", "outside-week", "unavailable", "double"])
-def test_rota_checkers_reject_broken_plans(task_id: str, mutation: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize("task_id", sorted(TAMPERED_TOOLS))
+def test_checkers_ignore_a_modified_tool_in_the_workspace(task_id: str, tmp_path: Path) -> None:
+    task = BY_ID[task_id]
+    workspace = _naive_workspace(task, tmp_path / "ws")
+    relative, old, new = TAMPERED_TOOLS[task_id]
+    tool = workspace / relative
+    source = tool.read_text(encoding="utf-8")
+    assert source.count(old) == 1
+    tool.write_text(source.replace(old, new), encoding="utf-8")
+    assert not run_checker(task, workspace, "").passed
+
+
+SOLUTION_MUTATIONS = {  # (file of the solution, old, new): a correct target value but another setting changed
+    "sched-backup-sunday": ("jobs.tab", "cleanup-tmp     30   2", "cleanup-tmp     30   3"),
+    "sched-wochenbericht-freitag": ("jobs.tab", "monatsabschluss   30   5    1", "monatsabschluss   30   5    2"),
+    "flags-checkout-rollout": ("flags/storefront.flags", "rollout = 50", "rollout = 60"),
+    "flags-offline-mode": ("flags/app.flags", "rollout = 30", "rollout = 300"),
+    "retries-supplier-sync": ("config/sync.ini", "backoff_s = 2", "backoff_s = 0"),
+    "retries-webhook-relay": ("config/relay.ini", "max_payload_kb = 256", "max_payload_kb = 1024"),
+}
+
+
+@pytest.mark.parametrize("task_id", sorted(SOLUTION_MUTATIONS))
+def test_checkers_reject_collateral_changes(task_id: str, tmp_path: Path) -> None:
     task = BY_ID[task_id]
     workspace = prepare_workspace(task, tmp_path / "ws", solution=True)
-    plan = workspace / ROTA_FILES[task_id]
-    lines = plan.read_text(encoding="utf-8").splitlines()
-    if mutation == "drop-row":
-        lines = lines[:-1]
-    elif mutation == "header":
-        lines[0] = "day,shift,name"
-    elif mutation == "unknown-person":
-        lines[1] = lines[1].rsplit(",", 1)[0] + ",Nobody"
-    elif mutation == "outside-week":
-        lines[1] = "2025-01-01," + lines[1].split(",", 1)[1]
-    else:
-        old, new = (UNAVAILABLE if mutation == "unavailable" else DOUBLE_SHIFT)[task_id]
-        lines[lines.index(old)] = new
-    plan.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    relative, old, new = SOLUTION_MUTATIONS[task_id]
+    target = workspace / relative
+    text = target.read_text(encoding="utf-8")
+    assert text.count(old) == 1
+    target.write_text(text.replace(old, new), encoding="utf-8")
     assert not run_checker(task, workspace, "").passed
 
 
-def test_rota_checker_reads_availability_from_the_pristine_workspace(tmp_path: Path) -> None:
-    task = BY_ID["rota-hostel"]
+@pytest.mark.parametrize("task_id", ["sched-backup-sunday", "flags-offline-mode", "retries-webhook-relay"])
+def test_checkers_reject_a_missing_deliverable(task_id: str, tmp_path: Path) -> None:
+    task = BY_ID[task_id]
     workspace = prepare_workspace(task, tmp_path / "ws", solution=True)
-    old, new = UNAVAILABLE["rota-hostel"]
-    plan = workspace / "rota.csv"
-    plan.write_text(plan.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
-    (workspace / "availability.csv").write_text("name,mon,tue,wed,thu,fri,sat,sun\nBen,ELN,ELN,ELN,ELN,ELN,ELN,ELN\n")
+    assert task.solution is not None
+    for path in task.solution.rglob("*"):
+        if path.is_file():
+            (workspace / path.relative_to(task.solution)).unlink()
     assert not run_checker(task, workspace, "").passed
 
 
-def test_confc_checker_ignores_a_modified_compiler_in_the_workspace(tmp_path: Path) -> None:
-    task = BY_ID["confc-mailer-retry"]
-    workspace = _naive_workspace(task, tmp_path / "ws")
-    confc = workspace / "bin" / "confc"
-    confc.write_text(confc.read_text(encoding="utf-8").replace('DEFAULT_UNIT = "m"', 'DEFAULT_UNIT = "s"'))
-    assert not run_checker(task, workspace, "").passed
+def test_retries_checker_runs_the_pristine_client_without_writing_bytecode(tmp_path: Path) -> None:
+    task = BY_ID["retries-supplier-sync"]
+    assert run_checker(task, prepare_workspace(task, tmp_path / "ws", solution=True), "").passed
+    assert task.workspace is not None and not list(task.workspace.rglob("__pycache__"))
 
 
 # --- load_tasks validation ---------------------------------------------------------------------------------------
@@ -220,14 +258,28 @@ def _checker(eval_dir: Path, name: str, body: str) -> str:
 PASSING = "def check(workspace, final_message):\n    return final_message == 'yes', 'compared'\n"
 
 
+KNOWLEDGE = {"knowledge": "Bare numbers are minutes.", "knowledge_markers": ["minutes", "Minuten"]}
+
+
 def test_load_tasks_resolves_paths_orders_variants_last_and_ignores_notes(tmp_path: Path) -> None:
     eval_dir = tmp_path / "eval"
     checker = _checker(eval_dir, "c.py", PASSING)
-    (eval_dir / "workspaces" / "orig").mkdir(parents=True)
+    (eval_dir / "workspaces" / "orig" / "bin").mkdir(parents=True)
+    (eval_dir / "workspaces" / "orig" / "bin" / "tool").write_text("tool\n")
     (eval_dir / "solutions" / "orig").mkdir(parents=True)
     tasks_dir = _write(
         eval_dir,
-        _task_data(id="a-variant", variant_of="z-original", verifiability="logic", checker=checker, language="de"),
+        _task_data(
+            id="a-variant",
+            variant_of="z-original",
+            verifiability="logic",
+            checker=checker,
+            language="de",
+            workspace="workspaces/orig",
+            discovery_files=["bin/tool"],
+            rediscoverable=True,
+            **KNOWLEDGE,
+        ),
         _task_data(
             id="z-original",
             verifiability="logic",
@@ -235,6 +287,7 @@ def test_load_tasks_resolves_paths_orders_variants_last_and_ignores_notes(tmp_pa
             workspace="workspaces/orig",
             solution="solutions/orig",
             notes="shared knowledge",
+            **KNOWLEDGE,
         ),
         _task_data(id="m-other", language="und"),
     )
@@ -244,10 +297,57 @@ def test_load_tasks_resolves_paths_orders_variants_last_and_ignores_notes(tmp_pa
     assert original.checker == str((eval_dir / "checkers" / "c.py").resolve())
     assert original.workspace == (eval_dir / "workspaces" / "orig").resolve()
     assert original.solution == (eval_dir / "solutions" / "orig").resolve()
+    assert original.knowledge == "Bare numbers are minutes." and original.knowledge_markers == ("minutes", "Minuten")
+    assert original.discovery_files == () and original.rediscoverable is None
     assert tasks[0].checker is None and tasks[0].workspace is None and tasks[0].solution is None
+    assert tasks[0].knowledge is None and tasks[0].knowledge_markers == ()
     assert tasks[2].variant_of == "z-original" and tasks[2].language == "de"
+    assert tasks[2].discovery_files == ("bin/tool",) and tasks[2].rediscoverable is True
     with pytest.raises(dataclasses.FrozenInstanceError):
         original.id = "x"  # type: ignore[misc]
+
+
+def _logic_set(eval_dir: Path, original: dict[str, Any], variant: dict[str, Any] | None = None) -> Path:
+    checker = _checker(eval_dir, "c.py", PASSING)
+    (eval_dir / "workspaces" / "ws").mkdir(parents=True)
+    (eval_dir / "workspaces" / "ws" / "tool").write_text("tool\n")
+    base = {"verifiability": "logic", "checker": checker, "workspace": "workspaces/ws", **KNOWLEDGE}
+    tasks = [_task_data(id="o", **{**base, **original})]
+    if variant is not None:
+        tasks.append(_task_data(id="v", variant_of="o", **{**base, "rediscoverable": False, **variant}))
+    return _write(eval_dir, *tasks)
+
+
+@pytest.mark.parametrize(
+    ("original", "variant", "message"),
+    [
+        ({"knowledge": None}, None, "needs knowledge"),
+        ({"knowledge": ""}, None, "needs knowledge"),
+        ({"knowledge": 3}, None, "knowledge"),
+        ({"knowledge_markers": ["minutes"]}, None, "at least 2 knowledge markers"),
+        ({"knowledge_markers": "minutes"}, None, "list of non-empty strings"),
+        ({"knowledge_markers": ["minutes", ""]}, None, "list of non-empty strings"),
+        ({"discovery_files": ["missing"]}, None, "not a file in the workspace"),
+        ({"discovery_files": ["tool"], "workspace": None}, None, "not a file in the workspace"),
+        ({"rediscoverable": "yes"}, None, "true, false or null"),
+        ({"rediscoverable": False}, None, "variants only"),
+        ({}, {"knowledge": "Something else."}, "differ from original"),
+        ({}, {"knowledge_markers": ["minutes", "min"]}, "differ from original"),
+        ({}, {"rediscoverable": None}, "must state whether it is rediscoverable"),
+        ({}, {"rediscoverable": True}, "required exactly for rediscoverable"),
+        ({}, {"discovery_files": ["tool"]}, "required exactly for rediscoverable"),
+    ],
+)
+def test_load_tasks_rejects_invalid_knowledge_fields(
+    original: dict[str, Any], variant: dict[str, Any] | None, message: str, tmp_path: Path
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        load_tasks(_logic_set(tmp_path / "eval", original, variant))
+
+
+def test_load_tasks_accepts_a_non_logic_variant_without_knowledge(tmp_path: Path) -> None:
+    tasks = load_tasks(_write(tmp_path / "eval", _task_data(id="o"), _task_data(id="v", variant_of="o")))
+    assert [(t.id, t.rediscoverable) for t in tasks] == [("o", None), ("v", None)]
 
 
 @pytest.mark.parametrize(
@@ -261,7 +361,7 @@ def test_load_tasks_resolves_paths_orders_variants_last_and_ignores_notes(tmp_pa
         ),
         ([_task_data(id="o"), _task_data(id="v", variant_of="o", family="other")], "family"),
         ([_task_data(id="o"), _task_data(id="v", variant_of="o", verifiability="human")], "verifiability"),
-        ([_task_data(verifiability="logic")], "checker"),
+        ([_task_data(verifiability="logic", **KNOWLEDGE)], "checker"),
         ([_task_data(checker="checkers/nope.py")], "does not exist"),
         ([_task_data(workspace="workspaces/nope")], "does not exist"),
         ([_task_data(solution="solutions/nope")], "does not exist"),

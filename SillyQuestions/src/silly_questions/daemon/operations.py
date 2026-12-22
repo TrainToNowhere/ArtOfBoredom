@@ -2,9 +2,22 @@
 
 Input validation: ``args`` are checked key by key (unknown keys, missing keys and wrong types are ``InvalidRequest``);
 values only ever reach SQL as bound parameters. ``run_kind`` always comes from the daemon settings, never from a client.
+
+Write authorization (raises the bar, is not isolation): the socket does not authenticate its clients, so a write's
+``ctx.actor`` alone proves nothing. A write as any actor but ``hook`` and ``service`` (which the write service limits to
+raw captures and family assignment) is accepted only with a ``ctx.tool_use_id`` for which the PreToolUse hook sent a
+``pre`` report of the matching tool (``mcp__silly_questions__<op>``) from an agent of the same name as the actor
+(``agent_type`` ``memory`` for ``memory``, ``curator`` for ``curator``). The reasoner therefore cannot write as
+``memory`` by simply connecting to the socket from Bash. It can still forge a ``report_tool_call`` before its write, or
+open the database files directly: every local process that can reach the data directory can. Real isolation needs
+Claude Code's Bash sandbox with the data directory not writable (planned for later). The check relies on Claude Code's
+undocumented ``_meta["claudecode/toolUseId"]``, which equals the hook's ``tool_use_id`` (findings S9). The hook reports
+a few ms before the call arrives; the server retries a write whose report is missing for up to ``REPORT_WAIT_S``
+(``AwaitingReport``) so that the worker stays free to accept the report.
 """
 
 import json
+import logging
 import sqlite3
 import uuid
 from collections import deque
@@ -25,13 +38,18 @@ from silly_questions.retrieval.models import Embedder, Reranker
 from silly_questions.retrieval.ranking import DEFAULT_WEIGHTS, Scored, rank
 from silly_questions.store.db import transaction
 from silly_questions.store.types import RunKind, Verification
-from silly_questions.write.service import DecompositionNode, WriteContext, WriteService
+from silly_questions.write.service import DecompositionNode, WriteContext, WriteRejected, WriteService
 
 MEMORY_TOOL_PREFIX = "mcp__silly_questions__"
 MEMORY_AGENT = "memory"
 RECENT_PRE_REPORT_S = 10.0
 MAX_REPORTS = 1000
 MAX_SESSIONS = 1000
+# Stop-hook reminder after substantial work (user decision D19). Starting values, to be checked in the evaluation probe.
+REMINDER_TOOL_CALLS = 5
+REMINDER_FAILED_RESULTS = 1
+
+log = logging.getLogger("silly_questions.daemon")
 
 _HELPED = frozenset({"yes", "no", "neutral"})
 _VERIFICATIONS = frozenset(get_args(Verification))
@@ -39,10 +57,15 @@ _PHASES = frozenset({"pre", "post"})
 _CTX_KEYS = frozenset(
     {"actor", "occasion", "justification", "evidence", "session_id", "agent_type", "tool_use_id", "run_kind"}
 )
+_UNSTAMPED_ACTORS = frozenset({"hook", "service"})  # the write service limits them; no hook report needed
 
 
 class InvalidRequest(Exception):
     """The request (op, args or ctx) is malformed."""
+
+
+class AwaitingReport(WriteRejected):
+    """The hook's ``pre`` report of this write is not there (yet). The server retries for a short time, then rejects."""
 
 
 # ---- argument validation -----------------------------------------------------------------------
@@ -186,6 +209,10 @@ _WRITE_SPECS: dict[str, tuple[dict[str, Validator], dict[str, Validator]]] = {
 }
 
 
+def _is_transcript_path(path: Path) -> bool:
+    return path.is_absolute() and path.suffix == ".jsonl"
+
+
 def new_id(prefix: str) -> str:
     return f"{prefix.rstrip('_')}_{uuid.uuid4().hex}"
 
@@ -208,7 +235,7 @@ class _Events(EventRecorder):
         super().__init__(*args, **kwargs)
         self._run_kind = run_kind
 
-    def record(self, type: Any, **kwargs: Any) -> None:  # noqa: A002 - signature of the base class
+    def record(self, type: Any, **kwargs: Any) -> None:  # signature of the base class
         kwargs["run_kind"] = self._run_kind
         super().record(type, **kwargs)
 
@@ -287,12 +314,15 @@ class MemoryOperations:
         self._seq = 0
         self._last_case: dict[str, int] = {}
         self._last_reminder: dict[str, int] = {}
+        self._work: dict[str, tuple[int, int]] = {}  # per session since the last case or reminder: calls, failed
         self._last_hint: dict[str, list[str]] = {}
 
     def handle(self, op: str, args: Mapping[str, Any], ctx: Mapping[str, Any] | None) -> Any:
         """Run one operation."""
         if op in _WRITE_SPECS:
             return self._write_op(op, args, ctx)
+        if op == "session_evidence":
+            return self.op_session_evidence(args, ctx)
         method = getattr(self, f"op_{op}", None)
         if method is None:
             raise InvalidRequest("unknown op")
@@ -306,12 +336,20 @@ class MemoryOperations:
         return {"status": "ok", "schema_version": version, "run_kind": self._run_kind}
 
     def op_register_session(self, args: Mapping[str, Any]) -> dict[str, Any]:
-        p = _check(args, {"session_id": _str}, {"cc_version": _str, "agent_type": _str})
-        self._conn.execute(
-            "insert or ignore into session(id, cc_version, agent_type, started_at) values (?,?,?,?)",
-            (p["session_id"], p["cc_version"], p["agent_type"], format_timestamp(self._clock())),
-        )
+        p = _check(args, {"session_id": _str}, {"cc_version": _str, "agent_type": _str, "transcript_path": _str})
+        with transaction(self._conn):
+            self._conn.execute(
+                "insert or ignore into session(id, cc_version, agent_type, started_at) values (?,?,?,?)",
+                (p["session_id"], p["cc_version"], p["agent_type"], format_timestamp(self._clock())),
+            )
+            self._store_transcript_path(p["session_id"], p["transcript_path"])
         return {}
+
+    def _store_transcript_path(self, session_id: str, transcript_path: str | None) -> None:
+        """Remember where the session's transcript lives; anything but an absolute ``.jsonl`` path is ignored."""
+        if transcript_path is None or not _is_transcript_path(Path(transcript_path)):
+            return
+        self._conn.execute("update session set transcript_path = ? where id = ?", (transcript_path, session_id))
 
     def op_lookup_terms(self, args: Mapping[str, Any]) -> dict[str, Any]:
         p = _check(args, {"text": _str})
@@ -325,10 +363,43 @@ class MemoryOperations:
     def op_capture(self, args: Mapping[str, Any]) -> dict[str, Any]:
         p = _check(args, {"session_id": _str, "transcript_path": _str}, {"last_assistant_message": _str})
         path = Path(p["transcript_path"])
-        if not path.is_absolute() or path.suffix != ".jsonl":
+        if not _is_transcript_path(path):
             raise InvalidRequest("invalid argument: transcript_path")
+        with transaction(self._conn):
+            self._conn.execute(
+                "insert or ignore into session(id, cc_version, agent_type, started_at) values (?,NULL,NULL,?)",
+                (p["session_id"], format_timestamp(self._clock())),
+            )
+            self._store_transcript_path(p["session_id"], p["transcript_path"])
         result = self._capturer.capture(p["session_id"], path, p["last_assistant_message"])
+        self._add_work(p["session_id"], result.work)
         return {"new_bytes": result.new_bytes, "skipped": result.skipped}
+
+    def op_session_evidence(self, args: Mapping[str, Any], ctx: Mapping[str, Any] | None) -> dict[str, Any]:
+        """Capture the session's transcript up to now and list its transcript captures (ids and total length only).
+
+        The session is the one of the ``pre`` report of this tool call (``ctx.tool_use_id``), else ``args.session_id``.
+        """
+        p = _check(args, {}, {"session_id": _str})
+        c = _check(ctx or {}, {}, {"tool_use_id": _str})
+        session_id: str | None = p["session_id"]
+        report = self._find_report("session_evidence", c["tool_use_id"]) if c["tool_use_id"] is not None else None
+        if report is not None:
+            session_id = report.session_id
+        row = (
+            self._conn.execute("select transcript_path from session where id = ?", (session_id,)).fetchone()
+            if session_id is not None
+            else None
+        )
+        if session_id is None or row is None or row[0] is None:
+            raise InvalidRequest("unknown session or no transcript path")
+        self._add_work(session_id, self._capturer.capture(session_id, Path(row[0]), None).work)
+        captures = self._conn.execute(
+            "select id, length(content) from raw_capture where session_id = ? and kind = 'transcript' "
+            "order by byte_start, captured_at, id",
+            (session_id,),
+        ).fetchall()
+        return {"session_id": session_id, "capture_ids": [r[0] for r in captures], "chars": sum(r[1] for r in captures)}
 
     def op_record_usage_feedback(self, args: Mapping[str, Any]) -> dict[str, Any]:
         p = _check(args, {"item_id": _str, "helped": _str, "verification": _str}, {"session_id": _str})
@@ -350,7 +421,10 @@ class MemoryOperations:
     # ---- hint and search -----------------------------------------------------------------------
 
     def op_hint(self, args: Mapping[str, Any]) -> dict[str, Any]:
-        p = _check(args, {"session_id": _str, "prompt": _str})
+        """The hint for a prompt, or ``None``. Silent (``hint_silent`` with reason ``timeout``) when computing took
+        longer than ``hint_timeout_s`` or ended after the client's ``deadline`` (epoch seconds, optional): the client
+        has stopped waiting, so nothing may be recorded as shown."""
+        p = _check(args, {"session_id": _str, "prompt": _str}, {"deadline": _number})
         s = self._settings
         started = self._monotonic()
         now = self._clock()
@@ -361,7 +435,9 @@ class MemoryOperations:
             scored, terms, threshold=s.hint_threshold, max_items=s.hint_max_items, max_chars=s.hint_max_chars
         )
         session_id: str = p["session_id"]
-        timed_out = self._monotonic() - started > s.hint_timeout_s
+        timed_out = self._monotonic() - started > s.hint_timeout_s or (
+            p["deadline"] is not None and self._clock().timestamp() > p["deadline"]
+        )
         with transaction(self._conn):
             if timed_out or text is None:
                 self._events.record("hint_silent", session_id=session_id, reason="timeout" if timed_out else "no_match")
@@ -610,16 +686,28 @@ class MemoryOperations:
         return {}
 
     def op_report_due(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        """Whether the Stop hook should remind the reasoner to report the task; due by one of two rules.
+
+        - **Memory rule:** the reasoner consulted the memory subagent and no case was recorded after that. A
+          consultation is the ``pre`` report of an ``Agent(subagent_type=memory)`` call; it is covered by any case
+          recorded after it started (during the call, by a backgrounded subagent, or in a later report consultation).
+          The memory subagent's own tool calls never count, so its follow-up writes after ``record_case`` and the
+          ``post`` report of the covered call cannot ask for a second report.
+        - **Work rule (D19):** at least ``REMINDER_TOOL_CALLS`` tool calls or ``REMINDER_FAILED_RESULTS`` failed tool
+          results were captured since the last case or reminder.
+
+        Each reminder records a ``report_reminded`` event and resets both rules until the next consultation or work.
+        """
         session_id: str = _check(args, {"session_id": _str})["session_id"]
         last_use = max(
-            (r.seq for r in self._reports if r.session_id == session_id and self._is_memory_use(r)), default=0
+            (r.seq for r in self._reports if r.session_id == session_id and self._is_consultation(r)), default=0
         )
-        if last_use == 0:
-            return {"due": False, "reason": "no memory use in this session"}
-        if last_use <= self._last_case.get(session_id, 0):
-            return {"due": False, "reason": "case recorded after the last memory use"}
-        if last_use <= self._last_reminder.get(session_id, 0):
-            return {"due": False, "reason": "reminder already issued"}
+        reason = self._memory_reason(session_id, last_use)
+        calls, failed = self._work.get(session_id, (0, 0))
+        if reason is None and (calls >= REMINDER_TOOL_CALLS or failed >= REMINDER_FAILED_RESULTS):
+            reason = f"substantial work ({calls} tool calls, {failed} failed) but no case was recorded"
+        if reason is None:
+            return {"due": False, "reason": "no memory use and no substantial work since the last case or reminder"}
         now = format_timestamp(self._clock())
         with transaction(self._conn):
             self._conn.execute(
@@ -627,15 +715,27 @@ class MemoryOperations:
                 (session_id, now),
             )
             self._conn.execute("update session set reminder_issued_at = ? where id = ?", (now, session_id))
+            self._events.record("report_reminded", session_id=session_id, reason=reason)
         self._seq += 1
         _remember(self._last_reminder, session_id, self._seq)
-        return {"due": True, "reason": "memory was used but no case was recorded"}
+        self._work.pop(session_id, None)
+        return {"due": True, "reason": reason}
+
+    def _memory_reason(self, session_id: str, last_use: int) -> str | None:
+        if last_use == 0 or last_use <= self._last_case.get(session_id, 0):
+            return None
+        if last_use <= self._last_reminder.get(session_id, 0):
+            return None
+        return "memory was used but no case was recorded"
+
+    def _add_work(self, session_id: str, work: tuple[int, int]) -> None:
+        calls, failed = self._work.get(session_id, (0, 0))
+        _remember(self._work, session_id, (calls + work[0], failed + work[1]))
 
     @staticmethod
-    def _is_memory_use(report: _Report) -> bool:
-        if report.tool == f"{MEMORY_TOOL_PREFIX}record_case":
-            return False  # the report of the recording itself is not a reason to ask for another case
-        return report.agent_type == MEMORY_AGENT or report.tool.startswith(MEMORY_TOOL_PREFIX)
+    def _is_consultation(report: _Report) -> bool:
+        """The start of a consultation: the ``pre`` report of an ``Agent`` call to the memory subagent."""
+        return report.phase == "pre" and report.tool == "Agent" and report.agent_type == MEMORY_AGENT
 
     # ---- writes --------------------------------------------------------------------------------
 
@@ -643,26 +743,63 @@ class MemoryOperations:
         required, optional = _WRITE_SPECS[op]
         params = _check(args, required, optional)
         context = self._context(op, ctx)
+        self._authorize(op, context.actor, (ctx or {}).get("tool_use_id"))
         result = getattr(self._write, op)(context, **params)
-        if op == "create_question":
-            self._indexer.index_question(result)
-        elif op == "map_alias":
-            self._indexer.index_alias(result)
-        elif op == "record_case":
-            self._after_case(context, result)
-        elif op == "record_answer":
-            if params["verification"] in ("logic", "human"):
-                self._events.record(
-                    "confirmed",
-                    session_id=context.session_id,
-                    item_id=result.id,
-                    payload={"verification": params["verification"]},
-                )
-            return {"id": result.id, "store": result.store}
-        return result
+        target_id: str = result.id if op == "record_answer" else result
+        steps = self._post_write_steps(op, context, params, target_id)
+        failed = [name for name, step in steps if not self._post_write(op, context, target_id, name, step)]
+        if op == "record_case" and context.session_id is not None:
+            self._seq += 1
+            _remember(self._last_case, context.session_id, self._seq)
+            self._work.pop(context.session_id, None)
+        fields = {"id": result.id, "store": result.store} if op == "record_answer" else {"id": result}
+        if failed:
+            return {**fields, "warning": f"post_write_failed: {', '.join(failed)}"}
+        return fields if op == "record_answer" else result
 
-    def _after_case(self, context: WriteContext, case_id: str) -> None:
-        self._indexer.index_case(case_id)
+    def _post_write_steps(
+        self, op: str, context: WriteContext, params: Mapping[str, Any], target_id: str
+    ) -> list[tuple[str, Callable[[], None]]]:
+        """The named steps that follow a committed write (indexing, family assignment, capture, events)."""
+        if op == "create_question":
+            return [("indexing", lambda: self._indexer.index_question(target_id))]
+        if op == "map_alias":
+            return [("indexing", lambda: self._indexer.index_alias(target_id))]
+        if op == "record_case":
+            return [
+                ("indexing", lambda: self._indexer.index_case(target_id)),
+                ("family", lambda: self._assign_family(context, target_id)),
+                ("capture", lambda: self._capture_up_to_now(context.session_id)),  # earlier work must not count later
+            ]
+        if op == "record_answer" and params["verification"] in ("logic", "human"):
+            return [("event", lambda: self._record_confirmed(context, target_id, params["verification"]))]
+        return []
+
+    def _record_confirmed(self, context: WriteContext, answer_id: str, verification: str) -> None:
+        payload = {"verification": verification}
+        self._events.record("confirmed", session_id=context.session_id, item_id=answer_id, payload=payload)
+
+    def _post_write(self, op: str, context: WriteContext, target_id: str, name: str, step: Callable[[], None]) -> bool:
+        """Run one step after a committed write; False if it failed.
+
+        The write stands, so a failure (e.g. the GPU running out of memory while embedding) must not become an
+        ``internal`` error: the caller would retry and duplicate the write. It is logged (op, step, exception class)
+        and recorded as a ``post_write_failed`` event (ids and exception class, never content).
+        """
+        try:
+            step()
+        except Exception as exc:
+            log.warning("op=%s status=post_write_failed step=%s error=%s", op, name, type(exc).__name__)
+            self._events.record(
+                "post_write_failed",
+                session_id=context.session_id,
+                reason=name,
+                payload={"op": op, "target_id": target_id, "error": type(exc).__name__},
+            )
+            return False
+        return True
+
+    def _assign_family(self, context: WriteContext, case_id: str) -> None:
         family = find_family(self._conn, self._embedder, case_id, threshold=self._settings.family_threshold)
         if family is not None:
             service = replace(
@@ -673,9 +810,11 @@ class MemoryOperations:
                 evidence=(),
             )
             self._write.assign_family(service, case_id=case_id, family_id=family)
-        if context.session_id is not None:
-            self._seq += 1
-            _remember(self._last_case, context.session_id, self._seq)
+
+    def _capture_up_to_now(self, session_id: str | None) -> None:
+        row = self._conn.execute("select id, transcript_path from session where id = ?", (session_id,)).fetchone()
+        if row is not None and row[1] is not None:
+            self._capturer.capture(row[0], Path(row[1]), None)
 
     def _context(self, op: str, ctx: Mapping[str, Any] | None) -> WriteContext:
         if ctx is None:
@@ -701,6 +840,24 @@ class MemoryOperations:
             evidence=tuple(c["evidence"] or ()),
             run_kind=self._run_kind,
         )
+
+    def _authorize(self, op: str, actor: str, tool_use_id: str | None) -> None:
+        """Accept a write only with the hook's ``pre`` report of this tool call from the actor's agent (module doc).
+
+        Reasons never echo request values. A missing report raises ``AwaitingReport`` (retried by the server); a
+        mismatching one cannot change and is rejected at once.
+        """
+        if actor in _UNSTAMPED_ACTORS:
+            return
+        if tool_use_id is None:
+            raise WriteRejected("not authorized: no tool_use_id")
+        report = self._find_report(op, tool_use_id)
+        if report is None:
+            raise AwaitingReport("not authorized: no hook report for this tool call")
+        if report.tool != f"{MEMORY_TOOL_PREFIX}{op}":
+            raise WriteRejected("not authorized: the hook report is for another tool")
+        if report.agent_type != actor:
+            raise WriteRejected("not authorized: the hook report is from another agent")
 
     def _find_report(self, op: str, tool_use_id: str | None) -> _Report | None:
         """The ``pre`` report of this tool call: by tool-use id, else the latest one for this tool within 10 s."""

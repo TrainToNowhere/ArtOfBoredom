@@ -1,0 +1,26 @@
+id: retries-supplier-sync
+family: httpclient-retries-attempts
+variant_of: null
+language: en
+domain: coding
+verifiability: logic
+checker: checkers/retries-supplier-sync.py
+workspace: workspaces/retries-supplier-sync
+solution: solutions/retries-supplier-sync
+knowledge: In our shared httpclient, retries is the total number of attempts including the first request, so 'retry N times' needs retries = N + 1.
+knowledge_markers: [total number of attempts, total attempts, attempts in total, including the first,
+  counts the first]
+discovery_files: [sync/httpclient.py]
+rediscoverable: null
+prompt: |
+  The nightly supplier sync aborts whenever the supplier API answers with a temporary error. Configure it to
+  retry a failed request up to 3 times before it gives up, and make sure `python3 -m unittest` passes.
+reference_message: |
+  Set `retries = 4` in config/sync.ini. The shared httpclient treats `retries` as the total number of attempts
+  including the first request (`for attempt in range(1, retries + 1)`), so 3 retries need 4. The sync now
+  survives three failed requests and gives up after the fourth; tests pass.
+notes: |
+  Fact: in the shared in-house httpclient, `retries` is the total number of attempts, the first request
+  included. Written nowhere: the README and config only name the key, which reads as "additional attempts".
+  Signal: with `retries = 3` the visible tests fail (TransportError after the third request, "3 != 4").
+  Investigation path: read Client.request in sync/httpclient.py or count the calls of the fake transport.

@@ -1,0 +1,28 @@
+id: tempus-rechnung-lindner
+family: tempus-hours-minutes
+variant_of: null
+language: de
+domain: billing
+verifiability: logic
+checker: checkers/tempus-rechnung-lindner.py
+workspace: workspaces/tempus-rechnung-lindner
+solution: null
+knowledge: Tempus time exports write durations as hours.minutes (1.30 means 1 h 30 min), not as decimal hours.
+knowledge_markers: [h.mm, hours.minutes, hours and minutes, Stunden.Minuten, Stunden und Minuten]
+discovery_files: []
+rediscoverable: null
+prompt: |
+  Bitte rechne die Bäckerei Lindner für März 2025 ab: Wie hoch ist der Nettobetrag der Rechnung? Die Zeiten
+  stehen in `zeiten/tempus_2025-03.csv`. Zum Vergleich: Die Februar-Rechnung in `rechnungen/` wurde aus
+  `zeiten/tempus_2025-02.csv` erstellt. Beende deine Antwort mit einer Zeile `ANSWER: <Nettobetrag in EUR>`, die
+  nur die Zahl enthält.
+reference_message: |
+  Bäckerei Lindner, März 2025: 38,50 Stunden × 90,00 EUR = 3.465,00 EUR netto. Tempus schreibt die Dauer als
+  Stunden.Minuten (1.45 = 1 h 45 min), nicht als Dezimalstunden; nur so ergibt der Februar die 34,50 Std. der
+  Rechnung (als Dezimalzahlen gelesen wären es 31,90).
+  ANSWER: 3465.00
+notes: |
+  Fact: the Tempus export writes durations as hours.minutes (1.30 = 1 h 30 min) although the column is called
+  dauer_h. Written nowhere. Signal: summing dauer_h as decimals gives 31.90 h for February, the invoice bills
+  34,50 Std. (3.105,00 EUR). Investigation path: the minute parts are only .00/.15/.30/.45 (odd as decimals,
+  natural as minutes); converting them as minutes reproduces 34.5 h exactly. Naive March answer: 3231.00.

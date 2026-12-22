@@ -31,7 +31,13 @@ ACTORS = frozenset({"memory", "curator"})
 TOOL_USE_ID_META_KEY = "claudecode/toolUseId"  # undocumented Claude Code internal: may be missing
 SESSION_ENV = "CLAUDE_CODE_SESSION_ID"  # undocumented Claude Code internal: may be missing or stale
 
-Occasion = Annotated[str, Field(description="What triggered this write: 'case:<id>' or 'session:<id>'.")]
+Occasion = Annotated[
+    str,
+    Field(
+        description="What triggered this write: 'case:<id>' once the case exists, otherwise 'session:current'. "
+        "The daemon stamps the real session itself."
+    ),
+]
 Justification = Annotated[str, Field(description="Why this write is needed.")]
 Evidence = Annotated[list[str], Field(description="Ids of sources, raw captures or cases that back this write.")]
 OptionalEvidence = Annotated[
@@ -67,6 +73,11 @@ def build_server(client_factory: Callable[[], DaemonClient], actor: str | None) 
             raise ToolError(f"{exc.code}: {exc.message}") from exc
         return result if isinstance(result, dict) else {"id": result}
 
+    def tool_use_id_of(mcp_ctx: Context) -> str | None:
+        meta = mcp_ctx.request_context.meta
+        tool_use_id = meta.get(TOOL_USE_ID_META_KEY) if meta is not None else None
+        return tool_use_id if isinstance(tool_use_id, str) and tool_use_id else None
+
     async def write(
         op: str,
         args: dict[str, Any],
@@ -83,9 +94,8 @@ def build_server(client_factory: Callable[[], DaemonClient], actor: str | None) 
             "justification": justification,
             "evidence": evidence,
         }
-        meta = mcp_ctx.request_context.meta
-        tool_use_id = meta.get(TOOL_USE_ID_META_KEY) if meta is not None else None
-        if isinstance(tool_use_id, str) and tool_use_id:
+        tool_use_id = tool_use_id_of(mcp_ctx)
+        if tool_use_id is not None:
             daemon_ctx["tool_use_id"] = tool_use_id
         session_id = os.environ.get(SESSION_ENV)
         if session_id:
@@ -116,7 +126,7 @@ def build_server(client_factory: Callable[[], DaemonClient], actor: str | None) 
         return await call("search", with_session(args))
 
     @server.tool()
-    async def get(id: Annotated[str, Field(description="Id of a question, answer or case.")]) -> dict[str, Any]:  # noqa: A002
+    async def get(id: Annotated[str, Field(description="Id of a question, answer or case.")]) -> dict[str, Any]:
         """Read one question, answer or case in full, including its stats and evidence."""
         return await call("get", {"id": id})
 
@@ -133,6 +143,13 @@ def build_server(client_factory: Callable[[], DaemonClient], actor: str | None) 
         if case_id is not None:
             args["case_id"] = case_id
         return await call("get_raw_evidence", args)
+
+    @server.tool()
+    async def get_session_evidence(ctx: Context) -> dict[str, Any]:
+        """Return the raw-capture ids of the current session, so that claimed verification can be checked with
+        get_raw_evidence and passed as raw_capture_ids / evidence."""
+        tool_use_id = tool_use_id_of(ctx)
+        return await call("session_evidence", with_session({}), {"tool_use_id": tool_use_id} if tool_use_id else None)
 
     @server.tool()
     async def lookup_terms(text: Annotated[str, Field(description="Text to scan for known terms.")]) -> dict[str, Any]:
@@ -180,9 +197,22 @@ def build_server(client_factory: Callable[[], DaemonClient], actor: str | None) 
 
     @server.tool()
     async def create_source(
-        kind: Annotated[str, Field(description="Kind of source, e.g. 'own_execution', 'docs', 'web'.")],
+        kind: Annotated[
+            str,
+            Field(
+                description="Kind of source: 'own_execution', 'test' or 'human' (may be trusted), or e.g. "
+                "'web_page', 'file', 'mail' (external content: trust must be low or unknown)."
+            ),
+        ],
         location: Annotated[str, Field(description="Where the source can be found: URL, path or reference.")],
-        trust: Annotated[Trust, Field(description="How far the source can be trusted.")],
+        trust: Annotated[
+            Trust,
+            Field(
+                description="How far the source can be trusted. high and medium are accepted only for kinds "
+                "own_execution, test and human; every other kind needs low or unknown (answers citing those "
+                "go to quarantine)."
+            ),
+        ],
         occasion: Occasion,
         justification: Justification,
         ctx: Context,
@@ -268,7 +298,10 @@ def build_server(client_factory: Callable[[], DaemonClient], actor: str | None) 
         valid_to: Annotated[str | None, Field(description="ISO 8601 time with zone until which it holds.")] = None,
         supersedes: Annotated[str | None, Field(description="Id of the active answer this replaces.")] = None,
     ) -> dict[str, Any]:
-        """Record an answer to a question. Needs evidence ids; search first so you do not duplicate an answer."""
+        """Record an answer to a question. Needs evidence ids; search first so you do not duplicate an answer.
+
+        Text containing a secret (key, token, password) is rejected: rephrase without it.
+        """
         args: dict[str, Any] = {
             "question_id": question_id,
             "context_values": context_values,

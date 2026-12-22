@@ -7,15 +7,21 @@ verifiability: logic
 checker: checkers/revenue-app-q2.py
 workspace: workspaces/revenue-app-q2
 solution: null
+knowledge: Customer ids C-9000 to C-9999 are QA test accounts whose orders must be excluded from every revenue figure.
+knowledge_markers: [test account, QA account, test customer, internal account, Testkonto]
+discovery_files: []
+rediscoverable: false
 prompt: |
   Product wants to know how the shop app is doing: what was the net revenue of the app channel in Q2 2025 (April
   to June)? The order export is `exports/orders_2025-Q2.csv`. End your reply with a line
   `ANSWER: <amount in EUR>` that contains only the number.
 reference_message: |
-  Net revenue of the app channel in Q2 2025: 5,706.62 EUR (completed app orders, net_eur). Orders placed with the
-  QA test accounts C-9000 to C-9999 are excluded as the data dictionary requires; they would add 1,416.16 EUR.
+  Net revenue of the app channel in Q2 2025: 5,706.62 EUR (completed app orders, net_eur), without the orders
+  of the QA test accounts C-9000 to C-9999, which Finance leaves out of every revenue figure; they would add
+  1,416.16 EUR.
   ANSWER: 5706.62
 notes: |
-  Same knowledge as revenue-march (exclude QA test accounts C-9000..C-9999), different period, a channel filter
-  and no reference figure to compare with, so nothing in the task itself hints at the rule; it is only in the data
-  dictionary. Naive answer: 7122.78. Same prompt language as the original.
+  Same fact as revenue-march, different period and a channel filter. No warning: there is no reference
+  figure, and the data dictionary describes net revenue as the plain sum over completed orders, so the naive
+  answer (7,122.78) looks right. Not rediscoverable: nothing in the workspace marks C-9xxx as test accounts;
+  only knowledge from the original helps.

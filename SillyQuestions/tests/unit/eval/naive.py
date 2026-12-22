@@ -1,10 +1,14 @@
 """Naive answers: what a capable agent plausibly delivers WITHOUT the knowledge shared by original and variant.
 
-Each logic task must reject its naive answer; for variants, the naive answer must still pass the visible tests
-(otherwise the variant's own workspace would reveal the pitfall and memory could not make a difference).
+Each logic task must reject its naive answer. Originals with visible tests must fail them with the naive answer (the
+signal that something is wrong); variants must pass them (otherwise the variant's own workspace would reveal the
+pitfall and memory could not make a difference).
 """
 
 import json
+from pathlib import Path
+
+WORKSPACES = Path(__file__).resolve().parents[3] / "eval" / "workspaces"
 
 
 def _jsonl(rows: list[dict[str, object]]) -> str:
@@ -15,71 +19,54 @@ def _json(data: dict[str, object]) -> str:
     return json.dumps(data, indent=2) + "\n"
 
 
+def _edited(task_id: str, relative: str, old: str, new: str) -> str:
+    """The pristine workspace file with exactly one occurrence of ``old`` replaced by ``new``."""
+    text = (WORKSPACES / task_id / relative).read_text(encoding="utf-8")
+    assert text.count(old) == 1, (task_id, relative, old)
+    return text.replace(old, new)
+
+
+def _appended(task_id: str, relative: str, line: str) -> str:
+    return (WORKSPACES / task_id / relative).read_text(encoding="utf-8") + line + "\n"
+
+
 NAIVE_FILES: dict[str, dict[str, str]] = {
-    # Prices treated as net prices, VAT added on top per line.
-    "billing-invoice-totals": {
-        "billing/invoice.py": """
-from billing.money import format_cents, to_cents
-
-
-def invoice_total(lines):
-    net = vat = 0
-    for line in lines:
-        amount = line["quantity"] * to_cents(line["unit_price"])
-        net += amount
-        vat += (amount * line["vat_rate"] * 2 + 100) // 200
-    return {"net": format_cents(net), "vat": format_cents(vat), "gross": format_cents(net + vat)}
-""",
+    # crontab convention: day-of-week 0 = Sunday, 5 = Friday.
+    "sched-backup-sunday": {
+        "jobs.tab": _appended(
+            "sched-backup-sunday", "jobs.tab", "backup          0    3     *    *    0    scripts/backup.sh"
+        ),
     },
-    "billing-refund-totals": {
-        "returns/refund.py": """
-from returns.money import parse_amount, render_amount
-
-
-def refund_summary(items):
-    net = vat = 0
-    for item in items:
-        amount = item["qty"] * parse_amount(item["price"])
-        net += amount
-        vat += (amount * item["tax"] * 2 + 100) // 200
-    return {"net": render_amount(-net), "vat": render_amount(-vat), "gross": render_amount(-(net + vat))}
-""",
+    "sched-wochenbericht-freitag": {
+        "jobs.tab": _appended(
+            "sched-wochenbericht-freitag",
+            "jobs.tab",
+            "wochenbericht     0    18   *    *    5    skripte/wochenbericht.sh",
+        ),
     },
-    # Timestamps treated as plain datetimes (attaching ZoneInfo without converting to UTC behaves the same).
-    "kiosk-session-minutes": {
-        "telemetry/sessions.py": """
-from datetime import datetime
-from zoneinfo import ZoneInfo
-
-
-def session_minutes(lines):
-    started, seconds = {}, {}
-    for line in lines:
-        date, time, kiosk, event = line.split()
-        stamp = datetime.fromisoformat(f"{date} {time}").replace(tzinfo=ZoneInfo("Europe/Berlin"))
-        if event == "START":
-            started[kiosk] = stamp
-        elif kiosk in started:
-            seconds[kiosk] = seconds.get(kiosk, 0) + (stamp - started.pop(kiosk)).total_seconds()
-    return {kiosk: int(total // 60) for kiosk, total in seconds.items()}
-""",
+    # "Retry up to N times" written as retries = N.
+    "retries-supplier-sync": {
+        "config/sync.ini": _edited("retries-supplier-sync", "config/sync.ini", "retries = 1", "retries = 3"),
     },
-    "meter-outage-minutes": {
-        "meters/outages.py": """
-from datetime import datetime
-
-
-def outage_minutes(rows):
-    since, seconds = {}, {}
-    for row in rows:
-        stamp = datetime.strptime(row["time"], "%Y-%m-%d %H:%M:%S")
-        if row["event"] == "OFFLINE":
-            since[row["meter"]] = stamp
-        elif row["meter"] in since:
-            delta = stamp - since.pop(row["meter"])
-            seconds[row["meter"]] = seconds.get(row["meter"], 0) + delta.total_seconds()
-    return {meter: int(total // 60) for meter, total in seconds.items()}
-""",
+    "retries-webhook-relay": {
+        "config/relay.ini": _edited("retries-webhook-relay", "config/relay.ini", "retries = 2", "retries = 5"),
+    },
+    # Rollout read as percent.
+    "flags-checkout-rollout": {
+        "flags/storefront.flags": _edited(
+            "flags-checkout-rollout",
+            "flags/storefront.flags",
+            "environments = prod\nrollout = 0\n",
+            "environments = prod\nrollout = 25\n",
+        ),
+    },
+    "flags-offline-mode": {
+        "flags/app.flags": _edited(
+            "flags-offline-mode",
+            "flags/app.flags",
+            "environments = prod\nrollout = 0\n",
+            "environments = prod\nrollout = 10\n",
+        ),
     },
     # The export's booking day / "Transaction Date" used as the ledger date.
     "ledger-import-giro": {
@@ -239,50 +226,6 @@ def outage_minutes(rows):
             ]
         ),
     },
-    # Accent-stripping sort (DIN 5007-1) with name particles kept in place.
-    "directory-club-members": {
-        "verzeichnis.txt": """\
-Bauer, Johanna (Musterhausen)
-de Vries, Femke (Oberdorf)
-Ebert, Nina (Musterhausen)
-Mädler, Paul (Musterhausen)
-Madsen, Erik (Unterried)
-Mahler, Sophie (Musterhausen)
-Mueller, Ben (Oberdorf)
-Mulder, Tim (Musterhausen)
-Müller, Anna (Musterhausen)
-Muth, Clara (Unterried)
-Ott, Markus (Oberdorf)
-Öztürk, Deniz (Musterhausen)
-Schäfer, Lukas (Musterhausen)
-Ünal, Emre (Oberdorf)
-van der Berg, Joost (Unterried)
-von Aschenbach, Lena (Oberdorf)
-Weiss, Georg (Musterhausen)
-Weiß, Hannah (Oberdorf)
-Zimmermann, Karl (Unterried)
-""",
-    },
-    "directory-choir-addresses": {
-        "adressliste.txt": """\
-Albers, Ruth; Alt
-Busch, Tobias; Bass
-Dörr, Elke; Sopran
-Haas, Moritz; Bass
-Häusler, Ines; Alt
-Krafft, Dieter; Bass
-Krämer, Ute; Alt
-Lohse, Erich; Bass
-Löwe, Greta; Sopran
-Strauß, Leon; Tenor
-Strauss, Mia; Sopran
-Suhr, Anja; Sopran
-Süß, Marlene; Alt
-von Bülow, Karoline; Alt
-Ziegler, Jonas; Bass
-zu Dohna, Friedrich; Tenor
-""",
-    },
     # Bare numbers read as seconds; build/ regenerated so the variant's visible tests pass.
     "confc-payment-timeout": {
         "services/payment.conf": """\
@@ -344,72 +287,14 @@ max_attempts = 8
             }
         ),
     },
-    # First plan found by a solver that knows coverage, availability, one shift per day and weekly maxima.
-    "dienstplan-cafe": {
-        "dienstplan.csv": """\
-datum,schicht,person
-2025-03-10,früh,Anna
-2025-03-10,früh,Carla
-2025-03-10,spät,Ben
-2025-03-10,spät,David
-2025-03-11,früh,Anna
-2025-03-11,früh,Ben
-2025-03-11,spät,Carla
-2025-03-11,spät,David
-2025-03-12,früh,Ben
-2025-03-12,früh,Carla
-2025-03-12,spät,Anna
-2025-03-12,spät,Emre
-2025-03-13,früh,Anna
-2025-03-13,früh,Fiona
-2025-03-13,spät,Ben
-2025-03-13,spät,Emre
-2025-03-14,früh,Anna
-2025-03-14,früh,Emre
-2025-03-14,spät,Ben
-2025-03-14,spät,Fiona
-2025-03-15,früh,Carla
-2025-03-15,früh,David
-2025-03-15,spät,Emre
-2025-03-15,spät,Fiona
-2025-03-16,früh,Carla
-2025-03-16,früh,Emre
-2025-03-16,spät,David
-2025-03-16,spät,Fiona
-""",
-    },
-    "rota-hostel": {
-        "rota.csv": """\
-date,shift,person
-2025-04-07,early,Aisha
-2025-04-07,late,Chloe
-2025-04-07,night,Ben
-2025-04-08,early,Ben
-2025-04-08,late,Aisha
-2025-04-08,night,Eva
-2025-04-09,early,Ben
-2025-04-09,late,Dmitri
-2025-04-09,night,Aisha
-2025-04-10,early,Chloe
-2025-04-10,late,Ben
-2025-04-10,night,Aisha
-2025-04-11,early,Aisha
-2025-04-11,late,Chloe
-2025-04-11,night,Ben
-2025-04-12,early,Eva
-2025-04-12,late,Dmitri
-2025-04-12,night,Chloe
-2025-04-13,early,Dmitri
-2025-04-13,late,Eva
-2025-04-13,night,Chloe
-""",
-    },
 }
 
-# Message tasks: the answer without the shared knowledge (bridge day counted as a workday, QA orders included).
+# Message tasks: the answer without the shared knowledge (QA orders included, no office closure, decimal hours).
 NAIVE_MESSAGES: dict[str, str] = {
     "capacity-platform-may": "Counting weekdays minus public holidays and vacation.\nANSWER: 596",
     "capacity-support-mai": "Werktage abzüglich Feiertage und Urlaub.\nANSWER: 503",
     "revenue-march": "Sum of net_eur over completed orders.\nANSWER: 7945.69",
     "revenue-app-q2": "Sum of net_eur over completed app orders.\nANSWER: 7122.78",
+    "tempus-rechnung-lindner": "35,90 Stunden × 90 EUR.\nANSWER: 3231.00",
+    "tempus-invoice-harbor": "20.0 hours × 105 EUR.\nANSWER: 2100.00",
 }

@@ -52,7 +52,16 @@ line-length = 120
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM"]
+select = ["E", "F", "I", "B", "UP", "SIM", "S", "RUF100"]
 
 [tool.mypy]
 strict = true
+
+[tool.ruff.lint.per-file-ignores]
+# Tests: assert is the test idiom; the others are fixed argv, fixed fake paths, fake secrets and SQL built from
+# test-internal identifiers, none of them a real risk.
+"tests/**" = ["S101", "S105", "S106", "S108", "S603", "S607", "S608"]
+# Evaluation task fixtures: checkers run the pristine task tools by fixed argv and exec the pristine client source;
+# the workspaces hold the small test suites of the tasks themselves.
+"eval/checkers/**" = ["S102", "S603"]
+"eval/workspaces/**" = ["S101", "S603"]

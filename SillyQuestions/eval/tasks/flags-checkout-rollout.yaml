@@ -1,0 +1,25 @@
+id: flags-checkout-rollout
+family: flag-rollout-scale
+variant_of: null
+language: en
+domain: product
+verifiability: logic
+checker: checkers/flags-checkout-rollout.py
+workspace: workspaces/flags-checkout-rollout
+solution: solutions/flags-checkout-rollout
+knowledge: In flagctl flag files, rollout is given per mille (0 to 1000 buckets), not in percent, so 25 % is rollout = 250.
+knowledge_markers: [per mille, per-mille, permille, Promille, tenths of a percent, 0.1 %, 0.1%]
+discovery_files: [bin/flagctl]
+rediscoverable: null
+prompt: |
+  Product wants to start the rollout of the new checkout: enable `new-checkout` for 25% of the users in
+  production; staging stays off. Check with `python3 -m unittest`.
+reference_message: |
+  Set `rollout = 250` for new-checkout. flagctl puts every user into one of 1000 buckets, so the rollout is
+  counted in tenths of a percent: 250 means 25 %. `bin/flagctl exposure new-checkout --env prod --users 20000`
+  shows 25.0 %, staging stays off, tests pass.
+notes: |
+  Fact: flagctl's rollout is per mille (1000 buckets), not percent. Written nowhere: docs/flags.md says only
+  "how many users get the flag", and the existing values (20, 50, 100) look like percentages. Signal: with
+  `rollout = 25` the visible test reports an exposure of 2.5 % instead of about 25 %. Investigation path: read
+  bucket() in bin/flagctl (crc32 % 1000) or try a few values with `bin/flagctl exposure`.

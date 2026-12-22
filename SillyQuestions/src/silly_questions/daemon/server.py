@@ -3,6 +3,8 @@
 Wire protocol: newline-delimited JSON. Request ``{"op", "args", "ctx"}``, response ``{"ok": true, "result"}`` or
 ``{"ok": false, "error": {"code", "message"}}`` with codes ``rejected``, ``invalid``, ``unavailable`` and ``internal``.
 Clients are served concurrently, but every operation runs on the single worker in arrival order (single writer).
+A write whose hook report has not arrived yet (``AwaitingReport``) is queued again for up to ``REPORT_WAIT_S`` after the
+request arrived, then rejected (see ``operations``, write authorization).
 Logs contain op names, timings and error classes only, never request content.
 """
 
@@ -24,7 +26,7 @@ from typing import Any
 
 from silly_questions.config import Settings
 from silly_questions.daemon.backup import backup
-from silly_questions.daemon.operations import InvalidRequest, MemoryOperations
+from silly_questions.daemon.operations import AwaitingReport, InvalidRequest, MemoryOperations
 from silly_questions.retrieval.models import Embedder, Reranker
 from silly_questions.store.db import open_store
 from silly_questions.write.service import WriteRejected
@@ -32,6 +34,8 @@ from silly_questions.write.service import WriteRejected
 MAX_REQUEST_BYTES = 1 << 20
 BACKUP_INTERVAL_S = 24 * 60 * 60.0
 CONNECTION_IDLE_S = 600.0
+REPORT_WAIT_S = 0.2  # the PreToolUse report was observed 5-8 ms before the MCP call (findings S9)
+_REPORT_POLL_S = 0.01
 _PROBE_TIMEOUT_S = 1.0
 _POLL_INTERVAL_S = 0.05
 
@@ -114,7 +118,7 @@ class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         op = "?"
         try:
             op, args, ctx = _parse(line)
-            result = self.executor.submit(self.ops.handle, op, args, ctx).result()
+            result = self._run(op, args, ctx, started + REPORT_WAIT_S)
             response: dict[str, Any] = {"ok": True, "result": result}
         except InvalidRequest as exc:
             response = _error("invalid", str(exc))
@@ -125,6 +129,17 @@ class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         status = "ok" if response["ok"] else response["error"]["code"]
         log.info("op=%s status=%s ms=%d", op, status, (time.monotonic() - started) * 1000)
         return response
+
+    def _run(self, op: str, args: dict[str, Any], ctx: dict[str, Any] | None, report_deadline: float) -> Any:
+        """Run ``op`` on the worker; retry while its hook report is awaited. The wait happens here, not on the worker,
+        because the worker must stay free to accept the very report it waits for."""
+        while True:
+            try:
+                return self.executor.submit(self.ops.handle, op, args, ctx).result()
+            except AwaitingReport:
+                if time.monotonic() >= report_deadline:
+                    raise
+                time.sleep(_REPORT_POLL_S)
 
 
 def _error(code: str, message: str) -> dict[str, Any]:

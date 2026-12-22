@@ -2,6 +2,7 @@ import functools
 import inspect
 import json
 import sqlite3
+import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -29,8 +30,16 @@ STAGE1 = {
     "record_answer",
     "propose_term",
     "record_usage_feedback",
+    "get_session_evidence",
 }
-READ = {"search", "get", "get_raw_evidence", "lookup_terms", "record_usage_feedback"}
+READ = {
+    "search",
+    "get",
+    "get_raw_evidence",
+    "lookup_terms",
+    "record_usage_feedback",
+    "get_session_evidence",
+}
 WRITE = STAGE1 - READ
 META_KEY = "claudecode/toolUseId"
 
@@ -56,8 +65,32 @@ def server_for(daemon: DaemonHandle, actor: str | None = "memory") -> MCPServer:
     return build_server(lambda: DaemonClient(daemon.socket_path, 2.0), actor=actor)
 
 
+class HookedSession:
+    """MCP client that plays Claude Code for write tools: without explicit ``meta`` it first sends the PreToolUse
+    hook's ``pre`` report (``agent_type`` = the server's actor) and then passes the report's id as
+    ``_meta["claudecode/toolUseId"]``, as Claude Code does (findings S9)."""
+
+    def __init__(self, session: Client, daemon: DaemonHandle, actor: str = "memory") -> None:
+        self._session = session
+        self._daemon = daemon
+        self._actor = actor
+
+    async def list_tools(self) -> Any:
+        return await self._session.list_tools()
+
+    async def call_tool(self, name: str, arguments: dict[str, Any], meta: dict[str, Any] | None = None) -> Any:
+        if name in WRITE and meta is None:
+            tool_use_id = f"toolu_{uuid.uuid4().hex}"
+            report = {"session_id": "s", "agent_type": self._actor, "tool": f"mcp__silly_questions__{name}"}
+            DaemonClient(self._daemon.socket_path, 2.0).call(
+                "report_tool_call", {**report, "phase": "pre", "tool_use_id": tool_use_id}
+            )
+            meta = {META_KEY: tool_use_id}
+        return await self._session.call_tool(name, arguments, meta=meta)
+
+
 def with_session(test: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
-    """Run ``test`` with a connected in-memory MCP client as ``session``.
+    """Run ``test`` with a connected in-memory MCP client as ``session`` (a ``HookedSession``).
 
     The client is opened inside the test task: an async fixture would enter and leave the client's
     task group in different tasks, which anyio rejects.
@@ -73,7 +106,7 @@ def with_session(test: Callable[..., Awaitable[None]]) -> Callable[..., Awaitabl
         if "daemon" not in signature.parameters:
             del kwargs["daemon"]
         async with Client(server_for(daemon)) as session:
-            await test(*args, session=session, **kwargs)
+            await test(*args, session=HookedSession(session, daemon), **kwargs)
 
     wrapper.__signature__ = signature.replace(parameters=params)  # type: ignore[attr-defined]
     return wrapper
@@ -94,12 +127,12 @@ def write_args(**extra: Any) -> dict[str, Any]:
     return {"occasion": "case:c0", "justification": "test", **extra}
 
 
-async def new_source(s: Client, **meta: Any) -> str:
+async def new_source(s: HookedSession, **meta: Any) -> str:
     args = write_args(kind="own_execution", location="x", trust="high")
     return str(payload(await s.call_tool("create_source", args, meta=meta or None))["id"])
 
 
-async def new_question(s: Client) -> str:
+async def new_question(s: HookedSession) -> str:
     args = write_args(
         template="How do I reset the password?",
         params_schema={},
@@ -114,18 +147,18 @@ def protocol_rows(settings: Settings, where: str = "1") -> list[sqlite3.Row]:
     conn = sqlite3.connect(settings.main_db)
     conn.row_factory = sqlite3.Row
     try:
-        return conn.execute(f"select * from protocol where {where}").fetchall()  # noqa: S608
+        return conn.execute(f"select * from protocol where {where}").fetchall()
     finally:
         conn.close()
 
 
 @with_session
-async def test_exposes_exactly_the_stage1_tools(session: Client) -> None:
+async def test_exposes_exactly_the_stage1_tools(session: HookedSession) -> None:
     assert {t.name for t in (await session.list_tools()).tools} == STAGE1
 
 
 @with_session
-async def test_write_tools_require_occasion_and_justification(session: Client) -> None:
+async def test_write_tools_require_occasion_and_justification(session: HookedSession) -> None:
     tools = {t.name: t for t in (await session.list_tools()).tools}
     for name in WRITE:
         assert {"occasion", "justification"} <= set(tools[name].input_schema["required"]), name
@@ -134,6 +167,17 @@ async def test_write_tools_require_occasion_and_justification(session: Client) -
     for name in STAGE1:
         assert tools[name].description, name
         assert not {"actor", "run_kind", "tool_use_id"} & set(tools[name].input_schema["properties"]), name
+
+
+@with_session
+async def test_tool_descriptions_match_the_agent_instructions(session: HookedSession) -> None:
+    tools = {t.name: t for t in (await session.list_tools()).tools}
+    occasion = tools["create_source"].input_schema["properties"]["occasion"]["description"]
+    assert "session:current" in occasion and "daemon" in occasion and "session:<id>" not in occasion
+    source = tools["create_source"]
+    assert "own_execution" in source.input_schema["properties"]["kind"]["description"]
+    assert "low or unknown" in source.input_schema["properties"]["trust"]["description"]
+    assert "secret" in tools["record_answer"].description
 
 
 async def test_writes_refused_without_actor(daemon: DaemonHandle) -> None:
@@ -157,7 +201,7 @@ async def test_unavailable_daemon_gives_clear_error(tmp_path: Path) -> None:
 
 
 @with_session
-async def test_daemon_error_is_mapped_to_code_and_message(session: Client) -> None:
+async def test_daemon_error_is_mapped_to_code_and_message(session: HookedSession) -> None:
     r = await session.call_tool("get", {"id": "nope"})
     assert "invalid: unknown id" in error_text(r)
     r = await session.call_tool(
@@ -168,14 +212,14 @@ async def test_daemon_error_is_mapped_to_code_and_message(session: Client) -> No
 
 
 @with_session
-async def test_invalid_enum_is_rejected_by_the_schema(session: Client, settings: Settings) -> None:
-    r = await session.call_tool("create_source", write_args(kind="k", location="x", trust="ultra"))
+async def test_invalid_enum_is_rejected_by_the_schema(session: HookedSession, settings: Settings) -> None:
+    r = await session.call_tool("create_source", write_args(kind="test", location="x", trust="ultra"))
     assert r.is_error
     assert protocol_rows(settings) == []
 
 
 @with_session
-async def test_every_tool_round_trips(session: Client) -> None:
+async def test_every_tool_round_trips(session: HookedSession) -> None:
     source_id = await new_source(session)
     question_id = await new_question(session)
 
@@ -269,37 +313,37 @@ async def test_every_tool_round_trips(session: Client) -> None:
 async def test_actor_comes_from_the_server_and_tool_arguments_cannot_set_it(
     daemon: DaemonHandle, settings: Settings
 ) -> None:
-    async with Client(server_for(daemon, actor="curator")) as s:
+    async with Client(server_for(daemon, actor="curator")) as client:
+        s = HookedSession(client, daemon, actor="curator")
         await new_source(s)
         # unknown arguments are ignored by the schema and never reach the daemon ctx
-        await s.call_tool("create_source", write_args(kind="k", location="x", trust="low", actor="human"))
+        await s.call_tool("create_source", write_args(kind="test", location="x", trust="low", actor="human"))
     assert {row["actor"] for row in protocol_rows(settings)} == {"curator"}
 
 
 @with_session
 async def test_tool_use_id_meta_stamps_session_from_the_pre_report(
-    session: Client, daemon: DaemonHandle, settings: Settings
+    session: HookedSession, daemon: DaemonHandle, settings: Settings
 ) -> None:
     DaemonClient(daemon.socket_path, 2.0).call(
         "report_tool_call",
-        {"session_id": "s9", "tool": "mcp__silly_questions__create_source", "phase": "pre", "tool_use_id": "toolu_1"},
+        {"session_id": "s9", "tool": "mcp__silly_questions__create_source", "phase": "pre", "tool_use_id": "toolu_1"}
+        | {"agent_type": "memory"},
     )
     source_id = await new_source(session, **{META_KEY: "toolu_1"})
     assert [row["session_id"] for row in protocol_rows(settings, f"target_id = '{source_id}'")] == ["s9"]
 
 
 @with_session
-async def test_session_env_fallback_and_meta_precedence(
-    session: Client, daemon: DaemonHandle, settings: Settings, monkeypatch: pytest.MonkeyPatch
+async def test_the_pre_report_session_wins_over_the_session_env(
+    session: HookedSession, daemon: DaemonHandle, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "stale")
-    source_id = await new_source(session)
-    assert [row["session_id"] for row in protocol_rows(settings, f"target_id = '{source_id}'")] == ["stale"]
-
     DaemonClient(daemon.socket_path, 2.0).call(
         "report_tool_call",
         {
             "session_id": "fresh",
+            "agent_type": "memory",
             "tool": "mcp__silly_questions__create_source",
             "phase": "pre",
             "tool_use_id": "toolu_2",
@@ -310,15 +354,18 @@ async def test_session_env_fallback_and_meta_precedence(
 
 
 @with_session
-async def test_missing_or_malformed_meta_never_breaks_a_call(session: Client) -> None:
-    await new_source(session)
-    await new_source(session, **{META_KEY: 42})
-    await new_source(session, **{META_KEY: ""})
+async def test_a_write_without_a_usable_tool_use_id_meta_is_not_authorized(
+    session: HookedSession, settings: Settings
+) -> None:
+    for meta in ({}, {META_KEY: 42}, {META_KEY: ""}):  # the adapter drops a malformed value
+        result = await session.call_tool("create_source", write_args(kind="test", location="x", trust="high"), meta)
+        assert error_text(result).endswith("rejected: not authorized: no tool_use_id")
+    assert protocol_rows(settings) == []
 
 
 @with_session
 async def test_session_env_is_forwarded_to_read_events(
-    session: Client, settings: Settings, monkeypatch: pytest.MonkeyPatch
+    session: HookedSession, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s5")
     await session.call_tool("search", {"question": "x", "context": {}, "limit": 3})
@@ -341,3 +388,49 @@ async def test_session_env_is_forwarded_to_read_events(
 )
 def test_actor_from_env(env: dict[str, str], expected: str | None) -> None:
     assert actor_from_env(env) == expected
+
+
+def seed_transcript(daemon: DaemonHandle, tmp_path: Path, session_id: str) -> None:
+    transcript = tmp_path / f"{session_id}.jsonl"
+    transcript.write_text('{"text": "work done"}\n', encoding="utf-8")
+    DaemonClient(daemon.socket_path, 2.0).call(
+        "register_session", {"session_id": session_id, "transcript_path": str(transcript)}
+    )
+
+
+@with_session
+async def test_get_session_evidence_uses_the_session_env(
+    session: HookedSession, daemon: DaemonHandle, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_transcript(daemon, tmp_path, "s7")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s7")
+    result = payload(await session.call_tool("get_session_evidence", {}))
+    assert result["session_id"] == "s7" and len(result["capture_ids"]) == 1 and result["chars"] > 0
+    excerpts = payload(await session.call_tool("get_raw_evidence", {"capture_ids": result["capture_ids"]}))
+    assert "work done" in excerpts["excerpts"][0]["content"]
+
+
+@with_session
+async def test_get_session_evidence_forwards_the_tool_use_id_meta(
+    session: HookedSession, daemon: DaemonHandle, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_transcript(daemon, tmp_path, "fresh")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "stale")
+    DaemonClient(daemon.socket_path, 2.0).call(
+        "report_tool_call",
+        {
+            "session_id": "fresh",
+            "tool": "mcp__silly_questions__get_session_evidence",
+            "phase": "pre",
+            "tool_use_id": "toolu_3",
+        },
+    )
+    result = payload(await session.call_tool("get_session_evidence", {}, meta={META_KEY: "toolu_3"}))
+    assert result["session_id"] == "fresh"
+    # malformed meta is ignored and the environment session (unknown here) decides
+    assert "invalid" in error_text(await session.call_tool("get_session_evidence", {}, meta={META_KEY: 42}))
+
+
+@with_session
+async def test_get_session_evidence_without_any_session_is_an_error(session: HookedSession) -> None:
+    assert "invalid" in error_text(await session.call_tool("get_session_evidence", {}))

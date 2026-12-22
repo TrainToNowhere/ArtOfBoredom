@@ -1,0 +1,6 @@
+# name          min  hour  dom  mon  dow  command
+sync-orders     15   *     *    *    *    scripts/sync_orders.sh
+cleanup-tmp     30   2     *    *    *    scripts/cleanup_tmp.sh
+invoice-run     0    6     1    *    *    scripts/invoice_run.sh
+rotate-logs     45   23    *    *    *    scripts/rotate_logs.sh
+backup          0    3     *    *    6    scripts/backup.sh

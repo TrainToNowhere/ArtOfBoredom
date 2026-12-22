@@ -16,6 +16,7 @@ from silly_questions.daemon.client import DaemonClient
 from silly_questions.daemon.server import DaemonHandle, start_daemon
 from silly_questions.hooks import common
 from silly_questions.retrieval.fakes import FakeEmbedder, FakeReranker
+from tests.helpers import HookedClient
 
 CTX = {"actor": "memory", "occasion": "case:c0", "justification": "hook test", "evidence": []}
 MEMORY_TOOL = "mcp__silly_questions__create_source"
@@ -58,7 +59,7 @@ def query(env: dict[str, str], sql: str) -> list[Any]:
 
 def test_prompt_hook_injects_bounded_hint(env: tuple[dict[str, str], DaemonHandle], tmp_path: Path) -> None:
     e, h = env
-    c = DaemonClient(h.socket_path, 2.0)
+    c = HookedClient(h.socket_path)
     src = c.call("create_source", {"kind": "own_execution", "location": "session:s0", "trust": "high"}, CTX)
     q = c.call(
         "create_question",
@@ -128,16 +129,7 @@ def test_invalid_input_is_silent(env: tuple[dict[str, str], DaemonHandle], stdin
 
 def test_stop_blocks_once_when_report_is_due(env: tuple[dict[str, str], DaemonHandle], tmp_path: Path) -> None:
     e, h = env
-    DaemonClient(h.socket_path, 2.0).call(
-        "report_tool_call",
-        {
-            "session_id": "s",
-            "agent_type": "memory",
-            "tool": "mcp__silly_questions__search",
-            "phase": "post",
-            "ok": True,
-        },
-    )
+    make_due(h)
     first = run("stop", base(tmp_path, stop_hook_active=False, last_assistant_message="done"), e)
     answer = json.loads(first.stdout)
     assert answer["decision"] == "block" and "memory subagent" in answer["reason"]
@@ -160,10 +152,7 @@ def test_stop_does_not_ask_when_stop_hook_is_active_even_if_due(
     env: tuple[dict[str, str], DaemonHandle], tmp_path: Path
 ) -> None:
     e, h = env
-    DaemonClient(h.socket_path, 2.0).call(
-        "report_tool_call",
-        {"session_id": "s", "agent_type": "memory", "tool": MEMORY_TOOL, "phase": "pre"} | {"tool_use_id": "x"},
-    )
+    make_due(h)
     p = run("stop", base(tmp_path, stop_hook_active=True), e)
     assert p.stdout == ""
     assert json.loads(run("stop", base(tmp_path), e).stdout)["decision"] == "block"  # still due afterwards
@@ -215,9 +204,9 @@ def test_pre_report_for_memory_tool_joins_the_write_to_the_session(
         {**CTX, "tool_use_id": "toolu_1"},
     )
     assert query(e, "select session_id, agent_type from protocol") == [("s", "memory")]
-    # post report for the same tool is accepted silently and makes the session "due"
+    # post report for the same tool is accepted silently; the subagent's own tool calls are no consultation
     assert run("post_tool_use", {**payload, "tool_response": {"content": "x"}}, e).stdout == ""
-    assert json.loads(run("stop", base(tmp_path), e).stdout)["decision"] == "block"
+    assert run("stop", base(tmp_path), e).stdout == ""
 
 
 def test_agent_call_to_memory_subagent_is_reported(env: tuple[dict[str, str], DaemonHandle], tmp_path: Path) -> None:
@@ -286,3 +275,107 @@ def test_logging_failures_are_ignored(monkeypatch: pytest.MonkeyPatch, tmp_path:
     blocker.write_text("x")
     monkeypatch.setenv("SQ_DATA_DIR", str(blocker))  # the data dir is a file: the log cannot be created
     common.log("x", time.monotonic(), ValueError("nope"))
+
+
+def test_session_start_passes_the_transcript_path(env: tuple[dict[str, str], DaemonHandle], tmp_path: Path) -> None:
+    e, _ = env
+    payload = base(tmp_path)
+    run("session_start", payload, e)
+    assert query(e, "select transcript_path from session") == [(payload["transcript_path"],)]
+
+
+def make_due(h: DaemonHandle) -> None:
+    """Report a consultation of the memory subagent (``Agent`` pre report) without a recorded case."""
+    DaemonClient(h.socket_path, 2.0).call(
+        "report_tool_call",
+        {"session_id": "s", "agent_type": "reasoner", "tool": "Agent", "subagent_type": "memory", "phase": "pre"},
+    )
+
+
+def test_stop_skips_the_reminder_while_the_memory_subagent_runs(
+    env: tuple[dict[str, str], DaemonHandle], tmp_path: Path
+) -> None:
+    e, h = env
+    make_due(h)
+    tasks = [
+        {"id": "b1", "type": "shell", "status": "running"},
+        {"id": "b2", "type": "subagent", "status": "running", "agent_type": "memory"},
+    ]
+    p = run("stop", base(tmp_path, background_tasks=tasks, last_assistant_message="waiting"), e)
+    assert (p.returncode, p.stdout) == (0, "")
+    assert query(e, "select count(*) from raw_capture")[0][0] >= 1  # still captured
+    assert json.loads(run("stop", base(tmp_path), e).stdout)["decision"] == "block"  # report is still due
+
+
+@pytest.mark.parametrize("status", ["completed", "failed", "stopped", "killed", "cancelled"])
+def test_stop_still_reminds_when_the_memory_task_is_finished(
+    env: tuple[dict[str, str], DaemonHandle], tmp_path: Path, status: str
+) -> None:
+    e, h = env
+    make_due(h)
+    tasks = [{"id": "b2", "type": "subagent", "status": status, "agent_type": "memory"}]
+    assert json.loads(run("stop", base(tmp_path, background_tasks=tasks), e).stdout)["decision"] == "block"
+
+
+@pytest.mark.parametrize(
+    "tasks",
+    [
+        [{"id": "b", "type": "subagent", "status": "running", "agent_type": "other"}],
+        [{"id": "b", "type": "shell", "status": "running", "agent_type": "memory"}],
+        ["junk", 3, None],
+        "junk",
+        {"type": "subagent"},
+        None,
+    ],
+)
+def test_stop_keeps_the_old_behaviour_for_other_or_malformed_background_tasks(
+    env: tuple[dict[str, str], DaemonHandle], tmp_path: Path, tasks: Any
+) -> None:
+    e, h = env
+    make_due(h)
+    assert json.loads(run("stop", base(tmp_path, background_tasks=tasks), e).stdout)["decision"] == "block"
+
+
+def test_stop_treats_a_memory_task_without_status_as_running(
+    env: tuple[dict[str, str], DaemonHandle], tmp_path: Path
+) -> None:
+    e, h = env
+    make_due(h)
+    tasks = [{"type": "subagent", "agent_type": "memory"}]
+    assert run("stop", base(tmp_path, background_tasks=tasks), e).stdout == ""
+
+
+def test_stop_blocks_after_substantial_work_without_memory_use(
+    env: tuple[dict[str, str], DaemonHandle], tmp_path: Path
+) -> None:
+    e, _ = env
+    payload = base(tmp_path, stop_hook_active=False, last_assistant_message="done")
+    entry = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t"}]}}
+    Path(payload["transcript_path"]).write_text("".join(json.dumps(entry) + "\n" for _ in range(5)))
+    answer = json.loads(run("stop", payload, e).stdout)
+    assert answer["decision"] == "block" and "memory subagent" in answer["reason"]
+    assert run("stop", payload, e).stdout == ""  # the reminder reset the work
+
+
+def test_prompt_hook_sends_the_absolute_deadline_of_its_budget(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from silly_questions.hooks import user_prompt_submit
+
+    calls: list[tuple[str, dict[str, Any], float]] = []
+
+    class Recording:
+        def __init__(self, timeout_s: float) -> None:
+            self.timeout_s = timeout_s
+
+        def call(self, op: str, args: dict[str, Any]) -> dict[str, Any]:
+            calls.append((op, args, self.timeout_s))
+            return {"text": None} if op == "hint" else {}
+
+    monkeypatch.setattr(user_prompt_submit, "client", Recording)
+    monkeypatch.setattr(user_prompt_submit, "client_timeout_s", lambda: 2.0)
+    before = time.time()
+    assert user_prompt_submit.handle(base(tmp_path, prompt="p")) is None
+    after = time.time()
+    (capture_op, _, _), (hint_op, hint_args, budget) = calls
+    assert (capture_op, hint_op) == ("capture", "hint")
+    assert before + budget <= hint_args["deadline"] <= after + budget  # send time + the client budget of the call
+    assert 0 < budget <= 2.0

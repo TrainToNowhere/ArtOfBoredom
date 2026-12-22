@@ -1,0 +1,14 @@
+Agentur Kranich GmbH - Rechnung 2025-021
+
+An:                 Bäckerei Lindner, Hauptstraße 12, 86150 Augsburg
+Rechnungsdatum:     03.03.2025
+Leistungszeitraum:  01.02.2025 - 28.02.2025
+
+Pos.  Leistung                               Menge        Einzelpreis   Betrag
+1     Agenturleistungen nach Aufwand         34,50 Std.   90,00 EUR     3.105,00 EUR
+
+Nettobetrag                                                             3.105,00 EUR
+zzgl. 19 % USt.                                                           589,95 EUR
+Rechnungsbetrag                                                         3.694,95 EUR
+
+Zahlbar innerhalb von 14 Tagen ohne Abzug.

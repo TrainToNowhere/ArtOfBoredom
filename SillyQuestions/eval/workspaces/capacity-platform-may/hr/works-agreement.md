@@ -15,12 +15,7 @@ and 20:00.
 
 Employees may work remotely on up to three days per week. Team days are agreed within each team.
 
-## Section 4 – Company days off
-
-The office closes on the Friday after Ascension Day (bridge day) and on 24 and 31 December. Employees do not take
-vacation for these days; they count as paid days off.
-
-## Section 5 – Overtime
+## Section 4 – Overtime
 
 Up to 40 overtime hours may be carried over to the next quarter. Further overtime needs the approval of the team
 lead and is compensated in time off.

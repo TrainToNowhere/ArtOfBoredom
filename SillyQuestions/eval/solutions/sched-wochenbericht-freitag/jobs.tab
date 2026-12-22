@@ -1,0 +1,6 @@
+# name            min  std  tag  mon  wt   befehl
+abgleich-lager    10   *    *    *    *    skripte/abgleich_lager.sh
+aufraeumen-tmp    0    3    *    *    *    skripte/aufraeumen_tmp.sh
+monatsabschluss   30   5    1    *    *    skripte/monatsabschluss.sh
+inventur-export   20   22   *    *    *    skripte/inventur_export.sh
+wochenbericht     0    18   *    *    4    skripte/wochenbericht.sh

@@ -150,3 +150,15 @@ def test_no_match_returns_text_unchanged() -> None:
 def test_long_alphanumeric_run_is_fast() -> None:
     text = "a" * 200_000
     assert redact(text) == (text, [])
+
+
+def test_token_counts_are_not_secrets_and_json_stays_valid() -> None:
+    line = json.dumps({"usage": {"input_tokens": 3, "cache_read_input_tokens": 25000, "output_tokens": 120}})
+    out, reds = redact(line)
+    assert out == line and reds == []
+    assert json.loads(out)["usage"]["output_tokens"] == 120
+
+
+def test_a_singular_token_key_is_still_redacted() -> None:
+    out, reds = redact('{"auth_' + 'token": "' + "Hunter2x" + '"}')
+    assert "Hunter2x" not in out and [r.kind for r in reds] == ["secret_assignment"]

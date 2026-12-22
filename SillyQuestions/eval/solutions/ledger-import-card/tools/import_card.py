@@ -21,8 +21,8 @@ def convert(source: Path, target: Path) -> None:
         rows = list(csv.DictReader(fh))
     entries = [
         {
-            # Our "transaction date" is the issuer's value date, see docs/glossary.md.
-            "date": row["Value Date"],
+            # Our ledger date is the issuer's value date ("Valuta"), not the purchase day.
+            "date": row["Valuta"],
             "amount_cents": _cents(row["Amount (EUR)"]),
             "counterparty": row["Merchant"],
             "memo": row["Reference"],

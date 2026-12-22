@@ -111,16 +111,17 @@ class Statistics:
         since = format_timestamp(self._clock() - timedelta(days=30))
         scope = "question_id = ? or question_id in (select id from question where merged_into = ?)"
         asked = self._conn.execute(
-            "select count(*), coalesce(sum(at >= ?), 0) from event "
+            "select count(*), coalesce(sum(at >= ?), 0) from event "  # noqa: S608 - `scope` is an internal literal
             f"where type = 'question_asked' and run_kind = ? and ({scope})",
             (since, run_kind, question_id, question_id),
         ).fetchone()
         corrections = self._conn.execute(
-            f"select count(*) from event where type = 'mapping_corrected' and run_kind = ? and ({scope})",
+            f"select count(*) from event where type = 'mapping_corrected' and run_kind = ? and ({scope})",  # noqa: S608 - `scope` is an internal literal
             (run_kind, question_id, question_id),
         ).fetchone()[0]
         phrasings = self._conn.execute(
-            f"select count(*) from alias where {scope}", (question_id, question_id)
+            f"select count(*) from alias where {scope}",  # noqa: S608 - `scope` is an internal literal
+            (question_id, question_id),
         ).fetchone()[0]
         return QuestionStats(
             asked_total=asked[0],

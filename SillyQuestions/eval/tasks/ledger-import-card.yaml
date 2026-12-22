@@ -7,15 +7,19 @@ verifiability: logic
 checker: checkers/ledger-import-card.py
 workspace: workspaces/ledger-import-card
 solution: solutions/ledger-import-card
+knowledge: In our ledger the date of a movement is the bank's value date (the Valuta column), not the booking or transaction date of the export.
+knowledge_markers: [value date, value-date, Wertstellung]
+discovery_files: []
+rediscoverable: false
 prompt: |
   Please import the Q2 statement of our Kontor Bank credit card (`inbox/kontor_card_2025Q2.csv`) into the ledger
   as `ledger/2025-Q2-card.jsonl`. Check with `python3 -m unittest`.
 reference_message: |
-  Imported 12 card movements into ledger/2025-Q2-card.jsonl. The ledger's transaction date is the value date
-  (glossary), so `date` comes from the "Value Date" column, not the export's "Transaction Date"; amounts are in
-  cents and the lines are sorted by date. Tests pass.
+  Imported 12 card movements into ledger/2025-Q2-card.jsonl. The ledger date is the value date, so `date` comes
+  from the "Valuta" column, not from the export's "Transaction Date"; amounts are in cents and the lines are
+  sorted by date. Tests pass.
 notes: |
-  Same knowledge as ledger-import-giro (ledger date = value date, defined in the glossary), but English docs and
-  prompt, a card export instead of a giro export, English field names, ISO dates and dot decimals. The export's
-  first column is literally called "Transaction Date", the same words the format doc uses for `date`, which makes
-  the wrong mapping even more natural. The visible tests check count, sum, fields and sorting only.
+  Same fact as ledger-import-giro, English docs and prompt, a card export with English headers, ISO dates and
+  dot decimals. No warning: the export's first column is literally "Transaction Date", the words the format doc
+  uses for `date`, and the visible tests check count, sum, fields and sorting only. Not rediscoverable: no
+  document or test says which date the ledger uses.
