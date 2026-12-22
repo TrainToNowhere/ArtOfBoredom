@@ -157,35 +157,6 @@ isolation of plain sessions). It runs 5 cheap headless `claude -p --model haiku`
 prints one `S<n> PASS|FAIL <evidence>` line per question and never writes to `~/.claude` (Claude Code itself stores
 the sessions' transcripts there). `SQ_SPIKE_KEEP=1` keeps the logs. Not part of `make all`, because it spends quota.
 
-## Deviations from team guidelines
-
-Checked against the Confluence pages "Makefiles für Lokale Entwicklung & Testing", "Clean Code", "Testing-Standards"
-and "Coding Richtlinien" (space F42). The pages were read via the semantic search index (excerpts, not the full
-pages), so rules not surfaced there may be missing. The guidelines target PHP work projects.
-
-- **No Docker / no `make php-up`**: the Makefiles page makes `make <target>` the single entry point and runs
-  everything in containers. This project is a local Python tool that needs the local GPU, a daemon socket and
-  `~/.local/share`; `make` targets run `uv` on the host. Reason: containerising would complicate GPU and socket access.
-- **Python tooling instead of PHP tooling**: `ruff` (instead of phpcs/PSR-12 `make sniff` and phpcbf `make beautify`),
-  `mypy --strict` (instead of phpstan level 9 in `make analyze`), `pytest` (instead of phpunit `make unit-test`).
-  Target names follow Python conventions (`lint`, `typecheck`, `test`) instead of the prescribed names
-  (`sniff`, `analyze`, `unit-test`).
-- **No `make rector`, no `make deptrac`, no magic-number check**: `make analyze` on the guideline page runs phpmnd,
-  phpstan and deptrac. There is no Python equivalent set up for rector, deptrac or phpmnd (ruff `PLR2004` is not
-  enabled).
-- **Single `Makefile`**: the guideline splits the build into `Makefile`, `Makefile.tools`, `Makefile.local` and
-  `Makefile.tests` via `include`. With 8 targets one file is enough. `make all` also differs: no `system-up`,
-  `install` or integration/system-test steps.
-- **Test layout and types**: `tests/unit/` (as in Testing-Standards), `tests/integration/` (real SQLite files and a real
-  daemon on a temporary socket, with fake models) plus `slow` and `e2e` pytest markers instead of `tests/system/`; `#[CoversClass]` has no pytest equivalent. Testing-Standards
-  requires mocks only (no real DB/filesystem) in unit tests; this project uses real SQLite files in fast tests
-  (integration tests). The 100 % rule is kept (`make coverage`, with branch coverage), but `models_st.py` (real model
-  loading, covered by slow tests) and `__main__.py` are omitted from measurement.
-- **No hexagon / PHP-DI / Deptrac**: Coding Richtlinien prescribes `domain/application/infrastructure`, ports as
-  interfaces, PHP-DI with constructor injection only and Deptrac for layer validation. This project uses a flat
-  package, no DI container and plain constructor injection where needed (later tasks). Reason: small single-purpose
-  tool.
-
 ## Model selection
 
 - Embedding `BAAI/bge-m3` (1024 dim) + reranker `BAAI/bge-reranker-v2-m3`, chosen by `benchmarks/models/run_benchmark.py` (`make benchmark`).
