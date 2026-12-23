@@ -3,6 +3,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -14,7 +15,7 @@ import pytest
 from silly_questions import launcher
 from silly_questions.config import load_settings
 from silly_questions.daemon.server import start_daemon
-from silly_questions.launcher import agents_json, command, scrubbed_env
+from silly_questions.launcher import agents_json, command, scrubbed_env, skill_host, user_mcp_servers
 from silly_questions.retrieval.fakes import FakeEmbedder, FakeReranker
 
 PROFILES = {"reasoner": Path("agents/reasoner.md"), "memory": Path("agents/memory.md")}
@@ -42,9 +43,23 @@ def test_hooks_only_on_reasoner_and_memory_server_only_on_memory(tmp_path: Path)
 
 
 def test_arm_a_has_no_memory(tmp_path: Path) -> None:
-    agents = json.loads(agents_json(PROFILES, python=PY, data_dir=tmp_path, with_memory=False))
+    agents = json.loads(agents_json(PROFILES, python=PY, data_dir=tmp_path, memory="none"))
     assert set(agents) == {"reasoner"} and "hooks" not in agents["reasoner"]
     assert "mcp__" not in json.dumps(agents) and "memory:start" not in json.dumps(agents)
+
+
+def test_notes_mode_keeps_only_the_reasoner_with_its_notes_section(tmp_path: Path) -> None:
+    agents = json.loads(agents_json(PROFILES, python=PY, data_dir=tmp_path, memory="notes"))
+    assert set(agents) == {"reasoner"} and "hooks" not in agents["reasoner"]
+    prompt = agents["reasoner"]["prompt"]
+    assert "## Notes file" in prompt and "<!--" not in prompt and "memory" not in prompt.lower()
+    assert "mcp__" not in json.dumps(agents) and "disallowedTools" not in agents["reasoner"]
+
+
+@pytest.mark.parametrize("mode", ["subagent", "none"])
+def test_other_modes_drop_the_notes_section(tmp_path: Path, mode: str) -> None:
+    agents = json.loads(agents_json(PROFILES, python=PY, data_dir=tmp_path, memory=mode))  # type: ignore[arg-type]
+    assert "Notes file" not in agents["reasoner"]["prompt"]
 
 
 def test_env_is_scrubbed(tmp_path: Path) -> None:
@@ -123,7 +138,7 @@ def test_definitions_have_prompts_without_markers_and_no_name_field(tmp_path: Pa
 
 
 def test_arm_a_keeps_task_discipline_but_no_memory(tmp_path: Path) -> None:
-    agents = json.loads(agents_json(PROFILES, python=PY, data_dir=tmp_path, with_memory=False))
+    agents = json.loads(agents_json(PROFILES, python=PY, data_dir=tmp_path, memory="none"))
     reasoner = agents["reasoner"]
     prompt = reasoner["prompt"].lower()
     assert "success criterion" in prompt and "verifiability" in prompt and "user's language" in prompt
@@ -133,19 +148,20 @@ def test_arm_a_keeps_task_discipline_but_no_memory(tmp_path: Path) -> None:
 
 def test_arm_a_keeps_other_disallowed_tools_and_an_emptied_tool_list(tmp_path: Path) -> None:
     path = profile(tmp_path, "reasoner", "tools: mcp__x__y\ndisallowedTools: WebSearch, mcp__silly_questions__*")
-    [definition] = json.loads(agents_json({"reasoner": path}, python=PY, data_dir=tmp_path, with_memory=False)).values()
+    [definition] = json.loads(agents_json({"reasoner": path}, python=PY, data_dir=tmp_path, memory="none")).values()
     assert definition["tools"] == [] and definition["disallowedTools"] == ["WebSearch"]
 
 
 def test_arm_a_without_tools_field_still_inherits(tmp_path: Path) -> None:
     path = profile(tmp_path, "reasoner", "description: x")
-    [definition] = json.loads(agents_json({"reasoner": path}, python=PY, data_dir=tmp_path, with_memory=False)).values()
+    [definition] = json.loads(agents_json({"reasoner": path}, python=PY, data_dir=tmp_path, memory="none")).values()
     assert "tools" not in definition
 
 
-def test_arm_a_needs_a_reasoner(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="reasoner"):
-        agents_json({"memory": PROFILES["memory"]}, python=PY, data_dir=tmp_path, with_memory=False)
+@pytest.mark.parametrize("mode", ["none", "notes"])
+def test_a_run_without_the_memory_subagent_needs_a_reasoner(tmp_path: Path, mode: str) -> None:
+    with pytest.raises(ValueError, match=f"memory mode '{mode}' needs the 'reasoner' profile"):
+        agents_json({"memory": PROFILES["memory"]}, python=PY, data_dir=tmp_path, memory=mode)  # type: ignore[arg-type]
 
 
 def test_arm_c_mapping_sets_profile_from_the_file_stem(tmp_path: Path) -> None:
@@ -233,9 +249,28 @@ def test_memory_sections_are_unwrapped_or_removed(tmp_path: Path) -> None:
     body += "  <!-- memory:start -->  \nM2\n<!-- memory:end -->"
     path = profile(tmp_path, "reasoner", REASONER_FM, body)
     with_memory = json.loads(agents_json({"reasoner": path}, python=PY, data_dir=tmp_path))["reasoner"]["prompt"]
-    without = json.loads(agents_json({"reasoner": path}, python=PY, data_dir=tmp_path, with_memory=False))
+    without = json.loads(agents_json({"reasoner": path}, python=PY, data_dir=tmp_path, memory="none"))
     assert with_memory == "A\n\nM1\n\nB\nM2\n"
     assert without["reasoner"]["prompt"] == "A\n\nB\n"
+
+
+def test_notes_sections_are_unwrapped_or_removed(tmp_path: Path) -> None:
+    body = "A\n\n<!-- memory:start -->\nM\n<!-- memory:end -->\n\n<!-- notes:start -->\nN\n<!-- notes:end -->\n\nB\n"
+    path = profile(tmp_path, "reasoner", REASONER_FM, body)
+    prompt = {
+        mode: json.loads(agents_json({"reasoner": path}, python=PY, data_dir=tmp_path, memory=mode))["reasoner"][
+            "prompt"
+        ]
+        for mode in ("subagent", "notes", "none")
+    }
+    assert prompt == {"subagent": "A\n\nM\n\nB\n", "notes": "A\n\nN\n\nB\n", "none": "A\n\nB\n"}
+
+
+@pytest.mark.parametrize("body", ["A\n<!-- notes:start -->\nN\n", "A\nN\n<!-- notes:end -->\n"])
+def test_broken_notes_markers_are_refused(tmp_path: Path, body: str) -> None:
+    path = profile(tmp_path, "reasoner", REASONER_FM, body)
+    with pytest.raises(ValueError, match="notes section markers"):
+        agents_json({"reasoner": path}, python=PY, data_dir=tmp_path, memory="notes")
 
 
 def test_size_guard(tmp_path: Path) -> None:
@@ -320,6 +355,8 @@ def test_command_shape() -> None:
         ["--strict-mcp-config"],
         ["--mcp-config", "x.json"],
         ["--mcp-config=x.json"],
+        ["--chrome"],
+        ["--no-chrome"],
     ],
 )
 def test_command_refuses_to_replace_the_launcher_flags(argv: list[str]) -> None:
@@ -327,9 +364,56 @@ def test_command_refuses_to_replace_the_launcher_flags(argv: list[str]) -> None:
         command(argv, agents="{}", settings_file=Path("s.json"))
 
 
-def test_settings_file_holds_exactly_the_global_deny_list() -> None:
+def test_command_turns_on_chrome_only_when_asked() -> None:
+    cmd = command(["-p", "hi"], agents="{}", settings_file=Path("s.json"), chrome=True)
+    assert cmd[cmd.index("--strict-mcp-config") + 1] == "--chrome"
+    assert "--chrome" not in command(["-p", "hi"], agents="{}", settings_file=Path("s.json"))
+
+
+CHROME_TOOL = "mcp__claude-in-chrome"
+
+
+PROTECTED = [
+    "Edit(~/.config/silly-questions/**)",
+    "Write(~/.config/silly-questions/**)",
+    "Edit(~/.claude/skills/**)",
+    "Write(~/.claude/skills/**)",
+]
+
+
+# Read-only tools of the user's MCP servers; Atlassian write tools (create, update, comment, transition, link) keep
+# asking, as the user confirms every Jira/Confluence write. Claude in Chrome is allowed as a whole server (user decision
+# 2026-12-23: every browser tool without asking).
+ALLOW = [
+    "mcp__atlassian__confluence_get_page",
+    "mcp__atlassian__confluence_list_spaces",
+    "mcp__atlassian__confluence_search",
+    "mcp__atlassian__jira_get_issue",
+    "mcp__atlassian__jira_get_link_types",
+    "mcp__atlassian__jira_get_transitions",
+    "mcp__atlassian__jira_list_projects",
+    "mcp__atlassian__jira_search",
+    "mcp__claude-in-chrome",
+    "mcp__confluence-knowledge__knowledge_list_metadata",
+    "mcp__confluence-knowledge__knowledge_search",
+    "mcp__confluence-knowledge__knowledge_status",
+    "mcp__gitlab__gitlab_get_file_content",
+    "mcp__gitlab__gitlab_get_merge_request_diff",
+    "mcp__gitlab__gitlab_get_merge_requests",
+    "mcp__gitlab__gitlab_get_project",
+    "mcp__gitlab__gitlab_search_code",
+    "mcp__gitlab__gitlab_search_files",
+    "mcp__gitlab__gitlab_search_global_files",
+    "mcp__gitlab__gitlab_search_projects",
+    "mcp__monitoring__monitoring_delayed_orders",
+    "mcp__prom__prom_order_logs",
+    "mcp__prom__prom_order_status",
+]
+
+
+def test_settings_file_allows_read_only_mcp_tools_and_holds_the_deny_rules() -> None:
     settings = json.loads((REPO / "config/reasoner-settings.json").read_text())
-    assert settings == {"model": "opus", "permissions": {"deny": DENY}}
+    assert settings == {"model": "opus", "permissions": {"allow": ALLOW, "deny": DENY + PROTECTED}}
 
 
 # ---- main ---------------------------------------------------------------------------------------------
@@ -376,9 +460,11 @@ def test_main_execs_claude_with_scrubbed_env_and_creates_nothing_in_home(
     args = exc.value.args_
     agents = json.loads(args[2])
     assert args == command(
-        ["--model", "haiku"], agents=args[2], settings_file=REPO / "config" / "reasoner-settings.json"
+        ["--model", "haiku"], agents=args[2], settings_file=REPO / "config" / "reasoner-settings.json", chrome=True
     )
-    assert agents == json.loads(agents_json(PROFILES, python=REPO / ".venv/bin/python", data_dir=data_dir))
+    assert agents == json.loads(
+        agents_json(PROFILES, python=REPO / ".venv/bin/python", data_dir=data_dir, extra_tools=[CHROME_TOOL])
+    )
     env = exc.value.env
     assert [key for key in env if key.startswith("CLAUDE") or key == "AI_AGENT"] == ["CLAUDE_CODE_FORK_SUBAGENT"]
     assert env["CLAUDE_CODE_FORK_SUBAGENT"] == "0"
@@ -536,6 +622,7 @@ def test_symlinked_bin_script_execs_fake_claude_on_path(tmp_path: Path) -> None:
         "--setting-sources",
         "project,local",
         "--strict-mcp-config",
+        "--chrome",
         "--settings",
         str(REPO / "config" / "reasoner-settings.json"),
         "--model",
@@ -544,10 +631,187 @@ def test_symlinked_bin_script_execs_fake_claude_on_path(tmp_path: Path) -> None:
         "Reply with OK.",
     ]
     agents = json.loads(argv[1])
-    assert agents == json.loads(agents_json(PROFILES, python=REPO / ".venv/bin/python", data_dir=data_dir))
+    assert agents == json.loads(
+        agents_json(PROFILES, python=REPO / ".venv/bin/python", data_dir=data_dir, extra_tools=[CHROME_TOOL])
+    )
     assert [key for key in seen["env"] if key.startswith("CLAUDE") or key == "AI_AGENT"] == [
         "CLAUDE_CODE_FORK_SUBAGENT"
     ]
     assert seen["env"]["SQ_DATA_DIR"] == str(data_dir) and seen["cwd"] == str(work)
     assert list(home.iterdir()) == []
     assert not data_dir.exists()
+
+
+# ---- user MCP servers and skills ----------------------------------------------------------------------
+
+
+def mcp_file(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "mcp.json"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_user_mcp_servers_absent_file_means_none(tmp_path: Path) -> None:
+    assert user_mcp_servers(tmp_path / "mcp.json") is None
+
+
+def test_user_mcp_servers_returns_the_names_in_file_order(tmp_path: Path) -> None:
+    servers = {"prom": {"command": "/x/prom"}, "confluence-knowledge": {"command": "/x/ck"}, "a_b": {}}
+    assert user_mcp_servers(mcp_file(tmp_path, json.dumps({"mcpServers": servers}))) == [
+        "prom",
+        "confluence-knowledge",
+        "a_b",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("{", "not valid JSON"),
+        ("[]", "mcpServers"),
+        ('{"other": {}}', "mcpServers"),
+        ('{"mcpServers": []}', "mcpServers"),
+        ('{"mcpServers": {"my.server": {}}}', "server name"),
+        ('{"mcpServers": {"my server": {}}}', "server name"),
+        ('{"mcpServers": {"silly_questions": {}}}', "silly_questions"),
+        ('{"mcpServers": {"claude-in-chrome": {}}}', "claude-in-chrome"),
+    ],
+)
+def test_user_mcp_servers_refuses_bad_files(tmp_path: Path, text: str, message: str) -> None:
+    path = mcp_file(tmp_path, text)
+    with pytest.raises(ValueError, match=message) as exc:
+        user_mcp_servers(path)
+    assert str(exc.value).startswith(f"{path}: ")
+
+
+def test_skill_host_links_the_user_skills_with_private_dirs(tmp_path: Path) -> None:
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    host = tmp_path / "cfg" / "skillhost"
+    assert skill_host(host, skills) == host
+    link = host / ".claude" / "skills"
+    assert link.is_symlink() and link.readlink() == skills
+    modes = {stat.S_IMODE(folder.stat().st_mode) for folder in (tmp_path / "cfg", host, host / ".claude")}
+    assert modes == {0o700}
+    assert skill_host(host, skills) == host and link.readlink() == skills  # idempotent
+
+
+def test_skill_host_without_skills_creates_nothing(tmp_path: Path) -> None:
+    assert skill_host(tmp_path / "host", tmp_path / "missing") is None
+    assert not (tmp_path / "host").exists()
+
+
+def test_skill_host_repairs_a_link_with_another_target(tmp_path: Path) -> None:
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    link = tmp_path / "host" / ".claude" / "skills"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(tmp_path / "old")
+    skill_host(tmp_path / "host", skills)
+    assert link.readlink() == skills
+
+
+def test_skill_host_refuses_a_real_folder_at_the_link_path(tmp_path: Path) -> None:
+    (tmp_path / "skills").mkdir()
+    (tmp_path / "host" / ".claude" / "skills").mkdir(parents=True)
+    with pytest.raises(ValueError, match="not a symlink"):
+        skill_host(tmp_path / "host", tmp_path / "skills")
+
+
+@pytest.mark.parametrize("winner", ["skills", "other"])
+def test_skill_host_handles_a_link_created_by_a_concurrent_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, winner: str
+) -> None:
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    create = Path.symlink_to
+
+    def concurrent_start_wins(self: Path, target: Path) -> None:
+        create(self, tmp_path / winner)
+        raise FileExistsError(17, "File exists", str(self))
+
+    monkeypatch.setattr(Path, "symlink_to", concurrent_start_wins)
+    if winner == "skills":
+        assert skill_host(tmp_path / "host", skills) == tmp_path / "host"
+    else:
+        with pytest.raises(FileExistsError):
+            skill_host(tmp_path / "host", skills)
+
+
+def test_skill_host_links_a_relative_skills_folder_absolutely(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "skills").mkdir()
+    monkeypatch.chdir(tmp_path)
+    skill_host(tmp_path / "host", Path("skills"))
+    link = tmp_path / "host" / ".claude" / "skills"
+    assert link.readlink() == tmp_path / "skills" and link.is_dir()
+
+
+def test_user_mcp_servers_names_the_file_for_bytes_that_are_not_utf8(tmp_path: Path) -> None:
+    path = tmp_path / "mcp.json"
+    path.write_bytes(b"\xff")
+    with pytest.raises(ValueError, match="not valid JSON") as exc:
+        user_mcp_servers(path)
+    assert str(exc.value).startswith(f"{path}: ")
+
+
+def test_extra_tools_go_to_the_reasoner_only(tmp_path: Path) -> None:
+    agents = json.loads(agents_json(PROFILES, python=PY, data_dir=tmp_path, extra_tools=["mcp__prom"]))
+    assert agents["reasoner"]["tools"][-1] == "mcp__prom"
+    assert "mcp__prom" not in agents["memory"]["tools"]
+
+
+def test_extra_tools_do_not_restrict_a_reasoner_that_inherits_all_tools(tmp_path: Path) -> None:
+    reasoner = profile(tmp_path, "reasoner", "disallowedTools: [mcp__silly_questions__*]\n")
+    agents = json.loads(agents_json({"reasoner": reasoner}, python=PY, data_dir=tmp_path, extra_tools=["mcp__prom"]))
+    assert "tools" not in agents["reasoner"]
+
+
+def test_command_passes_the_user_mcp_config_and_the_skill_host() -> None:
+    cmd = command(
+        ["-p", "hi"],
+        agents="{}",
+        settings_file=Path("s.json"),
+        mcp_config=Path("/c/mcp.json"),
+        add_dir=Path("/c/skillhost"),
+    )
+    assert "--strict-mcp-config" in cmd
+    assert cmd[-6:] == ["--mcp-config", "/c/mcp.json", "--add-dir", "/c/skillhost", "-p", "hi"]
+
+
+@pytest.mark.usefixtures("execs")
+def test_main_passes_user_servers_and_skills(home: Path) -> None:
+    cfg = home / ".config" / "silly-questions"
+    cfg.mkdir(parents=True)
+    (cfg / "mcp.json").write_text(json.dumps({"mcpServers": {"prom": {"command": "/x"}}}), encoding="utf-8")
+    (home / ".claude" / "skills").mkdir(parents=True)
+    with pytest.raises(Exec) as exc:
+        launcher.main([])
+    args = exc.value.args_
+    assert args[args.index("--mcp-config") + 1] == str(cfg / "mcp.json")
+    assert args[args.index("--add-dir") + 1] == str(cfg / "skillhost")
+    assert json.loads(args[2])["reasoner"]["tools"][-2:] == [CHROME_TOOL, "mcp__prom"]
+    assert (cfg / "skillhost" / ".claude" / "skills").readlink() == home / ".claude" / "skills"
+
+
+@pytest.mark.usefixtures("execs")
+def test_main_takes_the_skills_from_claude_config_dir(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (home / "cc" / "skills").mkdir(parents=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / "cc"))
+    with pytest.raises(Exec) as exc:
+        launcher.main([])
+    assert "--mcp-config" not in exc.value.args_
+    link = home / ".config" / "silly-questions" / "skillhost" / ".claude" / "skills"
+    assert link.readlink() == home / "cc" / "skills"
+
+
+@pytest.mark.usefixtures("execs")
+@pytest.mark.parametrize("broken", ["file", "dir"])
+def test_main_reports_a_broken_server_file(home: Path, capsys: pytest.CaptureFixture[str], broken: str) -> None:
+    path = home / ".config" / "silly-questions" / "mcp.json"
+    if broken == "dir":
+        path.mkdir(parents=True)
+    else:
+        path.parent.mkdir(parents=True)
+        path.write_text("{", encoding="utf-8")
+    assert launcher.main([]) == 2
+    assert "mcp.json" in capsys.readouterr().err

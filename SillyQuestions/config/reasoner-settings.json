@@ -1,6 +1,31 @@
 {
   "model": "opus",
   "permissions": {
+    "allow": [
+      "mcp__atlassian__confluence_get_page",
+      "mcp__atlassian__confluence_list_spaces",
+      "mcp__atlassian__confluence_search",
+      "mcp__atlassian__jira_get_issue",
+      "mcp__atlassian__jira_get_link_types",
+      "mcp__atlassian__jira_get_transitions",
+      "mcp__atlassian__jira_list_projects",
+      "mcp__atlassian__jira_search",
+      "mcp__claude-in-chrome",
+      "mcp__confluence-knowledge__knowledge_list_metadata",
+      "mcp__confluence-knowledge__knowledge_search",
+      "mcp__confluence-knowledge__knowledge_status",
+      "mcp__gitlab__gitlab_get_file_content",
+      "mcp__gitlab__gitlab_get_merge_request_diff",
+      "mcp__gitlab__gitlab_get_merge_requests",
+      "mcp__gitlab__gitlab_get_project",
+      "mcp__gitlab__gitlab_search_code",
+      "mcp__gitlab__gitlab_search_files",
+      "mcp__gitlab__gitlab_search_global_files",
+      "mcp__gitlab__gitlab_search_projects",
+      "mcp__monitoring__monitoring_delayed_orders",
+      "mcp__prom__prom_order_logs",
+      "mcp__prom__prom_order_status"
+    ],
     "deny": [
       "Bash(git commit)",
       "Bash(git commit *)",
@@ -9,7 +34,11 @@
       "Bash(git push *)",
       "Bash(git * push *)",
       "Bash(git tag *)",
-      "Bash(git reset --hard *)"
+      "Bash(git reset --hard *)",
+      "Edit(~/.config/silly-questions/**)",
+      "Write(~/.config/silly-questions/**)",
+      "Edit(~/.claude/skills/**)",
+      "Write(~/.claude/skills/**)"
     ]
   }
 }

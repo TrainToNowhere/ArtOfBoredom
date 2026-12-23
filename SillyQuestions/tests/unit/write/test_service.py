@@ -621,6 +621,35 @@ def test_case_run_kind_comes_from_context(svc: WriteService) -> None:
     assert svc.conn.execute("select run_kind from protocol").fetchone()[0] == "evaluation"
 
 
+def test_a_follow_up_case_names_the_case_it_continues(svc: WriteService) -> None:
+    first = case(svc)
+    second = case(svc, follows=first)
+    assert svc.conn.execute("select id, follows from task_case order by follows nulls first").fetchall() == [
+        (first, None),
+        (second, first),
+    ]
+
+
+def test_a_follow_up_must_continue_a_case_of_the_same_run_kind(svc: WriteService) -> None:
+    real = case(svc)
+    with pytest.raises(WriteRejected, match="follows"):
+        svc.record_case(
+            ctx(run_kind="evaluation"),
+            task="t",
+            language="en",
+            decomposition=[],
+            success_criterion=None,
+            criterion_set_at=None,
+            verifiability="none",
+            outcome="open",
+            verification="none",
+            raw_capture_ids=[],
+            categories=[],
+            follows=real,
+        )
+    assert rows(svc, "task_case") == 1
+
+
 def test_case_rejections_write_nothing(svc: WriteService) -> None:
     q = question(svc)
     before = rows(svc, "protocol")
@@ -638,6 +667,7 @@ def test_case_rejections_write_nothing(svc: WriteService) -> None:
         dict(verification="x"),
         dict(criterion_set_at=datetime(2026, 1, 1)),
         dict(categories=[""]),
+        dict(follows="ghost"),
     ]
     for kw in bad:
         with pytest.raises(WriteRejected):

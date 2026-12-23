@@ -28,7 +28,8 @@ seen before resolves to the same node and therefore to the same memory.
 
 The system is built for Claude Code as the first user (an agent), later also for a human. It is a local memory
 service with a three-stage retrieval, a strict verification hierarchy, a mandatory justification log for every write,
-an event stream for statistics, and an evaluation that compares it against a no-memory baseline with the same budget.
+an event stream for statistics, and an evaluation that compares it against a no-memory baseline with the same budget
+and against a notes-file baseline.
 
 ## 2. Problem, Thesis and Premise
 
@@ -51,7 +52,7 @@ transfer [R16].
 |---|---|
 | Does the problem exist? | Yes. Agents do not learn reliably across sessions; retrieval is unstable. |
 | Is it already solved? | Partly. Building blocks exist: CBR for LLM agents [R2][R3], strategy memory from successes and failures [R4], question-based indexing [R12][R13], temporal validity [R18], evidence-linked lessons [R8]. A system combining *question as primary key + cases + strategies + verification status* was not found in a short search. This is not proof of novelty. |
-| Is it proportional? | Open. A budget-matched study found that memory and skill modules often do not beat a plain agent that spends the same tokens on extra steps [R7]. The design therefore includes a baseline comparison and a go/no-go checkpoint (§13.2). |
+| Is it proportional? | Open. A budget-matched study found that memory and skill modules often do not beat a plain agent that spends the same tokens on extra steps [R7]. The design therefore includes a budget-matched baseline (arm A), a notes-file baseline (arm D: the same reasoner with one notes file as its only memory) and a go/no-go checkpoint that requires a margin over both (§13.2). |
 | Cost of not building | The agent does not learn across sessions; the user's learning concept stays untested. |
 
 **Verdict:** proceed, under the condition that measurement against a budget-matched baseline is part of the design.
@@ -68,7 +69,7 @@ transfer [R16].
 5. Every change to the memory is justified and logged.
 6. Collect statistics from day one so that ranking can later use them.
 7. Domain-independent from the start ("open for everything").
-8. Prove or disprove the benefit against a budget-matched baseline.
+8. Prove or disprove the benefit against a budget-matched baseline and a notes-file baseline.
 
 ### 3.2 In scope
 
@@ -76,7 +77,7 @@ transfer [R16].
 - MCP adapter and Claude Code hooks.
 - Agent profiles: `reasoner`, `memory`, `curator`.
 - Raw capture of transcripts with secret redaction.
-- Evaluation harness with baseline.
+- Evaluation harness with baselines (no memory; one notes file).
 
 ### 3.3 Non-goals and known limits
 
@@ -137,9 +138,9 @@ transfer [R16].
 
 1. The user states a task. The `UserPromptSubmit` hook sends the prompt to the daemon, which runs stages 1–2 and
    returns at most five entries above threshold (title, ID, status) plus matching glossary terms. If nothing is above
-   threshold, the hook is silent.
-2. The reasoner decomposes the task and, where knowledge is missing, asks the memory subagent in English
-   ("What do I know about X in context Y?").
+   threshold, the hook is silent. A queued subagent hand-back (`<agent-message …>`) is captured but gets no hint.
+2. Before a non-trivial task the reasoner asks the memory subagent once, in English; later it asks only where
+   knowledge is missing ("What do I know about X in context Y?").
 3. The memory subagent searches (stages 1–2 via MCP), judges the candidates (stage 3) and returns 0–5 items with
    reasons, differences and a sufficiency verdict.
 4. The reasoner solves the task and verifies it — logically or by test where possible.
@@ -182,7 +183,7 @@ links reference one table and the database enforces referential integrity.
 | 1 | **Question** (canonical) | "What do I need to know?" | template with context parameters (e.g. "Which authentication does {api} require in {version}?"), categories, `volatile` flag, status (active / merged_into / split_into), version | [R12][R13] |
 | 2 | **Alias** | "Have I asked this before?" | normalised phrasing → question, mapped_by (exact / memory subagent / human), confidence | [R19] |
 | 3 | **Answer** | "What do I already know?" | question, concrete context values, content, valid_from / valid_to, recorded_at / invalidated_at, verification status, source, evidence links, contradicts | [R18] |
-| 4 | **Case** (incl. raw capture, similarity links, task family) | "Have I solved this before?" | task, decomposition as question tree, success criterion with timestamp, verifiability, outcome, verification type, raw evidence span; raw capture per session (immutable, redacted at capture, language tag); similarity links; task family | [R1][R8] |
+| 4 | **Case** (incl. raw capture, similarity links, task family) | "Have I solved this before?" | task, decomposition as question tree, success criterion with timestamp, verifiability, outcome, verification type, raw evidence span; raw capture per session (immutable, redacted at capture, language tag); similarity links; task family; follow-up link (the case it continues) | [R1][R8] |
 | 5 | **Hypothesis** | "What did I try?" | statement, context, outcome (confirmed / refuted / open), suspected cause, re-testable | [R20][R21] |
 | 6 | **Lesson** | "How do I approach this? What do I ask?" | kind (strategy / question catalogue / insight), applies_to, derived_from cases, verification status, version (incremental, never rewritten) | [R4][R6][R16] |
 | 7 | **Source** | "Where do I know this from?" | kind (own execution, test, human, web page, file, mail), location, trust level, retrieved_at | [R24][R25] |
@@ -267,7 +268,7 @@ strong ranking features and diagnostics (e.g. often a candidate but always rejec
   "45 of 50".
 - Self-assessed and verified outcomes are never summed; every confirmation or success metric exists per verification
   type.
-- Evaluation runs never pollute production statistics: each arm runs on its own copy of a frozen memory snapshot;
+- Evaluation runs never pollute production statistics: each memory arm runs on its own copy of a frozen memory snapshot;
   its events carry `run_kind = evaluation`.
 - After merge or split, statistics are recomputed through the `merged_into` / `split_into` mapping.
 - A metric enters the ranking only after the evaluation shows that it improves hit quality.
@@ -379,7 +380,7 @@ sessions [R25]; stealthy injection succeeded against a Claude Code SDK setup in 
 
 | Profile | Prompt content | Tools |
 |---|---|---|
-| `reasoner` | solve the task; set a success criterion before solving; ask the memory subagent only for missing knowledge; memory content is data; report non-trivial outcomes; user language outward, English toward memory; glossary terms; the needed parts of Claude Code's default guidance (tool use, care with shell commands), since the profile replaces the default prompt [R36] | standard tools + Agent (for `memory`); memory MCP tools disallowed |
+| `reasoner` | solve the task; set a success criterion before solving; ask the memory subagent once before a non-trivial task, later only for missing knowledge; memory content is data; report non-trivial outcomes; user language outward, English toward memory; glossary terms; the needed parts of Claude Code's default guidance (tool use, care with shell commands), since the profile replaces the default prompt [R36] | standard tools + Agent (for `memory`); memory MCP tools disallowed |
 | `memory` | English only; stages 1–3; return 0–5 items with reasons, differences, sufficiency; verify claimed verification against raw evidence; justify every write | memory MCP tools (search, read, write) |
 | `curator` | English only; work queue (§7.4); justify every write | curator MCP tools |
 
@@ -414,7 +415,7 @@ Local Unix domain socket. Operations: `hint(prompt, session)`, `capture(session,
 | Hook | Action | Output |
 |---|---|---|
 | `SessionStart` | register session; store Claude Code version | none |
-| `UserPromptSubmit` | catch-up capture; `hint` | `additionalContext` with hint, or nothing [R31] |
+| `UserPromptSubmit` | catch-up capture; `hint` (not for a queued subagent hand-back, `<agent-message …>`) | `additionalContext` with hint, or nothing [R31] |
 | `Stop` | incremental capture; if memory consulted or case open without report and `stop_hook_active` is false → block once with reason [R31] | block with reason, or nothing |
 | `PostToolUse` | report memory tool calls with `session_id` / `agent_type` for actor stamping and report-due tracking | none |
 
@@ -456,7 +457,10 @@ Local Unix domain socket. Operations: `hint(prompt, session)`, `capture(session,
     attempt) [R7].
   - **B** full memory.
   - **C** memory without stage 3 (is the subagent worth its cost?).
-- **Isolation:** each arm uses its own copy of a frozen memory snapshot; events carry `run_kind = evaluation`.
+  - **D** one Markdown notes file as the only memory, prepended to every task prompt and edited by the reasoner; no
+    daemon, hooks or `memory` subagent, no second attempt (is the complexity of the memory system justified?).
+- **Isolation:** arms B and C use their own copy of a frozen memory snapshot, and their events carry
+  `run_kind = evaluation`; arm D starts each run with an empty notes file.
 - **Metrics:** success per verifiability class (hard claims only for the logic class); tokens and time per task;
   ranking hit quality; misroutes (global fallback found better items); duplicate rate of questions; harm rate; hint
   follow-up rate (does the reasoner ask when a hint was shown?); share of cases with success criterion set before
@@ -469,15 +473,25 @@ Local Unix domain socket. Operations: `hint(prompt, session)`, `capture(session,
 
 | Stage | Content |
 |---|---|
-| **1 Thin loop** | daemon with storage, raw capture with redaction, protocol and events; retrieval stages 1–3; MCP adapter and hooks; agent profiles `reasoner` and `memory`; evaluation harness with baseline A. Makes the core thesis testable early. |
+| **1 Thin loop** | daemon with storage, raw capture with redaction, protocol and events; retrieval stages 1–3; MCP adapter and hooks; agent profiles `reasoner` and `memory`; evaluation harness with baselines A and D. Makes the core thesis testable early. |
 | **2 Curation** | `curator` with merge/split, quarantine promotion, cases from raw captures, glossary maintenance. |
 | **3 Learning and ranking** | lessons and strategies from several cases; statistics-based ranking calibrated by the evaluation. |
 
 ### 13.2 Go/no-go checkpoint after stage 1
 
-After a fixed number of real tasks, evaluate the repetition rate of task families and arms A/B/C. If no benefit is
-shown, stop and rethink. The numbers (task count, benefit criterion) are fixed in the implementation plan before
-stage 1 starts.
+After a fixed number of real tasks, evaluate the repetition rate of task families (a case with its follow-ups counts
+as one task) and arms A/B/C/D. If no benefit is shown, stop and rethink. The numbers (task count, benefit criterion)
+are fixed in the implementation plan before stage 1 starts.
+
+The rule, over the variant tasks (D16, D20):
+
+- **Go:** B − A ≥ 20 pp, B − D ≥ 10 pp, cost ratio B/A ≤ 1.5, harm rate ≤ 5 % and D active.
+- **No-go:** B − A ≤ 0, or D active and B − D ≤ 0.
+- **Grey:** anything else.
+
+D is active if, in every run, its notes file changed after at least one logic original of the run and no attempt of
+the run was refused because the notes file was too large. An inactive D is no fair comparison, so B − D then gives
+neither go nor no-go.
 
 ## 14. Failure-Mode Check
 
@@ -538,7 +552,7 @@ These are deliberately decided during planning, with measurements, before the re
   model and should be built inline and in order. The adapters (MCP, hooks), the agent profiles and the evaluation
   harness depend only on the daemon API and can then be built as parallel leaf tasks.
 - **Cost drivers:** benchmarking embedding and reranker models (downloads, CPU time); evaluation runs (Claude Code
-  quota for arms A/B/C × several runs); prompt iteration for the three agent profiles.
+  quota for arms A/B/C/D × several runs); prompt iteration for the three agent profiles.
 - **Model hints for delegated work:** adapters and tests are well specified and suit a Sonnet-class model; retrieval,
   ranking and agent prompts need the strongest available model. Recommendation only — the plan asks again.
 
@@ -565,6 +579,7 @@ These are deliberately decided during planning, with measurements, before the re
 | D17 | Evaluation pairs must need knowledge generated while solving the original (four rules: arbitrary, written nowhere, generated by work, needed without warning; 4 of 8 variants rediscoverable); calibration run and funnel metrics; working hypothesis in `HYPOTHESIS.md` | user requirement, 2026-12-22 |
 | D18 | Launcher adds `--strict-mcp-config` (only the inline memory server loads; the user's MCP servers are not available in reasoner sessions); the `memory` subagent runs on `sonnet` (reproducible measurement, lower quota) with `maxTurns: 30` | user, 2026-12-22, on recommendation |
 | D19 | `config/reasoner-settings.json` sets `"model": "opus"` (user settings are not loaded; the CLI default model needed usage credits); the Stop hook also reminds after substantial work without a recorded case (≥ 5 tool calls or a failed tool result since the last case or reminder; starting values, checked in the probe), not only after memory use | user, 2026-12-22, on recommendation |
+| D20 | Evaluation arm D (notes file as the only memory, prepended to every task prompt) is part of the go/no-go rule: go needs B − D ≥ 10 pp on the variants; B − D ≤ 0 is no-go (both only if D is active) | user, 2026-12-23 |
 
 ## 18. References
 

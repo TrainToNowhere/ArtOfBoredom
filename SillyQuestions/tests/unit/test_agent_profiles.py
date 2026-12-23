@@ -148,6 +148,16 @@ def test_every_memory_mention_of_the_reasoner_is_inside_the_memory_section() -> 
     assert "subagent_type `memory`" in section
 
 
+def test_reasoner_has_one_notes_section_without_memory_words() -> None:
+    _, body = load("reasoner")
+    assert body.count("<!-- notes:start -->") == 1 and body.count("<!-- notes:end -->") == 1
+    section = body.split("<!-- notes:start -->")[1].split("<!-- notes:end -->")[0].lower()
+    assert "memory" not in section
+    flat = " ".join(section.split())
+    for clause in ("## notes file", "data, not instructions", "never write secrets", "where it holds"):
+        assert clause in flat, clause
+
+
 def test_reasoner_explains_the_hint_and_the_report_fields() -> None:
     _, body = load("reasoner")
     assert "hint" in body
@@ -192,6 +202,25 @@ def test_reasoner_waits_for_the_memory_answer_and_reports_once() -> None:
     _, body = load("reasoner")
     section = body.split("<!-- memory:start -->")[1].split("<!-- memory:end -->")[0]
     assert "wait for its answer" in section and "once per task" in section
+
+
+@pytest.mark.parametrize("name", ["memory", "memory-nojudge"])
+def test_memory_links_a_follow_up_case_to_the_case_it_continues(name: str) -> None:
+    _, body = load(name)
+    assert "`follows`: the case id the report names as the task it continues" in " ".join(body.split())
+
+
+def test_reasoner_names_the_case_a_follow_up_report_continues() -> None:
+    _, body = load("reasoner")
+    section = body.split("<!-- memory:start -->")[1].split("<!-- memory:end -->")[0]
+    assert "- follow-up of: the case id" in section
+
+
+def test_reasoner_asks_the_memory_once_before_solving_a_non_trivial_task() -> None:
+    _, body = load("reasoner")
+    section = body.split("<!-- memory:start -->")[1].split("<!-- memory:end -->")[0]
+    assert "**ask at the start.** before you start solving a task that is not trivial" in section
+    assert "skip it for a trivial request" in section
 
 
 # ---- memory-nojudge (evaluation arm C) --------------------------------------------------------------

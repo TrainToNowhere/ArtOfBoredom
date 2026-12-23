@@ -3,8 +3,10 @@
 ``install(tmp_path, behaviours)`` writes the script and a JSON file with one behaviour per call (the last one repeats).
 A behaviour may hold: ``payload`` (JSON printed to stdout), ``stdout`` (raw text instead), ``exit`` (exit code),
 ``sleep`` (seconds before answering), ``solve_from`` (directory copied into the cwd, i.e. a reference solution),
-``overwrite`` (``{absolute path: text}`` written during the call) and ``health`` (ask the daemon on
-``$SQ_DATA_DIR/daemon.sock`` and log its answer). Every call is appended to ``calls.jsonl`` next to the script.
+``overwrite`` (``{absolute path: text}`` written during the call, missing folders are created), ``remove`` (absolute
+paths deleted during the call), ``symlink`` (``{absolute path: target}``, the path becomes a symlink), ``fifo``
+(absolute paths that become a named pipe) and ``health`` (ask the daemon on ``$SQ_DATA_DIR/daemon.sock`` and log its
+answer). Every call is appended to ``calls.jsonl`` next to the script.
 """
 
 import json
@@ -35,7 +37,16 @@ with log.open("a") as f:
 if behaviour.get("solve_from"):
     shutil.copytree(behaviour["solve_from"], os.getcwd(), dirs_exist_ok=True)
 for target, text in behaviour.get("overwrite", {{}}).items():
+    Path(target).parent.mkdir(parents=True, exist_ok=True)
     Path(target).write_text(text)
+for link, target in behaviour.get("symlink", {{}}).items():
+    Path(link).unlink(missing_ok=True)
+    os.symlink(target, link)
+for target in behaviour.get("fifo", []):
+    Path(target).unlink(missing_ok=True)
+    os.mkfifo(target)
+for target in behaviour.get("remove", []):
+    Path(target).unlink()
 time.sleep(behaviour.get("sleep", 0))
 if "stdout" in behaviour:
     sys.stdout.write(behaviour["stdout"])

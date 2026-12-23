@@ -1,6 +1,6 @@
 # Working Hypothesis
 
-Status: **untested** (stage 1 builds the measurement). Last updated: 2026-12-22.
+Status: **untested** (stage 1 builds the measurement). Last updated: 2026-12-23.
 
 ## Main hypothesis
 
@@ -19,13 +19,18 @@ similar questions when a similar task comes up — instead of starting from scra
 | H5 | **Applying without harm:** retrieved knowledge improves the result and rarely misleads. | Evaluation, arm B (memory) vs arm A (no memory), on the 8 variant tasks. | Go needs B − A ≥ 20 pp; harm rate ≤ 5 %. |
 | H6 | **Acceptable cost:** subagent, hooks and hints cost at most 1.5× the tokens per success. | Tokens per success B ÷ A (logic class). | ≤ 1.5. |
 | H7 | **The LLM judgement step pays off:** stage-3 judgement by the `memory` subagent beats plain ranking. | Arm B vs arm C (`memory-nojudge`). | Reported only; not part of the go decision. |
+| H8 | **The complexity pays off:** arm B beats arm D (same reasoner, one notes file as memory) on the variants. | Evaluation, arm B vs arm D, on the 8 variant tasks. | Go needs B − D ≥ 10 pp; B − D ≤ 0 → no-go; D inactive → grey. |
 
 ## Decision rule
 
 - **Go** (continue with stage 2: curator, lessons, ranking calibration from statistics): B − A ≥ 20 pp on the variants
-  **and** cost ratio ≤ 1.5 **and** harm rate ≤ 5 %.
-- **No-go** (hypothesis refuted or not worth it): B − A ≤ 0 on the variants, or H1 fails in real use.
+  **and** B − D ≥ 10 pp on the variants **and** cost ratio ≤ 1.5 **and** harm rate ≤ 5 % **and** D active.
+- **No-go** (hypothesis refuted or not worth it): B − A ≤ 0 on the variants, or D active and B − D ≤ 0 on the variants,
+  or H1 fails in real use.
 - **Grey:** anything else → double the evaluation runs.
+- **D active:** in every run of arm D the notes file changed after at least one logic original and its notes file never
+  grew too large. An inactive D is no fair comparison, so B − D then gives neither go nor no-go; fix arm D and run the
+  evaluation again.
 
 ## How the evaluation makes the test meaningful
 
@@ -40,8 +45,8 @@ The memory can only be tested seriously if solving a task generates knowledge th
 4. **Needed in the variant without warning:** the naive solution passes all visible tests of the variant and fails its
    hidden checker. In 4 pairs an experiment in the variant could rediscover the fact; in 4 nothing reveals it.
 
-Within one evaluation run, originals run before variants, and arms B and C start each run with an empty copy of the
-memory, so any gain on a variant must come from knowledge generated in that run.
+Within one evaluation run, originals run before variants, arms B and C start each run with an empty copy of the
+memory and arm D with an empty notes file, so any gain on a variant must come from knowledge generated in that run.
 
 A **calibration run** checks the task set before the evaluation: on each variant, Claude Code without memory must fail
 without the fact (at most 1 of 3 runs solved) and succeed when the fact is given as one sentence in the prompt (at least

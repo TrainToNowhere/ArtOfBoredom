@@ -6,10 +6,14 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import sqlite_vec  # type: ignore[import-untyped]
+
+import silly_questions.store
 from silly_questions.daemon.client import DaemonClient
 
 NOW = "2026-01-01T00:00:00Z"
 HOOKED_ACTORS = frozenset({"memory", "curator"})
+SCHEMA_DIR = Path(silly_questions.store.__file__).parent
 
 
 class HookedClient(DaemonClient):
@@ -55,8 +59,16 @@ def seed_basic(conn: sqlite3.Connection) -> dict[str, str]:
     return {"source": "s1", "question": "q1", "answer": "a1"}
 
 
-def seed_case(conn: sqlite3.Connection, case_id: str, *, family_id: str, task: str, run_kind: str = "real") -> None:
-    """Create the task family if missing, then a memory_item and task_case row."""
+def seed_case(
+    conn: sqlite3.Connection,
+    case_id: str,
+    *,
+    family_id: str,
+    task: str,
+    run_kind: str = "real",
+    follows: str | None = None,
+) -> None:
+    """Create the task family if missing, then a memory_item and task_case row (``follows``: the case it continues)."""
     conn.execute("insert or ignore into task_family(id, created_at) values (?,?)", (family_id, NOW))
     conn.execute("insert into memory_item(id, kind, created_at) values (?,'case',?)", (case_id, NOW))
     conn.execute(
@@ -64,3 +76,18 @@ def seed_case(conn: sqlite3.Connection, case_id: str, *, family_id: str, task: s
         "verification, family_id, run_kind, recorded_at) values (?,?,'en','it works',?,'human','open','none',?,?,?)",
         (case_id, task, NOW, family_id, run_kind, NOW),
     )
+    if follows is not None:
+        conn.execute("update task_case set follows = ? where id = ?", (follows, case_id))
+
+
+def make_version_1_store(main_path: Path, quarantine_path: Path, *, vector_dim: int) -> None:
+    """Create a store as schema version 1 left it (before ``task_case.follows``), with one case ``c1``."""
+    conn = sqlite3.connect(main_path, isolation_level=None)
+    conn.enable_load_extension(True)
+    sqlite_vec.load(conn)
+    conn.enable_load_extension(False)
+    conn.execute("attach database ? as q", (str(quarantine_path),))
+    script = (SCHEMA_DIR / "schema.sql").read_text(encoding="utf-8").replace("{VECTOR_DIM}", str(vector_dim))
+    conn.executescript(f"begin immediate;\n{script}\npragma user_version = 1;\ncommit;")
+    seed_case(conn, "c1", family_id="f1", task="a task recorded before version 2")
+    conn.close()

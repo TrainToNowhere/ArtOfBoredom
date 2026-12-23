@@ -2,9 +2,12 @@
 
 Top-level JSON keys: ``decision``, ``diff`` and ``se`` (B − A over the variant tasks), ``cost_ratio`` (tokens per
 success B ÷ A, logic class; ``null`` if an arm has no success), ``cost_ratio_usd`` (the same in USD), ``harm_rate``,
-``success`` (per verifiability class and arm), ``originals`` and ``variants`` (logic success per arm),
-``cost_per_success`` (tokens and USD per arm), ``funnel`` (rate of each step for B and C), ``memory_metrics`` and
-the ``rule``.
+``diff_b_d``/``se_b_d`` and ``diff_d_a``/``se_d_a`` (B − D and D − A over the variant tasks; D has one notes file as its
+only memory), ``cost_ratio_b_d`` (tokens per success B ÷ D, logic class; ``null`` as above), ``notes`` (per D run:
+``changed_tasks``, ``notes_bytes``, ``active``, ``too_large``, ``extra_files``), ``notes_active`` (every D run is
+active), ``success`` (per verifiability class and arm), ``originals`` and ``variants`` (logic success per arm),
+``cost_per_success`` (tokens and USD per arm), ``funnel`` (rate of each step for B and C), ``memory_metrics`` and the
+``rule``.
 
 Success counts (task, run) units. Only the logic class has a success rate; ``human`` and ``none`` tasks are counted
 as runs and as failed runs (``errors``) and need a manual spot check (README).
@@ -20,10 +23,13 @@ from silly_questions.eval.funnel import FunnelRow, funnel_rates
 from silly_questions.eval.metrics import (
     GO_COST_RATIO,
     GO_DIFF,
+    GO_DIFF_NOTES,
     GO_HARM_RATE,
+    arm_diff,
     cost_ratio,
     decide_checkpoint,
     harm_rate,
+    notes_activity,
     solved_units,
     tokens_per_success,
     variant_diff,
@@ -33,10 +39,11 @@ from silly_questions.eval.tasks import EvalTask, load_tasks
 from silly_questions.launcher import REPO
 
 TASKS_DIR = REPO / "eval" / "tasks"
-_ARMS = ("A", "B", "C")
+_ARMS = ("A", "B", "C", "D")
 RULE = (
-    f"go iff B − A over the variants ≥ {GO_DIFF:.0%} and cost ratio ≤ {GO_COST_RATIO} and harm rate ≤ "
-    f"{GO_HARM_RATE:.0%}; no-go iff B − A ≤ 0; else grey"
+    f"go iff B − A over the variants ≥ {GO_DIFF:.0%}, B − D ≥ {GO_DIFF_NOTES:.0%}, cost ratio B/A ≤ "
+    f"{GO_COST_RATIO}, harm rate ≤ {GO_HARM_RATE:.0%} and every run of D was active; no-go iff B − A ≤ 0, or every "
+    "run of D was active and B − D ≤ 0; else grey"
 )
 
 
@@ -48,7 +55,7 @@ def write_report(
     tasks: Sequence[EvalTask] | None = None,
     funnel_rows: Sequence[FunnelRow] = (),
 ) -> None:
-    """Write ``out_path`` (JSON) and ``out_path.with_suffix('.md')``. Needs records of the arms A and B.
+    """Write ``out_path`` (JSON) and ``out_path.with_suffix('.md')``. Needs records of the arms A, B and D.
 
     ``tasks`` default to the task set in ``eval/tasks``; they tell the verifiability class and which tasks are variants.
     """
@@ -61,16 +68,31 @@ def write_report(
     original_ids = {t.id for t in task_list if t.variant_of is None and t.verifiability == "logic"}
     by_arm = {arm: [r for r in records if r.arm == arm] for arm in _ARMS}
     diff, se = variant_diff(records, variant_ids)
+    if not by_arm["D"]:
+        raise ValueError("records of arm D are missing")
+    diff_b_d, se_b_d = arm_diff(records, variant_ids, "B", "D")
+    diff_d_a, se_d_a = arm_diff(records, variant_ids, "D", "A")
+    notes = notes_activity(records, original_ids)
+    notes_active = all(run["active"] for run in notes.values())
     ratio = cost_ratio(by_arm["A"], by_arm["B"])
     harm = harm_rate(by_arm["A"], by_arm["B"])
     ratio_usd = _ratio(_usd_per_success(by_arm["B"]), _usd_per_success(by_arm["A"]))
     report: dict[str, Any] = {
-        "decision": decide_checkpoint(diff=diff, cost_ratio=ratio, harm_rate=harm),
+        "decision": decide_checkpoint(
+            diff=diff, cost_ratio=ratio, harm_rate=harm, diff_b_d=diff_b_d, notes_active=notes_active
+        ),
         "diff": diff,
         "se": se,
         "cost_ratio": _finite(ratio),
         "cost_ratio_usd": ratio_usd,
         "harm_rate": harm,
+        "diff_b_d": diff_b_d,
+        "se_b_d": se_b_d,
+        "diff_d_a": diff_d_a,
+        "se_d_a": se_d_a,
+        "cost_ratio_b_d": _finite(cost_ratio(by_arm["D"], by_arm["B"])),
+        "notes": {str(run): activity for run, activity in notes.items()},
+        "notes_active": notes_active,
         "rule": RULE,
         "success": {
             cls: {arm: _class_stats(by_arm[arm], cls, by_id) for arm in _ARMS if by_arm[arm]}
@@ -135,6 +157,19 @@ def _markdown(report: Mapping[str, Any]) -> str:
         f"- Cost ratio B/A (tokens per success, logic): {report['cost_ratio']}",
         f"- Cost ratio B/A (USD per success, logic): {report['cost_ratio_usd']}",
         f"- Harm rate: {pct(report['harm_rate'])}",
+        f"- B − D over the variants: {report['diff_b_d']:+.1%} (standard error {report['se_b_d']:.1%})",
+        f"- D − A over the variants: {report['diff_d_a']:+.1%} (standard error {report['se_d_a']:.1%})",
+        f"- Cost ratio B/D (tokens per success, logic): {report['cost_ratio_b_d']}",
+        *(
+            f"- Notes of D, run {run}: notes changed in {n['changed_tasks']} attempts, {n['notes_bytes']} bytes, "
+            f"{'active' if n['active'] else 'inactive'}{', notes file too large' if n['too_large'] else ''}"
+            for run, n in report["notes"].items()
+        ),
+        *(
+            f"- WARNING: run {run} of D left extra files next to the notes: {', '.join(n['extra_files'])}"
+            for run, n in report["notes"].items()
+            if n["extra_files"]
+        ),
         f"- Rule: {report['rule']}",
         "",
         "## Success per class and arm",

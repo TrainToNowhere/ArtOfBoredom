@@ -5,10 +5,10 @@ import pytest
 
 from silly_questions.cli import main
 from silly_questions.store.db import open_store
-from tests.helpers import seed_case
+from tests.helpers import make_version_1_store, seed_case
 
 
-def seed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cases: int = 3) -> None:
+def seed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cases: int = 3, follow_ups: int = 0) -> None:
     monkeypatch.setenv("SQ_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("SQ_VECTOR_DIM", "4")
     c = open_store(tmp_path / "memory.db", tmp_path / "quarantine.db", vector_dim=4)
@@ -17,6 +17,8 @@ def seed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cases: int = 3) -> Non
     seed_case(c, "c3", family_id="f2", task="b")
     for i in range(4, cases + 1):
         seed_case(c, f"c{i}", family_id=f"f{i}", task=f"t{i}")
+    for i in range(1, follow_ups + 1):
+        seed_case(c, f"fu{i}", family_id=f"ff{i}", task=f"next step of b {i}", follows="c3")
     seed_case(c, "ev", family_id="fe", task="evaluation run", run_kind="evaluation")
     c.close()
 
@@ -27,18 +29,41 @@ def test_stats_reports_repetition_rate(
     seed(tmp_path, monkeypatch)
     assert main(["stats"]) == 0
     out = capsys.readouterr().out
-    assert "cases: 3" in out
-    assert "in recurring families: 2" in out
-    assert "rate: 0.67" in out
-    assert "threshold reached: no" in out
+    assert "cases: 3\ntasks: 3\ntasks in recurring families: 2\nrate: 0.67\nthreshold reached: no\n" in out
 
 
-def test_stats_threshold_reached_at_40_real_cases(
+def test_stats_counts_a_follow_up_with_the_task_it_continues(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed(tmp_path, monkeypatch, follow_ups=2)
+    assert main(["stats"]) == 0
+    assert "cases: 5\ntasks: 3\ntasks in recurring families: 2\nrate: 0.67\n" in capsys.readouterr().out
+
+
+def test_stats_threshold_reached_at_40_real_tasks(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seed(tmp_path, monkeypatch, cases=40)
     assert main(["stats"]) == 0
     assert "threshold reached: yes" in capsys.readouterr().out
+
+
+def test_stats_threshold_counts_tasks_not_follow_up_cases(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed(tmp_path, monkeypatch, cases=39, follow_ups=1)
+    assert main(["stats"]) == 0
+    assert "cases: 40\ntasks: 39\n" in (out := capsys.readouterr().out) and "threshold reached: no" in out
+
+
+def test_stats_on_a_store_not_yet_migrated_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SQ_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SQ_VECTOR_DIM", "4")
+    make_version_1_store(tmp_path / "memory.db", tmp_path / "quarantine.db", vector_dim=4)
+    assert main(["stats"]) == 2
+    assert "schema version 1" in capsys.readouterr().err
 
 
 def test_stats_without_a_store_is_an_error(
@@ -73,29 +98,44 @@ def write_report(tmp_path: Path, **values: object) -> Path:
 
 
 def test_checkpoint_prints_decision(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    report = write_report(tmp_path, diff=0.25, cost_ratio=1.2, harm_rate=0.0)
+    report = write_report(tmp_path, diff=0.25, cost_ratio=1.2, harm_rate=0.0, diff_b_d=0.2, notes_active=True)
     assert main(["checkpoint", str(report)]) == 0
     assert "decision: go" in capsys.readouterr().out
 
 
 def test_checkpoint_no_go(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    report = write_report(tmp_path, diff=0.0, cost_ratio=1.0, harm_rate=0.0)
+    report = write_report(tmp_path, diff=0.0, cost_ratio=1.0, harm_rate=0.0, diff_b_d=0.2, notes_active=True)
     assert main(["checkpoint", str(report)]) == 0
     assert "decision: no-go" in capsys.readouterr().out
 
 
 def test_checkpoint_null_cost_ratio_is_infinite(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    report = write_report(tmp_path, diff=0.5, cost_ratio=None, harm_rate=0.0)
+    report = write_report(tmp_path, diff=0.5, cost_ratio=None, harm_rate=0.0, diff_b_d=0.2, notes_active=True)
     assert main(["checkpoint", str(report)]) == 0
     assert "decision: grey" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("missing", ["diff", "cost_ratio", "harm_rate"])
+@pytest.mark.parametrize("missing", ["diff", "cost_ratio", "harm_rate", "diff_b_d", "notes_active"])
 def test_checkpoint_missing_key_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str], missing: str) -> None:
-    values = {"diff": 0.5, "cost_ratio": 1.0, "harm_rate": 0.0}
+    values = {"diff": 0.5, "cost_ratio": 1.0, "harm_rate": 0.0, "diff_b_d": 0.2, "notes_active": True}
     del values[missing]
     assert main(["checkpoint", str(write_report(tmp_path, **values))]) == 2
     assert missing in capsys.readouterr().err
+
+
+def test_checkpoint_no_go_when_the_notes_file_is_as_good(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    report = write_report(tmp_path, diff=0.3, cost_ratio=1.0, harm_rate=0.0, diff_b_d=0.0, notes_active=True)
+    assert main(["checkpoint", str(report)]) == 0
+    assert "decision: no-go" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", [1, "yes", None])
+def test_checkpoint_non_boolean_notes_active_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], value: object
+) -> None:
+    report = write_report(tmp_path, diff=0.3, cost_ratio=1.0, harm_rate=0.0, diff_b_d=0.2, notes_active=value)
+    assert main(["checkpoint", str(report)]) == 2
+    assert "notes_active" in capsys.readouterr().err
 
 
 def test_checkpoint_unreadable_report_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -111,7 +151,7 @@ def test_checkpoint_unreadable_report_is_an_error(tmp_path: Path, capsys: pytest
 def test_checkpoint_non_numeric_value_is_an_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], value: object
 ) -> None:
-    report = write_report(tmp_path, diff=value, cost_ratio=1.0, harm_rate=0.0)
+    report = write_report(tmp_path, diff=value, cost_ratio=1.0, harm_rate=0.0, diff_b_d=0.2, notes_active=True)
     assert main(["checkpoint", str(report)]) == 2
     assert "diff" in capsys.readouterr().err
 

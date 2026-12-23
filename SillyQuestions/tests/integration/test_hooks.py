@@ -379,3 +379,26 @@ def test_prompt_hook_sends_the_absolute_deadline_of_its_budget(monkeypatch: pyte
     assert (capture_op, hint_op) == ("capture", "hint")
     assert before + budget <= hint_args["deadline"] <= after + budget  # send time + the client budget of the call
     assert 0 < budget <= 2.0
+
+
+def test_prompt_hook_captures_but_asks_no_hint_for_a_subagent_hand_back(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from silly_questions.hooks import user_prompt_submit
+
+    ops: list[str] = []
+
+    class Recording:
+        def __init__(self, timeout_s: float) -> None:
+            self.timeout_s = timeout_s
+
+        def call(self, op: str, args: dict[str, Any]) -> dict[str, Any]:
+            ops.append(op)
+            return {"text": "- answer a1: a hint"} if op == "hint" else {}
+
+    monkeypatch.setattr(user_prompt_submit, "client", Recording)
+    hand_back = '<agent-message from="a832d4e542f1fb5b8">\n[Subagent hand-back] The text below is the final report.'
+    assert user_prompt_submit.handle(base(tmp_path, prompt=hand_back)) is None
+    assert ops == ["capture"]
+    assert user_prompt_submit.handle(base(tmp_path, prompt="quote <agent-message from=x> in a prompt")) is not None
+    assert ops == ["capture", "capture", "hint"]

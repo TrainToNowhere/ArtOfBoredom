@@ -240,9 +240,12 @@ def build_server(client_factory: Callable[[], DaemonClient], actor: str | None) 
         justification: Justification,
         ctx: Context,
         evidence: OptionalEvidence | None = None,
+        follows: Annotated[
+            str | None, Field(description="Id of the case this task continues (a follow-up); null if it is a new task.")
+        ] = None,
     ) -> dict[str, Any]:
         """Record a finished (or abandoned) task as a case, with the questions asked while solving it."""
-        args = {
+        args: dict[str, Any] = {
             "task": task,
             "language": language,
             "decomposition": [node.model_dump() for node in decomposition],
@@ -254,6 +257,8 @@ def build_server(client_factory: Callable[[], DaemonClient], actor: str | None) 
             "raw_capture_ids": raw_capture_ids,
             "categories": categories,
         }
+        if follows is not None:
+            args["follows"] = follows
         return await write("record_case", args, ctx, occasion, justification, evidence or [])
 
     @server.tool()

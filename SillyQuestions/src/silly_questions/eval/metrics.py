@@ -11,7 +11,7 @@ from collections.abc import Collection, Sequence
 from typing import Literal
 
 from silly_questions.eval.calibration import CalibrationRecord
-from silly_questions.eval.runner import RunRecord, total_tokens
+from silly_questions.eval.runner import NOTES_TOO_LARGE, RunRecord, total_tokens
 
 Decision = Literal["go", "no-go", "grey"]
 Verdict = Literal["valid", "not-needed", "not-sufficient"]
@@ -19,6 +19,7 @@ Verdict = Literal["valid", "not-needed", "not-sufficient"]
 GO_DIFF = 0.20
 GO_COST_RATIO = 1.5
 GO_HARM_RATE = 0.05
+GO_DIFF_NOTES = 0.10
 
 
 def diff_with_se(successes_b: int, n_b: int, successes_a: int, n_a: int) -> tuple[float, float]:
@@ -43,13 +44,47 @@ def solved_units(
     return dict(per_task)
 
 
+def arm_diff(records: Sequence[RunRecord], task_ids: Collection[str], arm: str, other: str) -> tuple[float, float]:
+    """``arm`` − ``other`` and its standard error over the (task, run) units of the given tasks."""
+    counts = []
+    for name in (arm, other):
+        units = [s for runs in solved_units(records, name, task_ids).values() for s in runs]
+        counts.append((sum(units), len(units)))
+    return diff_with_se(*counts[0], *counts[1])
+
+
 def variant_diff(records: Sequence[RunRecord], variant_ids: Collection[str]) -> tuple[float, float]:
     """B − A and its standard error over the (variant, run) units of the given variant tasks."""
-    counts = {}
-    for arm in ("A", "B"):
-        units = [s for runs in solved_units(records, arm, variant_ids).values() for s in runs]
-        counts[arm] = (sum(units), len(units))
-    return diff_with_se(counts["B"][0], counts["B"][1], counts["A"][0], counts["A"][1])
+    return arm_diff(records, variant_ids, "B", "A")
+
+
+def notes_activity(
+    records: Sequence[RunRecord], original_ids: Collection[str]
+) -> dict[int, dict[str, int | bool | list[str]]]:
+    """What arm D did with its notes file, per run.
+
+    ``changed_tasks`` counts the attempts that changed the file, ``notes_bytes`` is its size after the run's last
+    attempt, ``too_large`` says whether an attempt was not started because of the size of the file, and the run is
+    ``active`` if it is not ``too_large`` and the file changed after at least one original task (only then could its
+    variant profit from the notes). Either way an inactive run is no fair comparison. ``extra_files`` are all names
+    found next to the notes file after any attempt of the run.
+    """
+    runs: dict[int, list[RunRecord]] = defaultdict(list)
+    for r in records:
+        if r.arm == "D":
+            runs[r.run].append(r)
+    activity: dict[int, dict[str, int | bool | list[str]]] = {}
+    for run, attempts in sorted(runs.items()):
+        too_large = any(r.checker_detail.startswith(NOTES_TOO_LARGE) for r in attempts)
+        changed = any(bool(r.notes_changed) and r.task_id in original_ids for r in attempts)
+        activity[run] = {
+            "changed_tasks": sum(bool(r.notes_changed) for r in attempts),
+            "notes_bytes": attempts[-1].notes_bytes or 0,
+            "active": changed and not too_large,
+            "too_large": too_large,
+            "extra_files": sorted({name for r in attempts for name in r.data_extra or ()}),
+        }
+    return activity
 
 
 def harm_rate(a: Sequence[RunRecord], b: Sequence[RunRecord]) -> float:
@@ -70,11 +105,19 @@ def cost_ratio(a: Sequence[RunRecord], b: Sequence[RunRecord]) -> float:
     return cost_b / cost_a
 
 
-def decide_checkpoint(*, diff: float, cost_ratio: float, harm_rate: float) -> Decision:
-    """go iff diff ≥ 0.20, cost ratio ≤ 1.5 and harm rate ≤ 0.05; no-go iff diff ≤ 0; else grey."""
-    if diff <= 0:
+def decide_checkpoint(
+    *, diff: float, cost_ratio: float, harm_rate: float, diff_b_d: float, notes_active: bool
+) -> Decision:
+    """The checkpoint rule; ``diff`` is B − A and ``diff_b_d`` is B − D (D: one notes file as the only memory).
+
+    no-go iff diff ≤ 0, or ``notes_active`` and diff_b_d ≤ 0; go iff diff ≥ 0.20, cost ratio ≤ 1.5, harm rate ≤ 0.05,
+    ``notes_active`` and diff_b_d ≥ 0.10; else grey. ``notes_active`` says that every run of D was active (as defined
+    by ``notes_activity``). An inactive D is no fair comparison, so B − D then gives neither go nor no-go.
+    """
+    if diff <= 0 or (notes_active and diff_b_d <= 0):
         return "no-go"
-    if diff >= GO_DIFF and cost_ratio <= GO_COST_RATIO and harm_rate <= GO_HARM_RATE:
+    cheap_and_safe = cost_ratio <= GO_COST_RATIO and harm_rate <= GO_HARM_RATE
+    if diff >= GO_DIFF and cheap_and_safe and notes_active and diff_b_d >= GO_DIFF_NOTES:
         return "go"
     return "grey"
 

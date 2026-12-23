@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup lint beautify typecheck test coverage all benchmark daemon-start daemon-stop daemon-status eval-calibrate eval-probe eval e2e stats
+.PHONY: help setup lint beautify typecheck test test-slow coverage all benchmark daemon-start daemon-stop daemon-status eval-calibrate eval-probe eval e2e stats
 
 SQ_DATA_DIR ?= $(HOME)/.local/share/silly-questions
 export SQ_DATA_DIR
@@ -40,6 +40,9 @@ typecheck: ## mypy --strict on src
 test: ## Fast tests (no slow/e2e)
 	uv run pytest -m "not slow and not e2e"
 
+test-slow: ## Slow tests that load the real models (CPU: CUDA_VISIBLE_DEVICES= make test-slow)
+	uv run pytest -m "slow and not e2e" -v
+
 coverage: ## Fast tests with 100 % branch coverage
 	uv run pytest -m "not slow and not e2e" --cov=silly_questions --cov-branch --cov-fail-under=100
 
@@ -70,17 +73,17 @@ eval-calibrate: ## Calibrate the 8 variants with arm A (48 runs; spends quota, n
 	$(call quota_guard)
 	uv run python -m silly_questions.eval calibrate $(EVAL_ARGS)
 
-eval-probe: ## 5 probe runs and the extrapolated cost of the full run (spends quota, needs CONFIRM=1)
+eval-probe: ## 6 probe runs and the extrapolated cost of the full run (spends quota, needs CONFIRM=1)
 	$(call quota_guard)
 	uv run python -m silly_questions.eval probe $(EVAL_ARGS)
 
-eval: ## Full evaluation, arms A/B/C, report and decision (spends quota, needs CONFIRM=1)
+eval: ## Full evaluation, arms A/B/C/D, report and decision (spends quota, needs CONFIRM=1)
 	$(call quota_guard)
 	uv run python -m silly_questions.eval run $(EVAL_ARGS)
 
 e2e: ## End-to-end tests with the real claude and real models (spends quota)
-	@echo "WARNING: this runs the real claude headless (3 tests, several sessions) and spends subscription quota."
+	@echo "WARNING: this runs the real claude headless (4 tests, several sessions) and spends subscription quota."
 	SQ_E2E_MODEL=$(E2E_MODEL) uv run pytest -m e2e -v --tb=short
 
-stats: ## Real-use case counts and repetition rate of the memory store
+stats: ## Real-use case and task counts and repetition rate of the memory store
 	uv run python -m silly_questions.cli stats

@@ -980,6 +980,20 @@ def test_similar_cases_share_a_family_and_others_do_not(daemon: DaemonHandle) ->
     assert families[first] == families[second] != families[other]
 
 
+def test_a_follow_up_case_names_the_case_it_continues(daemon: DaemonHandle) -> None:
+    c = client(daemon)
+    first = c.call("record_case", case_args("deploy billing service to production"), CTX)
+    second = c.call("record_case", case_args("roll back the billing deployment", follows=first), CTX)
+    assert c.call("get", {"id": second})["follows"] == first
+    assert c.call("get", {"id": first})["follows"] is None
+    with pytest.raises(DaemonError) as unknown:
+        c.call("record_case", case_args(follows="case_ghost"), CTX)
+    assert unknown.value.code == "rejected"
+    with pytest.raises(DaemonError) as not_text:
+        c.call("record_case", case_args(follows=[first]), CTX)
+    assert not_text.value.code == "invalid"
+
+
 def test_logic_and_human_answers_record_confirmed(tmp_path: Path, daemon: DaemonHandle) -> None:
     c = client(daemon)
     raw = capture_two(tmp_path, c)

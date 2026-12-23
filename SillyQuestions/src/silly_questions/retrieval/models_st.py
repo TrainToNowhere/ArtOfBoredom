@@ -46,7 +46,11 @@ class _StReranker:
     def score(self, query: str, docs: Sequence[str]) -> list[float]:
         if not docs:
             return []
-        logits = self._model.predict([(query, d) for d in docs], batch_size=16, convert_to_numpy=True)
+        # Raw logits (CrossEncoder applies the model's own activation, a sigmoid, by default): the sigmoid below is the
+        # only one, whatever the library default is.
+        logits = self._model.predict(
+            [(query, d) for d in docs], batch_size=16, convert_to_numpy=True, activation_fn=torch.nn.Identity()
+        )
         return [1.0 / (1.0 + math.exp(-max(-60.0, min(60.0, float(x))))) for x in logits]
 
 

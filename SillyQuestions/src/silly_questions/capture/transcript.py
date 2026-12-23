@@ -2,12 +2,16 @@
 
 Only conversation entries are kept: JSON lines whose ``type`` is in ``CONVERSATION_TYPES`` (tool calls and their
 results are part of ``assistant`` and ``user`` entries); lines that are not a JSON object, or have no ``type``, are
-kept as they are.
+kept too (as they are, unless they hold base64 sources, see below).
 Claude Code 2.1.355 also writes request dumps (``api-request*``), attachments (prompt snapshots, agent listings,
 credential and organisation context) and bookkeeping entries into the transcript (observed: about nine tenths of a
 small session's bytes). They duplicate the conversation, crowd out the evidence the memory subagent reads with a
 character limit, skew language detection and hold personal context. The capture's byte range still covers them, so
 the offset moves past them.
+Base64 sources (screenshots, documents) inside kept entries cannot be redacted and made up most of the bytes of a
+browser session: their ``data`` is replaced by ``[OMITTED:<media type>]`` (``[OMITTED:base64]`` without a media
+type) and only such a line is re-serialized (compact JSON, UTF-8, lone surrogates as ``\\uXXXX`` escapes); every
+other kept line stays byte for byte.
 """
 
 import json
@@ -111,15 +115,38 @@ class TranscriptCapturer:
 
 
 def _conversation(text: str) -> str:
-    return "".join(line for line in text.splitlines(keepends=True) if _is_conversation(line))
+    return "".join(_kept(line) for line in text.splitlines(keepends=True))
 
 
-def _is_conversation(line: str) -> bool:
+def _kept(line: str) -> str:
+    """The line as stored: empty for a non-conversation entry, re-serialized only if base64 data was omitted."""
     try:
         entry = json.loads(line)
     except ValueError:
-        return True
-    return not isinstance(entry, dict) or "type" not in entry or entry["type"] in CONVERSATION_TYPES
+        return line
+    if isinstance(entry, dict) and "type" in entry and entry["type"] not in CONVERSATION_TYPES:
+        return ""
+    if not _omit_base64(entry):
+        return line
+    dumped = json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
+    # A lone surrogate (from a "\ud83d" escape) cannot be stored as UTF-8: write it back as the same JSON escape.
+    dumped = dumped.encode("utf-8", "backslashreplace").decode("utf-8")
+    return dumped + line[len(line.rstrip("\r\n")) :]
+
+
+def _omit_base64(node: object) -> bool:
+    """Replace the ``data`` of every base64 source (image, document) in place; True if anything was replaced."""
+    replaced = False
+    if isinstance(node, dict):
+        if node.get("type") == "base64" and "data" in node:
+            node["data"] = f"[OMITTED:{node.get('media_type', 'base64')}]"
+            replaced = True
+        for value in node.values():
+            replaced = _omit_base64(value) or replaced
+    elif isinstance(node, list):
+        for value in node:
+            replaced = _omit_base64(value) or replaced
+    return replaced
 
 
 def count_work(transcript_text: str) -> tuple[int, int]:

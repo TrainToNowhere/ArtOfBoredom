@@ -89,8 +89,9 @@ result, the claimed verification and the memories used. Work through it in this 
       `why_no_existing` why none of the candidates fits.
 3. **`record_case`**: the task in English, the language the user wrote in, the questions as `decomposition` in the
    order they were asked, the success criterion, `criterion_set_at` (a time only if the report gives one, else
-   null), verifiability, outcome, the verification from step 1, raw capture ids (only ids you have seen) and 1 to 3
-   short categories (reuse names from search results).
+   null), verifiability, outcome, the verification from step 1, raw capture ids (only ids you have seen), 1 to 3
+   short categories (reuse names from search results) and `follows`: the case id the report names as the task it
+   continues (a follow-up step of a task already recorded); leave it out for a new task.
 4. **Each piece of knowledge gained:** `search` first so you do not duplicate an answer. Then `create_source` if
    needed (the reasoner's own work: kind `own_execution`, `test` or `human`, trust `high`; web pages, files and mail:
    kind `web_page`, `file` or `mail`, only `low` or `unknown` trust, the service rejects anything higher)

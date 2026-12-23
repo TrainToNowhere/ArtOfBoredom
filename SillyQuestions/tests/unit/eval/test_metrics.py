@@ -1,12 +1,15 @@
 import math
+from dataclasses import replace
 
 import pytest
 
 from silly_questions.eval.metrics import (
+    arm_diff,
     cost_ratio,
     decide_checkpoint,
     diff_with_se,
     harm_rate,
+    notes_activity,
     solved_units,
     tokens_per_success,
     variant_diff,
@@ -15,13 +18,62 @@ from tests.unit.eval.rundirs import record
 
 
 def test_decide_checkpoint_boundaries() -> None:
-    assert decide_checkpoint(diff=0.20, cost_ratio=1.5, harm_rate=0.05) == "go"
-    assert decide_checkpoint(diff=0.25, cost_ratio=1.6, harm_rate=0.0) == "grey"
-    assert decide_checkpoint(diff=0.25, cost_ratio=1.0, harm_rate=0.06) == "grey"
-    assert decide_checkpoint(diff=0.10, cost_ratio=1.0, harm_rate=0.0) == "grey"
-    assert decide_checkpoint(diff=0.0, cost_ratio=1.0, harm_rate=0.0) == "no-go"
-    assert decide_checkpoint(diff=-0.1, cost_ratio=0.5, harm_rate=0.0) == "no-go"
-    assert decide_checkpoint(diff=0.3, cost_ratio=math.inf, harm_rate=0.0) == "grey"
+    notes = {"diff_b_d": 0.2, "notes_active": True}  # the notes arm does not interfere
+    assert decide_checkpoint(diff=0.20, cost_ratio=1.5, harm_rate=0.05, **notes) == "go"
+    assert decide_checkpoint(diff=0.25, cost_ratio=1.6, harm_rate=0.0, **notes) == "grey"
+    assert decide_checkpoint(diff=0.25, cost_ratio=1.0, harm_rate=0.06, **notes) == "grey"
+    assert decide_checkpoint(diff=0.10, cost_ratio=1.0, harm_rate=0.0, **notes) == "grey"
+    assert decide_checkpoint(diff=0.0, cost_ratio=1.0, harm_rate=0.0, **notes) == "no-go"
+    assert decide_checkpoint(diff=-0.1, cost_ratio=0.5, harm_rate=0.0, **notes) == "no-go"
+    assert decide_checkpoint(diff=0.3, cost_ratio=math.inf, harm_rate=0.0, **notes) == "grey"
+
+
+def test_decide_checkpoint_with_the_notes_arm() -> None:
+    ok = {"diff": 0.25, "cost_ratio": 1.0, "harm_rate": 0.0}
+    assert decide_checkpoint(**ok, diff_b_d=0.10, notes_active=True) == "go"
+    assert decide_checkpoint(**ok, diff_b_d=0.05, notes_active=True) == "grey"
+    assert decide_checkpoint(**ok, diff_b_d=0.0, notes_active=True) == "no-go"  # the notes file is as good
+    assert decide_checkpoint(**ok, diff_b_d=0.5, notes_active=False) == "grey"  # D wrote nothing: no fair comparison
+    assert decide_checkpoint(**ok, diff_b_d=-0.2, notes_active=False) == "grey"
+    assert decide_checkpoint(diff=0.0, cost_ratio=1.0, harm_rate=0.0, diff_b_d=0.5, notes_active=True) == "no-go"
+
+
+def test_arm_diff_compares_the_two_given_arms() -> None:
+    recs = [record("v1", "B", 1, True), record("v1", "D", 1, False), record("v1", "B", 2, True),
+            record("v1", "D", 2, True)]  # fmt: skip
+    assert arm_diff(recs, {"v1"}, "B", "D")[0] == 0.5
+
+
+def test_a_run_is_active_only_if_its_notes_changed_after_an_original() -> None:
+    d = [replace(record("o1", "D", 1, True), notes_changed=True, notes_bytes=12),
+         replace(record("v1", "D", 1, False), notes_changed=False, notes_bytes=12),
+         replace(record("o1", "D", 2, True), notes_changed=False, notes_bytes=0),
+         replace(record("v1", "D", 2, True), notes_changed=True, notes_bytes=30),
+         record("o1", "B", 3, True)]  # fmt: skip
+    assert notes_activity(d, {"o1"}) == {
+        1: {"changed_tasks": 1, "notes_bytes": 12, "active": True, "too_large": False, "extra_files": []},
+        2: {
+            "changed_tasks": 1,
+            "notes_bytes": 30,
+            "active": False,
+            "too_large": False,
+            "extra_files": [],
+        },  # changed only after a variant
+    }
+
+
+def test_a_run_with_an_oversized_notes_file_is_not_active() -> None:
+    refused = replace(record("v1", "D", 1, False), notes_changed=False, notes_bytes=200_000,
+                      checker_detail="run failed: notes file too large: 200000 bytes")  # fmt: skip
+    recs = [replace(record("o1", "D", 1, True), notes_changed=True, notes_bytes=200_000), refused]
+    [run] = notes_activity(recs, {"o1"}).values()
+    assert (run["too_large"], run["active"]) == (True, False)
+
+
+def test_notes_activity_unites_the_extra_files_of_a_run() -> None:
+    recs = [replace(record("o1", "D", 1, True), data_extra=["b", ".claude"]),
+            replace(record("v1", "D", 1, True), data_extra=[".claude", "a"])]  # fmt: skip
+    assert notes_activity(recs, {"o1"})[1]["extra_files"] == [".claude", "a", "b"]
 
 
 def test_diff_with_standard_error() -> None:
