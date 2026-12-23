@@ -31,3 +31,15 @@ def test_selected_reranker_scores_in_unit_range_and_prefers_relevant_doc() -> No
     assert all(0.0 <= s <= 1.0 for s in scores)
     assert scores[0] > scores[1]
     assert reranker.score("x", []) == []
+
+
+@pytest.mark.slow
+def test_selected_reranker_uses_the_whole_unit_range() -> None:
+    """A clear match scores near 1 and an unrelated document near 0 (one sigmoid over the logits, not two)."""
+    reranker = load_reranker(SELECTION["reranker_model"], "auto")
+    relevant, unrelated = reranker.score(
+        "Wie bearbeite ich ein draw.io Diagramm in Confluence?",
+        ["How do you edit and publish a draw.io diagram embedded in a Confluence page?", "Bake bread at 220 degrees."],
+    )
+    assert relevant > 0.9
+    assert unrelated < 0.1

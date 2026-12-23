@@ -5,12 +5,14 @@ All three commands run the real ``claude`` headless and spend subscription quota
 
 - ``calibrate``: arm A with and without the project fact for every logic variant; writes ``calibration.json`` and prints
   one verdict per variant (invalid pairs must be replaced before the evaluation).
-- ``probe``: five runs (A, B, C on the first logic original, A and B on the first logic variant) and the extrapolated
-  cost of the full run (24 tasks × 3 arms × 3 runs = 216 runs); then stops.
-- ``run``: B and C first, then A with the token budget set to B's mean per task; writes ``report.json`` and
+- ``probe``: six runs (A, B, C, D on the first logic original, A and B on the first logic variant) and the
+  extrapolated cost of the full run (24 tasks × 4 arms × 3 runs = 288 runs), says whether D changed its notes file;
+  then stops.
+- ``run``: B and C first, then A with the token budget set to B's mean per task, then D; writes ``report.json`` and
   ``report.md``.
 
-The memory arms start from ``--snapshot`` (a data directory) or, by default, from an empty store in ``<out>/snapshot``.
+The memory arms (B, C) start from ``--snapshot`` (a data directory) or, by default, from an empty store in
+``<out>/snapshot``.
 """
 
 import argparse
@@ -39,7 +41,7 @@ from silly_questions.eval.runner import (
 from silly_questions.eval.tasks import EvalTask, load_tasks
 from silly_questions.store.db import open_store
 
-FULL_RUN_COUNT = 216
+FULL_RUN_COUNT = 288
 
 
 def main(argv: Sequence[str], *, env: Mapping[str, str] | None = None, models: ModelFactory | None = None) -> int:
@@ -90,6 +92,7 @@ def _probe(tasks: Sequence[EvalTask], args: argparse.Namespace, memory: Mapping[
         ("A", original),
         ("B", original),
         ("C", original),
+        ("D", original),
         ("A", variant),
         ("B", variant),
     ]
@@ -102,6 +105,9 @@ def _probe(tasks: Sequence[EvalTask], args: argparse.Namespace, memory: Mapping[
     print(f"extrapolated for {FULL_RUN_COUNT} runs: {tokens * FULL_RUN_COUNT:.0f} tokens")
     if costs:
         print(f"extrapolated cost: {sum(costs) / len(costs) * FULL_RUN_COUNT:.2f} USD")
+    changed = any(r.arm == "D" and r.notes_changed for r in records)
+    answer = "yes" if changed else "NO - check --add-dir and the D output (README)"
+    print(f"arm D changed its notes file: {answer}")
     return 0
 
 
@@ -114,6 +120,7 @@ def _run(tasks: Sequence[EvalTask], args: argparse.Namespace, memory: Mapping[st
             spent[r.task_id] += total_tokens(r)
     budget = {task_id: total // args.runs for task_id, total in spent.items()}
     records += run_arm("A", tasks, runs=args.runs, out_dir=args.out, budget_tokens=budget, **memory)  # type: ignore[arg-type]
+    records += run_arm("D", tasks, runs=args.runs, out_dir=args.out, **memory)  # type: ignore[arg-type]
     write_report(
         records,
         collect_memory_metrics(args.out, tasks),

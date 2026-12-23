@@ -434,3 +434,23 @@ async def test_get_session_evidence_forwards_the_tool_use_id_meta(
 @with_session
 async def test_get_session_evidence_without_any_session_is_an_error(session: HookedSession) -> None:
     assert "invalid" in error_text(await session.call_tool("get_session_evidence", {}))
+
+
+@with_session
+async def test_record_case_passes_the_case_it_follows(session: HookedSession) -> None:
+    args = dict(
+        task="Deploy the billing service",
+        language="en",
+        decomposition=[],
+        success_criterion=None,
+        criterion_set_at=None,
+        verifiability="none",
+        outcome="partial",
+        verification="none",
+        raw_capture_ids=[],
+        categories=["deploy"],
+    )
+    first = payload(await session.call_tool("record_case", write_args(**args)))["id"]
+    second = payload(await session.call_tool("record_case", write_args(**args, follows=first)))["id"]
+    assert payload(await session.call_tool("get", {"id": second}))["follows"] == first
+    assert payload(await session.call_tool("get", {"id": first}))["follows"] is None

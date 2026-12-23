@@ -18,8 +18,18 @@ Security:
 - ``CLAUDE_CODE_FORK_SUBAGENT=0`` is set: otherwise custom subagents start in the background and the interactive
   session does not wait for the memory subagent's answer (https://code.claude.com/docs/en/sub-agents, "Let Claude
   wait for a subagent").
-- ``--strict-mcp-config`` is always passed: only MCP servers defined inline in the agents (the memory server) are
-  loaded, so no project or user MCP server can shadow ``silly_questions``.
+- ``--strict-mcp-config`` is always passed: besides the built-in Claude in Chrome (below), only MCP servers defined
+  inline in the agents (the memory server) and the servers in the user's own list
+  ``~/.config/silly-questions/mcp.json`` (passed with ``--mcp-config``) are loaded, so no project or other user MCP
+  server can shadow ``silly_questions``. A listed server named ``silly_questions`` is refused, and so is a name with
+  characters other than letters, digits, ``_`` and ``-``: Claude Code rewrites those in tool names, so the reasoner's
+  ``mcp__<name>`` tool entry would silently match nothing.
+- ``--chrome`` is always passed by ``main``: Claude in Chrome is a built-in MCP server, so ``--strict-mcp-config`` keeps
+  it, and ``mcp__claude-in-chrome`` is added to the reasoner's tools. A listed server with that name is refused, because
+  the settings file allows every tool of it without asking.
+- The user skills are loaded with ``--add-dir`` of ``~/.config/silly-questions/skillhost``, whose ``.claude/skills`` is
+  a symlink to the user skills folder. Deny rules in ``config/reasoner-settings.json`` keep the reasoner from editing
+  the server list and the skills.
 - ``config/reasoner-settings.json`` is always passed, and arguments that would replace it are refused, because
   ``--setting-sources project,local`` drops the user's settings and with them the user's deny rules.
 """
@@ -31,7 +41,7 @@ import shlex
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
@@ -43,37 +53,69 @@ MAIN_AGENT = "reasoner"
 MEMORY_SERVER = "silly_questions"
 MEMORY_TOOL_PREFIX = f"mcp__{MEMORY_SERVER}__"
 MEMORY_TOOLS_GLOB = f"{MEMORY_TOOL_PREFIX}*"
+CHROME_SERVER = "claude-in-chrome"
 MAX_AGENTS_BYTES = 120 * 1024  # Linux limits one argv string to 128 KiB (MAX_ARG_STRLEN)
 CONTROLLED_FLAGS = frozenset(
-    {"--agents", "--agent", "--settings", "--setting-sources", "--strict-mcp-config", "--mcp-config"}
+    {
+        "--agents",
+        "--agent",
+        "--settings",
+        "--setting-sources",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "--chrome",
+        "--no-chrome",
+    }
 )
 HEALTH_TIMEOUT_S = 1.0
 SCRUBBED_PREFIX = "CLAUDE"
 SCRUBBED_VARIABLES = frozenset({"AI_AGENT"})
 USER_CONFIG_VARIABLES = frozenset({"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"})
+PRIVATE_DIR_MODE = 0o700
+MemoryMode = Literal["subagent", "notes", "none"]  # memory subagent, one notes file, or nothing
 
 _FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n(.*)\Z", re.DOTALL)
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_]\w*)\}")
+_SERVER_NAME = re.compile(r"[A-Za-z0-9_-]+")
 _MARKERS = ("<!-- memory:start -->", "<!-- memory:end -->")
-_MEMORY_SECTION = re.compile(
-    rf"^[ \t]*{re.escape(_MARKERS[0])}[ \t]*\n(.*?)^[ \t]*{re.escape(_MARKERS[1])}[ \t]*$\n?", re.MULTILINE | re.DOTALL
-)
+_NOTES_MARKERS = ("<!-- notes:start -->", "<!-- notes:end -->")
 
 
-def agents_json(profiles: Mapping[str, Path], *, python: Path, data_dir: Path, with_memory: bool = True) -> str:
+def _section_pattern(markers: tuple[str, str]) -> re.Pattern[str]:
+    start, end = (re.escape(marker) for marker in markers)
+    return re.compile(rf"^[ \t]*{start}[ \t]*\n(.*?)^[ \t]*{end}[ \t]*$\n?", re.MULTILINE | re.DOTALL)
+
+
+_MEMORY_SECTION = _section_pattern(_MARKERS)
+_NOTES_SECTION = _section_pattern(_NOTES_MARKERS)
+
+
+def agents_json(
+    profiles: Mapping[str, Path],
+    *,
+    python: Path,
+    data_dir: Path,
+    memory: MemoryMode = "subagent",
+    extra_tools: Sequence[str] = (),
+) -> str:
     """The inline ``--agents`` JSON: one definition per agent name, the profile file's stem as ``{profile}``.
 
-    ``with_memory=False`` (evaluation arm A) keeps only the reasoner, without hooks, without the memory section of its
-    prompt and without ``mcp__`` tool entries. Raises ``ValueError`` for a malformed or unsafe profile and above
-    120 KiB.
+    ``memory="subagent"`` keeps all agents and hooks and the memory section of the reasoner's prompt. The other modes
+    keep only the reasoner, without hooks and without ``mcp__`` tool entries: ``"notes"`` with the notes section of its
+    prompt, ``"none"`` (evaluation arm A) with neither section. ``extra_tools`` are appended to the reasoner's tool list
+    (a reasoner without one inherits all tools anyway). Raises ``ValueError`` for a malformed or unsafe profile and
+    above 120 KiB.
     """
-    if not with_memory:
+    if memory != "subagent":
         if MAIN_AGENT not in profiles:
-            raise ValueError(f"a run without memory needs the {MAIN_AGENT!r} profile")
+            raise ValueError(f"memory mode {memory!r} needs the {MAIN_AGENT!r} profile")
         profiles = {MAIN_AGENT: profiles[MAIN_AGENT]}
     values = {"python": str(python), "data_dir": str(data_dir)}
-    agents = {name: _definition(path, values, with_memory) for name, path in profiles.items()}
-    _check(agents, with_memory)
+    agents = {name: _definition(path, values, memory) for name, path in profiles.items()}
+    reasoner = agents.get(MAIN_AGENT, {})
+    if "tools" in reasoner:  # no tool list means all tools; appending would restrict it
+        reasoner["tools"] = [*reasoner["tools"], *extra_tools]
+    _check(agents, memory)
     try:
         text = json.dumps(agents, separators=(",", ":"))
     except TypeError as exc:  # e.g. an unquoted date in the YAML frontmatter
@@ -92,14 +134,89 @@ def scrubbed_env(env: Mapping[str, str], *, data_dir: Path) -> dict[str, str]:
     return kept
 
 
+def config_dir(env: Mapping[str, str]) -> Path:
+    """The launcher's own configuration folder: the user's MCP server list and the skill host."""
+    return Path(env["HOME"]) / ".config" / "silly-questions"
+
+
+def skills_dir(env: Mapping[str, str]) -> Path:
+    """The user skills folder of Claude Code: ``$CLAUDE_CONFIG_DIR/skills``, else ``~/.claude/skills``."""
+    if "CLAUDE_CONFIG_DIR" in env:
+        return Path(env["CLAUDE_CONFIG_DIR"]) / "skills"
+    return Path(env["HOME"]) / ".claude" / "skills"
+
+
+def user_mcp_servers(path: Path) -> list[str] | None:
+    """The server names of the user's ``--mcp-config`` file, ``None`` if there is none.
+
+    Raises ``ValueError`` (prefixed with the path) for a malformed file, a name Claude Code would rewrite in tool names,
+    and a server that would shadow the memory server or Claude in Chrome. ``OSError`` passes through.
+    """
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:  # JSONDecodeError and UnicodeDecodeError
+        raise ValueError(f"{path}: not valid JSON ({exc})") from exc
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    if not isinstance(servers, dict):
+        raise ValueError(f"{path}: needs an object 'mcpServers' with one entry per server")
+    for name in servers:
+        if not _SERVER_NAME.fullmatch(name):
+            raise ValueError(f"{path}: server name {name!r} may only hold letters, digits, '_' and '-'")
+        if name == MEMORY_SERVER:
+            raise ValueError(f"{path}: a server named {MEMORY_SERVER!r} would shadow the memory server")
+        if name == CHROME_SERVER:
+            raise ValueError(f"{path}: a server named {CHROME_SERVER!r} would shadow Claude in Chrome")
+    return list(servers)
+
+
+def skill_host(host: Path, skills: Path) -> Path | None:
+    """``host`` with ``.claude/skills`` linked to ``skills``, for ``--add-dir``; ``None`` if ``skills`` is missing.
+
+    ``host``'s parent (the launcher's configuration folder), ``host`` and ``host/.claude`` get mode ``0700``.
+    """
+    skills = skills.absolute()  # a relative target would resolve against the link's folder
+    if not skills.is_dir():
+        return None
+    link = host / ".claude" / "skills"
+    link.parent.mkdir(mode=PRIVATE_DIR_MODE, parents=True, exist_ok=True)
+    for folder in (host.parent, host, link.parent):  # mkdir applies its mode to the last folder only
+        folder.chmod(PRIVATE_DIR_MODE)
+    if link.is_symlink():
+        if link.readlink() == skills:
+            return host
+        link.unlink(missing_ok=True)
+    elif link.exists():
+        raise ValueError(f"{link} is not a symlink; move it away so the launcher can link the user skills")
+    try:
+        link.symlink_to(skills)
+    except FileExistsError:  # a concurrent start created it first
+        if not (link.is_symlink() and link.readlink() == skills):
+            raise
+    return host
+
+
 def _scrubbed(key: str) -> bool:
     if key in USER_CONFIG_VARIABLES:
         return False
     return key in SCRUBBED_VARIABLES or key.startswith(SCRUBBED_PREFIX)
 
 
-def command(argv: Sequence[str], *, agents: str, settings_file: Path) -> list[str]:
-    """The ``claude`` command line; ``argv`` is appended. Refuses arguments that would replace the launcher's flags."""
+def command(
+    argv: Sequence[str],
+    *,
+    agents: str,
+    settings_file: Path,
+    mcp_config: Path | None = None,
+    add_dir: Path | None = None,
+    chrome: bool = False,
+) -> list[str]:
+    """The ``claude`` command line; ``argv`` is appended. Refuses arguments that would replace the launcher's flags.
+
+    ``mcp_config`` (the user's server list) and ``add_dir`` (the skill host) are passed only when given, ``--chrome``
+    only with ``chrome``.
+    """
     for arg in argv:
         flag = arg.split("=", 1)[0]
         if flag in CONTROLLED_FLAGS:
@@ -113,8 +230,11 @@ def command(argv: Sequence[str], *, agents: str, settings_file: Path) -> list[st
         "--setting-sources",
         "project,local",
         "--strict-mcp-config",
+        *(["--chrome"] if chrome else []),
         "--settings",
         str(settings_file),
+        *(["--mcp-config", str(mcp_config)] if mcp_config is not None else []),
+        *(["--add-dir", str(add_dir)] if add_dir is not None else []),
         *argv,
     ]
 
@@ -126,9 +246,24 @@ def main(argv: Sequence[str]) -> int:
         if not settings_file.is_file():
             raise ValueError(f"the settings file with the safety rules is missing: {settings_file}")
         data_dir = load_settings(os.environ).data_dir.absolute()
+        mcp_config = config_dir(os.environ) / "mcp.json"
+        servers = user_mcp_servers(mcp_config)
+        host = skill_host(config_dir(os.environ) / "skillhost", skills_dir(os.environ))
         profiles = {name: REPO / "agents" / f"{name}.md" for name in (MAIN_AGENT, "memory")}
-        agents = agents_json(profiles, python=REPO / ".venv" / "bin" / "python", data_dir=data_dir)
-        cmd = command(argv, agents=agents, settings_file=settings_file)
+        agents = agents_json(
+            profiles,
+            python=REPO / ".venv" / "bin" / "python",
+            data_dir=data_dir,
+            extra_tools=[f"mcp__{name}" for name in [CHROME_SERVER, *(servers or [])]],
+        )
+        cmd = command(
+            argv,
+            agents=agents,
+            settings_file=settings_file,
+            mcp_config=mcp_config if servers is not None else None,
+            add_dir=host,
+            chrome=True,
+        )
     except (ValueError, OSError) as exc:
         print(f"sq-reasoner: error: {exc}", file=sys.stderr)
         return 2
@@ -147,7 +282,7 @@ def main(argv: Sequence[str]) -> int:
         return 127
 
 
-def _definition(path: Path, values: Mapping[str, str], with_memory: bool) -> dict[str, Any]:
+def _definition(path: Path, values: Mapping[str, str], memory: MemoryMode) -> dict[str, Any]:
     frontmatter, body = _read_profile(path)
     frontmatter.pop("name", None)  # the agent name is the JSON key
     values = {**values, "profile": path.stem}
@@ -155,14 +290,14 @@ def _definition(path: Path, values: Mapping[str, str], with_memory: bool) -> dic
     for field in ("tools", "disallowedTools"):
         if field in definition:
             definition[field] = _tool_list(definition[field])
-    if not with_memory:
+    if memory != "subagent":
         definition.pop("hooks", None)
         if "tools" in definition:  # an emptied list stays: no `tools` would mean all tools
             definition["tools"] = [tool for tool in definition["tools"] if not tool.startswith("mcp__")]
         kept = [tool for tool in definition.pop("disallowedTools", []) if not tool.startswith("mcp__")]
         if kept:
             definition["disallowedTools"] = kept
-    definition["prompt"] = _prompt(body, with_memory)
+    definition["prompt"] = _prompt(body, memory)
     return definition
 
 
@@ -206,11 +341,16 @@ def _tool_list(value: Any) -> list[str]:
     raise ValueError(f"a tool list must be a string or a list of strings, got {value!r}")
 
 
-def _prompt(body: str, with_memory: bool) -> str:
-    """The prompt body; memory sections are unwrapped (``with_memory``) or removed."""
-    text = _MEMORY_SECTION.sub(lambda match: match.group(1) if with_memory else "", body)
-    if any(marker in text for marker in _MARKERS):
-        raise ValueError("unbalanced or misplaced memory section markers")
+def _prompt(body: str, memory: MemoryMode) -> str:
+    """The prompt body; memory and notes sections are unwrapped for their mode and removed otherwise."""
+    text = body
+    for label, pattern, markers, keep in (
+        ("memory", _MEMORY_SECTION, _MARKERS, memory == "subagent"),
+        ("notes", _NOTES_SECTION, _NOTES_MARKERS, memory == "notes"),
+    ):
+        text = pattern.sub(r"\1" if keep else "", text)
+        if any(marker in text for marker in markers):
+            raise ValueError(f"unbalanced or misplaced {label} section markers")
     return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
 
 
@@ -229,7 +369,7 @@ def _memory_server_names(definition: Mapping[str, Any]) -> set[str]:
     return names & {MEMORY_SERVER}
 
 
-def _check(agents: Mapping[str, Mapping[str, Any]], with_memory: bool) -> None:
+def _check(agents: Mapping[str, Mapping[str, Any]], memory: MemoryMode) -> None:
     """Refuse definitions that would let the reasoner reach the memory, or that fire hooks twice."""
     for name, definition in agents.items():
         if "hooks" in definition and name != MAIN_AGENT:
@@ -241,7 +381,7 @@ def _check(agents: Mapping[str, Mapping[str, Any]], with_memory: bool) -> None:
             if tools is None or not all(tool.startswith(MEMORY_TOOL_PREFIX) for tool in tools):
                 raise ValueError(f"agent {name!r} gets the {MEMORY_SERVER} server, so it may only have memory tools")
     reasoner = agents.get(MAIN_AGENT)
-    if with_memory and reasoner is not None and MEMORY_TOOLS_GLOB not in reasoner.get("disallowedTools", []):
+    if memory == "subagent" and reasoner is not None and MEMORY_TOOLS_GLOB not in reasoner.get("disallowedTools", []):
         raise ValueError(f"agent {MAIN_AGENT!r} must disallow {MEMORY_TOOLS_GLOB}")
 
 

@@ -81,7 +81,7 @@ def test_calibrate_reports_when_no_pair_is_invalid(
     assert "confc-mailer-retry: not-needed" in capsys.readouterr().out  # solved without the fact
 
 
-def test_probe_runs_five_and_extrapolates(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_probe_runs_six_and_extrapolates(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     bin_dir = tmp_path / "bin"
     claude_bin = fake_claude.install(bin_dir, {"payload": payload(tokens=95)})  # 100 tokens, 0.01 USD per run
     code = main(
@@ -90,10 +90,10 @@ def test_probe_runs_five_and_extrapolates(tmp_path: Path, capsys: pytest.Capture
         models=fakes,
     )
     assert code == 0
-    assert len(fake_claude.calls(bin_dir)) == 5
+    assert len(fake_claude.calls(bin_dir)) == 6
     out = capsys.readouterr().out
-    assert "mean 100 tokens per run" in out and "extrapolated for 216 runs: 21600 tokens" in out
-    assert "extrapolated cost: 2.16 USD" in out
+    assert "mean 100 tokens per run" in out and "extrapolated for 288 runs: 28800 tokens" in out
+    assert "extrapolated cost: 2.88 USD" in out
 
 
 def test_probe_without_cost_information_prints_tokens_only(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -114,6 +114,7 @@ def test_full_run_writes_the_report_and_reuses_a_given_snapshot(
     snap = snapshot(src, tmp_path / "frozen")
     original, variant = REPO / "eval/solutions/confc-payment-timeout", REPO / "eval/solutions/confc-mailer-retry"
     bin_dir = tmp_path / "bin"
+    notes = tmp_path.resolve() / "o/D/run-1/data/notes.md"
     claude_bin = fake_claude.install(
         bin_dir,
         {"payload": payload(10)},  # B: the human task comes first (originals sorted by id)
@@ -122,7 +123,12 @@ def test_full_run_writes_the_report_and_reuses_a_given_snapshot(
         {"payload": payload(10)},  # C: nothing solved (3 calls)
         {"payload": payload(10)},
         {"payload": payload(10)},
-        {"payload": payload(1)},  # A: cheaper than B's mean (15), so failed logic tasks get a second attempt
+        # A: cheaper than B's mean (15), so failed logic tasks get a second attempt (5 calls, listed one by one
+        # because only the last behaviour of the fake repeats and D's follow)
+        *[{"payload": payload(1)}] * 5,
+        {"payload": payload(10)},  # D: human task
+        {"payload": payload(10), "solve_from": str(original), "overwrite": {str(notes): "a note"}},  # D original
+        {"payload": payload(10)},  # D variant: not solved
     )
     code = main(
         ["run", "--out", str(tmp_path / "o"), "--runs", "1", "--claude-bin", claude_bin, "--snapshot", str(snap),
@@ -132,7 +138,7 @@ def test_full_run_writes_the_report_and_reuses_a_given_snapshot(
     )  # fmt: skip
     assert code == 0
     calls = fake_claude.calls(bin_dir)
-    assert len(calls) == 3 + 3 + 5  # B, C, and A with two retries (original and variant)
+    assert len(calls) == 3 + 3 + 5 + 3  # B, C, A with two retries (original and variant), D
     assert "decision: grey" in capsys.readouterr().out  # B − A = 100 %, but A has no success: no cost ratio
     report = json.loads((tmp_path / "o" / "report.json").read_text())
     assert (
@@ -140,7 +146,9 @@ def test_full_run_writes_the_report_and_reuses_a_given_snapshot(
         and report["variants"]["B"]["solved"] == 1
         and report["success"]["human"]["A"]["runs"] == 1
     )
-    assert report["funnel"]["B"]["original_solved"] == 1.0 and "C" in report["funnel"]
+    assert report["funnel"]["B"]["original_solved"] == 1.0 and set(report["funnel"]) == {"B", "C"}
+    assert report["notes_active"] is True and report["diff_b_d"] == 1.0
+    assert report["variants"]["D"]["solved"] == 0 and report["originals"]["D"]["solved"] == 1
     assert (tmp_path / "o" / "report.md").is_file()
     assert not (tmp_path / "o" / "snapshot").exists()  # the given snapshot was used
 
@@ -176,3 +184,21 @@ def test_make_targets_refuse_without_confirm_and_never_start_claude(tmp_path: Pa
     assert dry.returncode == 0
     expected = f"-m silly_questions.eval {command} --out {out} --runs 3 --claude-bin /nonexistent/claude --confirm"
     assert f"{expected} --model sonnet" in dry.stdout
+
+
+@pytest.mark.parametrize(
+    ("edits", "line"),
+    [
+        (True, "arm D changed its notes file: yes"),
+        (False, "arm D changed its notes file: NO - check --add-dir and the D output (README)"),
+    ],
+)
+def test_probe_says_whether_arm_d_changed_its_notes_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], edits: bool, line: str
+) -> None:
+    notes = tmp_path.resolve() / "o/probe-4/D/run-1/data/notes.md"
+    behaviour = {"payload": payload()}
+    edit = {**behaviour, "overwrite": {str(notes): "a note"}} if edits else behaviour
+    claude_bin = fake_claude.install(tmp_path / "bin", behaviour, behaviour, behaviour, edit, behaviour)
+    main(["probe", "--out", str(tmp_path / "o"), "--claude-bin", claude_bin, "--confirm"], env=ENV, models=fakes)
+    assert [row for row in capsys.readouterr().out.splitlines() if row.startswith("arm D")] == [line]

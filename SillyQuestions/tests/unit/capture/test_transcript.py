@@ -250,6 +250,82 @@ def test_only_conversation_entries_are_kept(setup, tmp_path: Path) -> None:  # t
     assert conn.execute("select content from raw_capture").fetchone()[0] == "".join(kept)
 
 
+def _base64_block(kind: str, media_type: str | None, data: str) -> dict[str, object]:
+    source: dict[str, object] = {"type": "base64", "data": data}
+    if media_type is not None:
+        source["media_type"] = media_type
+    return {"type": kind, "source": source}
+
+
+def test_base64_sources_are_replaced_by_a_placeholder(setup, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    conn, cap = setup
+    screenshot = _base64_block("image", "image/png", "iVBORw0KGgo" * 200)
+    pdf = _base64_block("document", "application/pdf", "JVBERi0x" * 200)
+    untyped = _base64_block("image", None, "R0lGODlh" * 200)
+    entry = {
+        "type": "user",
+        "message": {
+            "content": [{"type": "tool_result", "content": [{"type": "text", "text": "Größe"}, screenshot]}, pdf]
+        },
+        "toolUseResult": [screenshot, untyped],
+    }
+    line = json.dumps(entry, ensure_ascii=False) + "\n"
+    t = tmp_path / "t.jsonl"
+    t.write_text(line, encoding="utf-8")
+    cap.capture("s", t, None)
+    content, start, end = conn.execute("select content, byte_start, byte_end from raw_capture").fetchone()
+    omitted_screenshot = _base64_block("image", "image/png", "[OMITTED:image/png]")
+    assert json.loads(content) == {
+        "type": "user",
+        "message": {
+            "content": [
+                {"type": "tool_result", "content": [{"type": "text", "text": "Größe"}, omitted_screenshot]},
+                _base64_block("document", "application/pdf", "[OMITTED:application/pdf]"),
+            ]
+        },
+        "toolUseResult": [omitted_screenshot, _base64_block("image", None, "[OMITTED:base64]")],
+    }
+    assert content.endswith("}\n") and "Größe" in content
+    assert (start, end) == (0, len(line.encode()))  # the range still covers the original bytes
+
+
+def test_a_lone_surrogate_in_a_rewritten_line_stays_an_escape(setup, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    conn, cap = setup
+    line = (
+        '{"type":"user","message":{"content":[{"type":"text","text":"cut emoji \\ud83d"},'
+        + json.dumps(_base64_block("image", "image/png", "iVBORw0KGgo"))
+        + "]}}\n"
+    )
+    t = tmp_path / "t.jsonl"
+    t.write_text(line)
+    assert not cap.capture("s", t, None).skipped
+    content = conn.execute("select content from raw_capture").fetchone()[0]
+    assert "cut emoji \\ud83d" in content and "[OMITTED:image/png]" in content
+    assert offset(conn) == len(line)
+
+
+def test_a_rewritten_line_keeps_its_crlf_ending(setup, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    conn, cap = setup
+    line = json.dumps({"type": "user", "message": {"content": [_base64_block("image", "image/png", "AAAA")]}})
+    t = tmp_path / "t.jsonl"
+    t.write_bytes((line + "\r\n").encode())
+    cap.capture("s", t, None)
+    content = conn.execute("select content from raw_capture").fetchone()[0]
+    assert "[OMITTED:image/png]" in content and content.endswith("}\r\n") and content.count("\n") == 1
+
+
+def test_lines_without_base64_data_are_kept_byte_for_byte(setup, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    conn, cap = setup
+    lines = [
+        '{"type": "user", "message": {"content": "encode it as base64"}, "meta": {"type": "base64"}}\n',
+        '{"type":"assistant","message":{"content":[{"type":"text","text":"Gr\\u00f6\\u00dfe"}]}}\n',
+    ]
+    t = tmp_path / "t.jsonl"
+    t.write_text("".join(lines))
+    cap.capture("s", t, None)
+    assert conn.execute("select content from raw_capture").fetchone()[0] == "".join(lines)
+
+
 # ---- work counting ---------------------------------------------------------------------------------
 
 

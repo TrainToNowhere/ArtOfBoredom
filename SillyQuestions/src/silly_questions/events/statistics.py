@@ -47,8 +47,11 @@ class QuestionStats:
 
 @dataclass(frozen=True)
 class RepetitionRate:
+    """``cases`` recorded; ``tasks``: chains of a case and its follow-ups; ``rate``: recurring tasks ÷ tasks."""
+
     cases: int
-    in_recurring_families: int
+    tasks: int
+    recurring_tasks: int
     rate: float
 
 
@@ -131,11 +134,22 @@ class Statistics:
         )
 
     def repetition_rate(self, *, run_kind: RunKind = "real") -> RepetitionRate:
-        """Share of task cases whose family holds at least two cases of the same run kind."""
+        """Share of tasks of one run kind that recur: a task is a case with its follow-ups (``follows`` chains), and it
+        recurs when one of its cases shares a family with a case of another task. A task split into several reports
+        is thus counted once, and its steps never make it recur by themselves."""
         row = self._conn.execute(
-            "select count(*), coalesce(sum(n >= 2), 0) from ("
-            "select count(*) over (partition by family_id) as n from task_case where run_kind = ?)",
-            (run_kind,),
+            "with recursive chain(id, task) as ("
+            " select id, id from task_case where run_kind = :rk and follows is null"
+            " union select c.id, chain.task from task_case c join chain on c.follows = chain.id"
+            " where c.run_kind = :rk"
+            "), member(task, family_id) as ("
+            " select chain.task, c.family_id from chain join task_case c on c.id = chain.id"
+            ") select (select count(*) from chain), (select count(distinct task) from member),"
+            " (select count(distinct m.task) from member m where exists ("
+            "  select 1 from member o where o.family_id = m.family_id and o.task <> m.task))",
+            {"rk": run_kind},
         ).fetchone()
-        cases, recurring = row
-        return RepetitionRate(cases=cases, in_recurring_families=recurring, rate=recurring / cases if cases else 0.0)
+        cases, tasks, recurring = row
+        return RepetitionRate(
+            cases=cases, tasks=tasks, recurring_tasks=recurring, rate=recurring / tasks if tasks else 0.0
+        )

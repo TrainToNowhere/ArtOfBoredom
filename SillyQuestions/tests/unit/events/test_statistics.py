@@ -158,17 +158,35 @@ def test_repetition_rate(conn: sqlite3.Connection) -> None:
     seed_case(conn, "c3", family_id="f2", task="other")
     seed_case(conn, "c4", family_id="f3", task="eval", run_kind="evaluation")
     r = stats(conn).repetition_rate()
-    assert (r.cases, r.in_recurring_families) == (3, 2) and abs(r.rate - 2 / 3) < 1e-9
+    assert (r.cases, r.tasks, r.recurring_tasks) == (3, 3, 2) and abs(r.rate - 2 / 3) < 1e-9
     e = stats(conn).repetition_rate(run_kind="evaluation")
-    assert (e.cases, e.in_recurring_families, e.rate) == (1, 0, 0.0)
+    assert (e.cases, e.tasks, e.recurring_tasks, e.rate) == (1, 1, 0, 0.0)
+
+
+def test_a_chain_of_follow_ups_is_one_task_that_does_not_recur_with_itself(conn: sqlite3.Connection) -> None:
+    seed_case(conn, "c1", family_id="f1", task="step 1")
+    seed_case(conn, "c2", family_id="f1", task="step 2", follows="c1")
+    seed_case(conn, "c3", family_id="f2", task="step 3", follows="c2")
+    seed_case(conn, "c4", family_id="f2", task="another branch of step 1", follows="c1")
+    r = stats(conn).repetition_rate()
+    assert (r.cases, r.tasks, r.recurring_tasks, r.rate) == (4, 1, 0, 0.0)
+
+
+def test_a_chain_recurs_when_another_task_shares_a_family_with_any_of_its_cases(conn: sqlite3.Connection) -> None:
+    seed_case(conn, "c1", family_id="f1", task="step 1")
+    seed_case(conn, "c2", family_id="f2", task="step 2", follows="c1")
+    seed_case(conn, "c3", family_id="f2", task="a later, similar task")
+    seed_case(conn, "c4", family_id="f3", task="unrelated")
+    r = stats(conn).repetition_rate()
+    assert (r.cases, r.tasks, r.recurring_tasks) == (4, 3, 2) and abs(r.rate - 2 / 3) < 1e-9
 
 
 def test_family_mixing_run_kinds_does_not_recur(conn: sqlite3.Connection) -> None:
     seed_case(conn, "c1", family_id="f1", task="t1")
     seed_case(conn, "c2", family_id="f1", task="t1 eval", run_kind="evaluation")
-    assert stats(conn).repetition_rate().in_recurring_families == 0
+    assert stats(conn).repetition_rate().recurring_tasks == 0
 
 
 def test_repetition_rate_empty(conn: sqlite3.Connection) -> None:
     r = stats(conn).repetition_rate()
-    assert (r.cases, r.in_recurring_families, r.rate) == (0, 0, 0.0)
+    assert (r.cases, r.tasks, r.recurring_tasks, r.rate) == (0, 0, 0, 0.0)

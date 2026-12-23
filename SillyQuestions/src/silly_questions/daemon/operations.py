@@ -193,7 +193,7 @@ _WRITE_SPECS: dict[str, tuple[dict[str, Validator], dict[str, Validator]]] = {
             "raw_capture_ids": _STR_LIST,
             "categories": _STR_LIST,
         },
-        {},
+        {"follows": _str},
     ),
     "record_hypothesis": (
         {
@@ -601,7 +601,7 @@ class MemoryOperations:
     def _get_case(self, case_id: str) -> dict[str, Any]:
         row = self._conn.execute(
             "select task, language, success_criterion, criterion_set_at, verifiability, outcome, verification, "
-            "family_id, recorded_at from task_case where id = ?",
+            "family_id, recorded_at, follows from task_case where id = ?",
             (case_id,),
         ).fetchone()
         nodes = self._conn.execute(
@@ -629,6 +629,7 @@ class MemoryOperations:
             "verification": row[6],
             "family_id": row[7],
             "recorded_at": row[8],
+            "follows": row[9],
             "decomposition": [{"question_id": n[0], "parent_question_id": n[1], "position": n[2]} for n in nodes],
             "hypotheses": [
                 {

@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -27,8 +28,13 @@ def records() -> list[RunRecord]:
     out += [record("v1", "A", 1, False), record("v2", "A", 1, True)]
     out += [record("v1", "B", 1, True), record("v2", "B", 1, True)]
     out += [record("v1", "C", 1, False), record("v2", "C", 1, False)]
+    # D (notes file) writes notes after the originals and solves v1 only
+    out += [replace(record(t, "D", 1, True), notes_changed=True, notes_bytes=12) for t in ("o1", "o2")]
+    out += [replace(record("v1", "D", 1, True), notes_changed=False, notes_bytes=12)]
+    out += [replace(record("v2", "D", 1, False), notes_changed=False, notes_bytes=12)]
     for arm in "ABC":
         out += [record("h1", arm, 1, None), record("n1", arm, 1, None)]
+    out += [replace(record(t, "D", 1, None), notes_changed=False, notes_bytes=12) for t in ("h1", "n1")]
     failed = record("h1", "B", 2, None)
     out.append(RunRecord(**{**failed.__dict__, "checker_detail": "run failed: timeout after 5 s"}))
     return out
@@ -63,6 +69,7 @@ def test_report_with_infinite_cost_ratio_stays_valid_json(tmp_path: Path) -> Non
     recs = [
         record("v1", "A", 1, False), record("v1", "B", 1, True),  # A has no success: ratio undefined
         record("o1", "A", 1, False), record("o1", "B", 1, True),
+        record("v1", "D", 1, False),
     ]  # fmt: skip
     out = tmp_path / "report.json"
     write_report(recs, {}, out, tasks=TASKS)
@@ -76,12 +83,61 @@ def test_report_with_infinite_cost_ratio_stays_valid_json(tmp_path: Path) -> Non
 def test_report_defaults_to_the_task_set_and_rejects_unknown_tasks(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unknown tasks"):
         write_report([record("nope", "A", 1, True)], {}, tmp_path / "r.json")
-    write_report(
-        [record("revenue-app-q2", "A", 1, False), record("revenue-app-q2", "B", 1, True)], {}, tmp_path / "r.json"
-    )
+    recs = [record("revenue-app-q2", arm, 1, arm == "B") for arm in "ABD"]
+    write_report(recs, {}, tmp_path / "r.json")
     assert json.loads((tmp_path / "r.json").read_text())["variants"]["B"]["solved"] == 1
 
 
 def test_report_needs_both_arms(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="at least one run"):
         write_report([record("v1", "A", 1, True)], {}, tmp_path / "r.json", tasks=TASKS)
+
+
+def test_report_has_the_notes_arm(tmp_path: Path) -> None:
+    out = tmp_path / "report.json"
+    write_report(records(), {}, out, tasks=TASKS)
+    report = json.loads(out.read_text())
+    assert report["diff_b_d"] == 0.5 and report["diff_d_a"] == 0.0 and report["notes_active"] is True
+    assert report["se_b_d"] > 0 and report["se_d_a"] > 0
+    assert report["cost_ratio_b_d"] == pytest.approx(0.75)  # B: 10 tokens per success; D: 40 / 3
+    assert report["notes"] == {
+        "1": {"changed_tasks": 2, "notes_bytes": 12, "active": True, "too_large": False, "extra_files": []}
+    }
+    assert report["variants"]["D"]["rate"] == 0.5 and report["originals"]["D"]["solved"] == 2
+    assert report["cost_per_success"]["D"]["tokens"] == 40 / 3
+    markdown = out.with_suffix(".md").read_text()
+    assert "B − D" in report["rule"] and "B − D over the variants: +50.0%" in markdown
+    assert "D − A over the variants: +0.0%" in markdown and "Cost ratio B/D" in markdown
+    assert "run 1: notes changed in 2 attempts, 12 bytes, active" in markdown
+
+
+def test_report_with_an_inactive_notes_run_is_grey(tmp_path: Path) -> None:
+    out = tmp_path / "report.json"
+    recs = [replace(r, notes_changed=False) if r.arm == "D" else r for r in records()]
+    write_report(recs, {}, out, tasks=TASKS)
+    report = json.loads(out.read_text())
+    assert report["notes_active"] is False and report["decision"] == "grey"
+    assert "12 bytes, inactive" in out.with_suffix(".md").read_text()
+
+
+def test_report_names_an_oversized_notes_file_and_is_grey(tmp_path: Path) -> None:
+    out = tmp_path / "report.json"
+    detail = "run failed: notes file too large: 200000 bytes"
+    recs = [replace(r, checker_detail=detail) if (r.arm, r.task_id) == ("D", "v2") else r for r in records()]
+    write_report(recs, {}, out, tasks=TASKS)
+    report = json.loads(out.read_text())
+    assert report["notes"]["1"]["too_large"] is True and report["decision"] == "grey"
+    assert "12 bytes, inactive, notes file too large" in out.with_suffix(".md").read_text()
+
+
+def test_report_warns_about_extra_files_next_to_the_notes(tmp_path: Path) -> None:
+    out = tmp_path / "report.json"
+    recs = [replace(r, data_extra=[".claude"]) if (r.arm, r.task_id) == ("D", "o1") else r for r in records()]
+    write_report(recs, {}, out, tasks=TASKS)
+    assert json.loads(out.read_text())["notes"]["1"]["extra_files"] == [".claude"]
+    assert "WARNING: run 1 of D left extra files next to the notes: .claude" in out.with_suffix(".md").read_text()
+
+
+def test_report_needs_the_notes_arm(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="arm D"):
+        write_report([r for r in records() if r.arm != "D"], {}, tmp_path / "r.json", tasks=TASKS)

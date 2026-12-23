@@ -279,7 +279,9 @@ class WriteService:
         verification: Verification,
         raw_capture_ids: Sequence[str],
         categories: Sequence[str],
+        follows: str | None = None,
     ) -> str:
+        """Record a case; ``follows`` names the case of the same run kind that this one continues (a follow-up)."""
         self._authorize(ctx, "record_case")
         _nonblank(task, "task")
         _no_secret(task, "task")
@@ -304,12 +306,14 @@ class WriteService:
                     self._require("question", node.parent_question_id)
             for capture_id in raw_capture_ids:
                 self._require("raw_capture", capture_id)
+            if follows is not None:
+                self._require_followed_case(follows, ctx.run_kind)
             now = self._now()
             self.conn.execute("insert into task_family(id, created_at) values (?,?)", (family_id, now))
             self.conn.execute("insert into memory_item(id, kind, created_at) values (?, 'case', ?)", (case_id, now))
             self.conn.execute(
                 "insert into task_case(id, task, language, success_criterion, criterion_set_at, verifiability, "
-                "outcome, verification, family_id, run_kind, recorded_at) values (?,?,?,?,?,?,?,?,?,?,?)",
+                "outcome, verification, family_id, run_kind, recorded_at, follows) values (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     case_id,
                     task,
@@ -322,6 +326,7 @@ class WriteService:
                     family_id,
                     ctx.run_kind,
                     now,
+                    follows,
                 ),
             )
             for node in decomposition:
@@ -514,6 +519,13 @@ class WriteService:
     def _require(self, table: _Table, row_id: str) -> None:
         if not self._exists(table, row_id):
             raise WriteRejected(f"unknown {table}: {row_id!r}")
+
+    def _require_followed_case(self, case_id: str, run_kind: str) -> None:
+        row = self.conn.execute("select run_kind from task_case where id = ?", (case_id,)).fetchone()
+        if row is None:
+            raise WriteRejected(f"follows: unknown task_case {case_id!r}")
+        if row[0] != run_kind:
+            raise WriteRejected(f"follows: case {case_id!r} has run kind {row[0]!r}, not {run_kind!r}")
 
     def _require_evidence(self, evidence: Sequence[str], *, minimum: int, what: str) -> None:
         if len(evidence) < minimum:

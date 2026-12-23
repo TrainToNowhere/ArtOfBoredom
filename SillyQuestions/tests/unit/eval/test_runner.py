@@ -1,4 +1,5 @@
 import json
+import signal
 import sys
 import threading
 import types
@@ -335,3 +336,181 @@ def test_raw_output_is_kept_next_to_the_run(tmp_path: Path) -> None:
     one(tmp_path, {"payload": payload()})
     assert json.loads((tmp_path / "out/A/run-1/output" / f"{task.id}.json").read_text())["result"] == "done"
     assert (tmp_path / "out/A/run-1/output" / f"{task.id}.err").is_file()
+
+
+def test_arm_d_shows_its_notes_file_before_every_task_and_lets_the_reasoner_edit_it(tmp_path: Path) -> None:
+    original, variant = pair()
+    bin_dir = tmp_path / "bin"
+    notes = tmp_path / "o" / "D" / "run-1" / "data" / "notes.md"
+    claude_bin = fake_claude.install(
+        bin_dir,
+        {"payload": payload(), "overwrite": {str(notes): "- the build needs --strict\n"}},
+        {"payload": payload()},
+    )
+    records = run_arm(
+        "D", [variant, original], runs=1, snapshot_dir=tmp_path, out_dir=tmp_path / "o", claude_bin=claude_bin, env=ENV
+    )
+    first, second = fake_claude.calls(bin_dir)
+    header = f"Notes from earlier tasks (file {notes}):\n"
+    assert first["argv"][-1] == f"{header}(empty)\n\n---\n\n{original.prompt}"
+    assert second["argv"][-1] == f"{header}- the build needs --strict\n\n---\n\n{variant.prompt}"
+    assert argv_value(first, "--add-dir") == str(notes.parent)
+    assert argv_value(first, "--allowedTools") == "Bash,Read,Edit,Write,Agent"
+    agents = json.loads(argv_value(first, "--agents"))
+    assert set(agents) == {"reasoner"} and "## Notes file" in agents["reasoner"]["prompt"]
+    assert [(r.task_id, r.notes_changed, r.notes_bytes) for r in records] == [
+        (original.id, True, 27),
+        (variant.id, False, 27),
+    ]
+    assert no_daemon_threads() and not (notes.parent / "daemon.sock").exists()
+    assert notes.parent.stat().st_mode & 0o777 == 0o700
+
+
+def test_arm_d_never_retries(tmp_path: Path) -> None:
+    task = logic_task()
+    records = run_arm(
+        "D", [task], runs=1, snapshot_dir=tmp_path, out_dir=tmp_path / "o",
+        claude_bin=fake_claude.install(tmp_path / "bin", {"payload": payload(1)}),
+        budget_tokens={task.id: 10**6}, env=ENV,
+    )  # fmt: skip
+    assert [r.attempt for r in records] == [1] and records[0].success is False
+
+
+def test_arms_without_notes_record_no_notes_metrics_and_get_no_add_dir(tmp_path: Path) -> None:
+    bin_dir = tmp_path / "bin"
+    [record] = run_arm(
+        "A", [logic_task()], runs=1, snapshot_dir=tmp_path, out_dir=tmp_path / "o",
+        claude_bin=fake_claude.install(bin_dir, {"payload": payload()}), env=ENV,
+    )  # fmt: skip
+    assert (record.notes_changed, record.notes_bytes, record.data_extra) == (None, None, None)
+    assert "--add-dir" not in fake_claude.calls(bin_dir)[0]["argv"]
+
+
+def test_run_files_written_before_arm_d_stay_readable(tmp_path: Path) -> None:
+    run_arm(
+        "A", [logic_task()], runs=1, snapshot_dir=tmp_path, out_dir=tmp_path / "o",
+        claude_bin=fake_claude.install(tmp_path / "bin", {"payload": payload()}), env=ENV,
+    )  # fmt: skip
+    run_json = tmp_path / "o" / "A" / "run-1" / "run.json"
+    data = json.loads(run_json.read_text())
+    for item in data["records"]:
+        del item["notes_changed"], item["notes_bytes"], item["data_extra"]  # a run.json written before arm D existed
+    run_json.write_text(json.dumps(data))
+    assert read_run(run_json.parent)[1][0].notes_changed is None
+
+
+def test_arm_d_names_its_notes_file_absolutely_for_a_relative_output_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claude_bin = fake_claude.install(tmp_path / "bin", {"payload": payload()})
+    task = logic_task()
+    monkeypatch.setattr(runner, "prepare_workspace", lambda task, target, solution: tmp_path)
+    monkeypatch.setattr(
+        runner, "run_checker", lambda task, workspace, message: types.SimpleNamespace(passed=True, detail="")
+    )
+    monkeypatch.chdir(tmp_path)
+    run_arm(
+        "D", [task], runs=1, snapshot_dir=tmp_path, out_dir=Path("o"), claude_bin=claude_bin,
+        env=ENV, eval_root=tmp_path / "eval",
+    )  # fmt: skip
+    [call] = fake_claude.calls(tmp_path / "bin")
+    data_dir = tmp_path / "o" / "D" / "run-1" / "data"
+    assert argv_value(call, "--add-dir") == str(data_dir)
+    assert f"(file {data_dir / 'notes.md'}):" in call["argv"][-1]
+
+
+def test_arm_d_survives_a_reasoner_that_removes_or_garbles_its_notes(tmp_path: Path) -> None:
+    original, variant = pair()
+    bin_dir = tmp_path / "bin"
+    notes = tmp_path / "o" / "D" / "run-1" / "data" / "notes.md"
+    claude_bin = fake_claude.install(
+        bin_dir,
+        {"payload": payload(), "overwrite": {str(notes): "a\0b\n"}},
+        {"payload": payload(), "remove": [str(notes)]},
+    )
+    records = run_arm(
+        "D", [original, variant], runs=1, snapshot_dir=tmp_path, out_dir=tmp_path / "o", claude_bin=claude_bin, env=ENV
+    )
+    assert "\nab\n\n---\n\n" in fake_claude.calls(bin_dir)[1]["argv"][-1]  # NUL cannot be passed in an argument
+    assert [(r.notes_changed, r.notes_bytes) for r in records] == [(True, 4), (True, 0)]
+    assert runner.notes_prompt(notes, b"", "task").startswith(f"Notes from earlier tasks (file {notes}):\n(empty)\n")
+
+
+def test_arm_d_does_not_start_claude_with_an_oversized_notes_file(tmp_path: Path) -> None:
+    original, variant = pair()
+    bin_dir = tmp_path / "bin"
+    notes = tmp_path / "o" / "D" / "run-1" / "data" / "notes.md"
+    size = 130 * 1024
+    claude_bin = fake_claude.install(bin_dir, {"payload": payload(), "overwrite": {str(notes): "x" * size}})
+    records = run_arm(
+        "D", [original, variant], runs=1, snapshot_dir=tmp_path, out_dir=tmp_path / "o", claude_bin=claude_bin, env=ENV
+    )
+    refused = records[1]
+    assert refused.checker_detail.startswith("run failed: notes file too large")
+    assert f"{size} bytes" in refused.checker_detail
+    assert len(fake_claude.calls(bin_dir)) == 1
+    assert (refused.success, refused.input_tokens, refused.output_tokens) == (False, 0, 0)
+    assert (refused.notes_changed, refused.notes_bytes) == (False, size)
+    assert read_run(notes.parents[1])[1] == records
+
+
+@pytest.mark.parametrize("kind", ["symlink", "fifo"])
+def test_arm_d_reads_a_notes_file_that_is_not_a_regular_file_as_empty(tmp_path: Path, kind: str) -> None:
+    original, variant = pair()
+    bin_dir = tmp_path / "bin"
+    notes = tmp_path / "o" / "D" / "run-1" / "data" / "notes.md"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.write_text("not the notes")
+    replace = {"symlink": {str(notes): str(elsewhere)}} if kind == "symlink" else {"fifo": [str(notes)]}
+    claude_bin = fake_claude.install(bin_dir, {"payload": payload(), **replace}, {"payload": payload()})
+    previous = signal.signal(signal.SIGALRM, lambda *_: pytest.fail("reading the notes blocked"))
+    signal.alarm(20)
+    try:
+        records = run_arm(
+            "D", [original, variant], runs=1, snapshot_dir=tmp_path, out_dir=tmp_path / "o",
+            claude_bin=claude_bin, env=ENV,
+        )  # fmt: skip
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+    assert "\n(empty)\n\n---\n\n" in fake_claude.calls(bin_dir)[1]["argv"][-1]
+    assert [r.notes_bytes for r in records] == [0, 0]
+
+
+def test_the_notes_are_read_with_a_bound_but_report_their_true_size(tmp_path: Path) -> None:
+    path = tmp_path / "notes.md"
+    path.write_bytes(b"x" * (120 * 1024 + 10))
+    notes = runner._read_notes(path)
+    assert (len(notes.content), notes.size) == (runner.MAX_PROMPT_BYTES + 1, 120 * 1024 + 10)
+
+
+def test_a_notes_file_of_blanks_beyond_the_bound_is_refused_too(tmp_path: Path) -> None:
+    original, variant = pair()
+    bin_dir = tmp_path / "bin"
+    notes = tmp_path / "o" / "D" / "run-1" / "data" / "notes.md"
+    claude_bin = fake_claude.install(bin_dir, {"payload": payload(), "overwrite": {str(notes): " " * (130 * 1024)}})
+    records = run_arm(
+        "D", [original, variant], runs=1, snapshot_dir=tmp_path, out_dir=tmp_path / "o", claude_bin=claude_bin, env=ENV
+    )
+    assert records[1].checker_detail.startswith(runner.NOTES_TOO_LARGE)
+
+
+def test_arm_d_records_files_it_finds_next_to_the_notes(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    original, variant = pair()
+    data_dir = tmp_path / "o" / "D" / "run-1" / "data"
+    skill = data_dir / ".claude" / "skills" / "x" / "SKILL.md"
+    claude_bin = fake_claude.install(
+        tmp_path / "bin",
+        {"payload": payload(), "overwrite": {str(skill): "do this"}},
+        {"payload": payload(), "overwrite": {str(data_dir / "a.txt"): "more"}},
+    )
+    records = run_arm(
+        "D", [original, variant], runs=1, snapshot_dir=tmp_path, out_dir=tmp_path / "o", claude_bin=claude_bin, env=ENV
+    )
+    assert [r.data_extra for r in records] == [[".claude"], [".claude", "a.txt"]]
+    assert any(r.levelname == "WARNING" and ".claude" in r.getMessage() for r in caplog.records)
+    assert read_run(data_dir.parent)[1] == records
+
+
+def test_a_removed_data_directory_has_no_extra_files(tmp_path: Path) -> None:
+    assert runner._extra_entries(tmp_path / "gone") == []

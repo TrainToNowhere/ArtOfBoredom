@@ -8,7 +8,11 @@ from typing import Literal, get_args
 
 import sqlite_vec  # type: ignore[import-untyped]
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+# schema.sql creates version 1; each later version is one step here, so an existing store is migrated in place.
+_MIGRATIONS: dict[int, str] = {
+    2: "alter table task_case add column follows text references task_case(id);",  # the case a follow-up continues
+}
 
 VecTable = Literal["vec_question", "vec_alias", "vec_case", "vec_lesson"]
 _VEC_TABLES: frozenset[str] = frozenset(get_args(VecTable))
@@ -33,8 +37,9 @@ def _migrate(conn: sqlite3.Connection, vector_dim: int) -> None:
     version = conn.execute("pragma user_version").fetchone()[0]
     if version >= SCHEMA_VERSION:
         return
-    script = _SCHEMA_FILE.read_text(encoding="utf-8").replace("{VECTOR_DIM}", str(int(vector_dim)))
-    conn.executescript(f"begin immediate;\n{script}\npragma user_version = {SCHEMA_VERSION};\ncommit;")
+    script = "" if version else _SCHEMA_FILE.read_text(encoding="utf-8").replace("{VECTOR_DIM}", str(int(vector_dim)))
+    steps = "\n".join(_MIGRATIONS[v] for v in range(max(version, 1) + 1, SCHEMA_VERSION + 1))
+    conn.executescript(f"begin immediate;\n{script}\n{steps}\npragma user_version = {SCHEMA_VERSION};\ncommit;")
 
 
 @contextmanager

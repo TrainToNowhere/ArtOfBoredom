@@ -6,7 +6,7 @@ from typing import cast
 import pytest
 
 from silly_questions.store.db import SCHEMA_VERSION, VecTable, open_store, transaction, vec_knn, vec_upsert
-from tests.helpers import seed_basic, seed_case
+from tests.helpers import make_version_1_store, seed_basic, seed_case
 
 T = "2026-01-01T00:00:00Z"
 
@@ -48,6 +48,23 @@ def test_schema_and_version(conn: sqlite3.Connection) -> None:
     assert {"answer", "memory_item"} <= _tables(conn, "q")
     assert conn.execute("pragma user_version").fetchone()[0] == SCHEMA_VERSION
     assert conn.execute("pragma journal_mode").fetchone()[0] == "delete"
+
+
+def test_a_case_can_name_the_case_it_follows(conn: sqlite3.Connection) -> None:
+    seed_case(conn, "c1", family_id="f1", task="first step")
+    seed_case(conn, "c2", family_id="f2", task="second step", follows="c1")
+    assert conn.execute("select follows from task_case where id = 'c2'").fetchone() == ("c1",)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("update task_case set follows = 'ghost' where id = 'c2'")
+
+
+def test_a_version_1_store_is_migrated_and_keeps_its_cases(tmp_path: Path) -> None:
+    make_version_1_store(tmp_path / "m.db", tmp_path / "q.db", vector_dim=4)
+    conn = open_store(tmp_path / "m.db", tmp_path / "q.db", vector_dim=4)
+    assert conn.execute("pragma user_version").fetchone()[0] == SCHEMA_VERSION == 2
+    assert conn.execute("select id, follows from task_case").fetchall() == [("c1", None)]
+    seed_case(conn, "c2", family_id="f1", task="continued", follows="c1")
+    conn.close()
 
 
 def test_reopen_is_idempotent(tmp_path: Path) -> None:
