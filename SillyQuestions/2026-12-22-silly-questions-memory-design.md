@@ -14,6 +14,11 @@ Evidence is cited inline as `[Rn]`; the full reference list with evidence streng
 
 ## 1. Summary
 
+The whole system is based on one insight: **loose knowledge without a concrete link to its application and benefit
+is nothing but empty ballast, and does not help in a solution-oriented process.**
+(Founding premise of the user, not backed by a cited source.) Knowledge is therefore always stored with the question it
+answers, the case that needed it, its verification and its later usefulness.
+
 Everyday learning follows a loop: analyse a problem, ask questions, decompose it, recall what is known, form
 hypotheses, solve, measure, learn from failure, link what was learned, and store it for next time. This loop is the
 established case-based reasoning cycle *retrieve → reuse → revise → retain* [R1][R2].
@@ -104,7 +109,7 @@ transfer [R16].
 | **Curator subagent** — `agents/curator.md` (stage 2), started on demand by a command (e.g. `/curate`) | Maintenance: merge/split questions, contradictions, quarantine review, cases from unreported raw captures, glossary, lessons and strategies. | Yes, via curator MCP tools. |
 | **Memory service (daemon)** — local background process, Python | Owns the SQLite databases and the embedding and reranker models. Keeps models loaded. Serialises all writes. Implements retrieval stages 1–2, validation, protocol, events, statistics, redaction. | It is the only process that touches the databases. |
 | **MCP adapter** — stdio MCP server defined inline in the memory subagent's `mcpServers` with `alwaysLoad: true` (D14, D18: `--strict-mcp-config`) [R35] | Thin client: exposes daemon functions as MCP tools. Without `alwaysLoad`, Claude Code defers MCP tools to on-demand tool search by default [R35]. | Only by forwarding calls. |
-| **Hooks** — `SessionStart`, `UserPromptSubmit`, `Stop`, `PostToolUse` [R31] | Thin clients: hint injection, raw capture, report reminder, actor stamping. | Raw captures only (exception, §5.3). |
+| **Hooks** — `SessionStart`, `UserPromptSubmit`, `Stop`, `PreToolUse`, `PostToolUse` [R31] | Thin clients: hint injection, raw capture, report reminder, tool call reports for actor stamping (D14). | Raw captures only (exception, §5.3). |
 | **Stores** — `memory.db` (main) and `quarantine.db` (same schema) | Physical separation by trust, not by topic. | — |
 
 ### 4.2 Diagram
@@ -122,7 +127,7 @@ transfer [R16].
  │  MEMORY subagent ──► MCP adapter (alwaysLoad) ──┐     │
  │  CURATOR subagent ─► MCP adapter ───────────────┤     │
  │  hook Stop ────────► raw capture + reminder ────┤     │
- │  hook PostToolUse ─► actor stamping ────────────┤     │
+ │  hook Pre/PostToolUse ─► tool call reports ─────┤     │
  └─────────────────────────────────────────────────┼─────┘
                                                    ▼
                  ┌───────── MEMORY SERVICE (daemon) ─────────┐
@@ -216,14 +221,16 @@ not by agent discipline.
   (create, change, invalidate, merge, split, promote from quarantine, purge, raw capture), target (ID with version
   before and after), occasion (case, report or curator run), **justification (required)**, **evidence (required for
   derived statements)**.
-- **Enforcement:** every write tool requires `occasion` and `justification`; calls without them are rejected. A new
+- **Enforcement:** every write needs an occasion and a `justification` (in a bundled report the service sets the
+  occasion of each entry, D23; usage feedback is an event and has neither); writes without them are rejected. A new
   canonical question additionally requires the justification why no existing question fits.
 - **Write rights:** only the memory subagent and the curator have write tools (tool allowlists [R36]). The reasoner
   has none.
 - **Exception for hooks:** hooks may write raw captures only, with the fixed justification "automatic raw capture".
 - **Actor stamping:** hooks receive `session_id` and, for subagents and `--agent` sessions, `agent_id` / `agent_type`
-  as common input fields [R31]. A `PostToolUse` hook reports memory tool calls to the daemon, so the actor is stamped
-  from hook data rather than self-declared (to be verified in planning, §15).
+  as common input fields [R31]. The `PreToolUse` hook reports a memory tool call to the daemon before it runs; the
+  daemon joins the write to this report through the tool use ID (D14), so session and agent type come from hook data
+  rather than being self-declared, and an agent write without a matching report is rejected.
 - **Purge:** the content moves into the protocol for forensics and is removed from all search indices.
 - **Visibility:** the protocol is excluded from retrieval, so it cannot influence the reasoner. The user can read it:
   "Why is this in the memory?" shows the chain of justifications.
@@ -281,7 +288,7 @@ signals.
 | Stage | What | Cost | Output |
 |---|---|---|---|
 | **1 Candidates** | exact alias hit (deterministic) + full-text (FTS5) + vector search; hard filters: expired validity, quarantine, incompatible context parameters (e.g. version 2 asked, entry valid for version 1 only), merged items followed to their target | cheap, no LLM | ~50 candidates |
-| **2 Rerank + signals** | local multilingual cross-encoder score combined with signals: fits the question (rerank score), fits the topic (category overlap, soft), reliable (verification status, source trust), proven (smoothed helped-ratio, verified outcomes weighted higher), current (age penalty for `volatile` questions only) | local, no LLM | ~10–20 candidates |
+| **2 Rerank + signals** | local multilingual cross-encoder score combined with signals: fits the question (rerank score), fits the topic (category overlap, soft), reliable (verification status, source trust), proven (smoothed helped-ratio, verified outcomes weighted higher), current (age penalty for `volatile` questions only). The order follows relevance; the other signals decide only between entries of similar relevance (D22) | local, no LLM | ~10–20 candidates |
 | **3 Judgement** | memory subagent reads candidates, judges structural fit; per item: why it fits, how it differs (against experience-following [R5]), verification status; overall: sufficient / partial / insufficient and what is missing [R10][R11] | LLM, pull path only | 0–5 items |
 
 - **Hint path (hook):** stages 1–2 only; items above threshold; at most 5; about 600 characters including glossary
@@ -311,7 +318,8 @@ The memory subagent:
    to self-assessment [R22].
 2. Maps every sub-question: existing alias → exact; otherwise candidates; a new canonical question only with
    justification why no existing one fits.
-3. Writes case, hypotheses, answers and usage events — each with occasion and justification.
+3. Writes case, hypotheses, answers and usage feedback with one `record_report` call, all or nothing (D23); every entry
+   except feedback has its own justification.
 4. Records failures as refuted hypotheses with context and suspected cause, never as a final verdict [R20].
 5. Proposes glossary terms when it notices ambiguity.
 
@@ -342,7 +350,7 @@ proposals; source trust review; lessons from several cases (lessons start as hyp
 
 | Verification type | Meaning | Counts as "confirmed" |
 |---|---|---|
-| `logic` | deterministic check (test, calculation, comparison with environment state), evidenced in the raw capture | yes |
+| `logic` | deterministic check (test, calculation, comparison with environment state) that covers exactly this statement, evidenced in the raw capture | yes |
 | `human` | user confirmation, evidenced in the raw capture | yes |
 | `self` | claimed by an agent without such evidence | no |
 | `none` | not checked | no |
@@ -350,6 +358,9 @@ proposals; source trust review; lessons from several cases (lessons start as hyp
 Plus status `refuted` for answers and hypotheses.
 
 - Verifiability is classified at task start: logically checkable / human-checkable only / not checkable.
+- **Coverage (D24):** a check confirms only what it covered. A passing test covers the code it exercises. If a method reproduces the known figures of April, the
+  method is confirmed for April; the new result for May is `self` until it has its own check. A case is confirmed only if
+  the check covered the result the user asked for.
 - **When in doubt, rate lower.** A false success costs more than a false failure [R22][R23].
 - Self-judged success labels are unreliable signals for long-term memory [R21][R22]; they never confirm.
 - **Contradictions:** both answers are kept and marked; resolution only via a higher verification type or the user,
@@ -390,18 +401,20 @@ Read tools (memory subagent, curator):
 
 | Tool | Input | Output |
 |---|---|---|
-| `search` | `question`, `context`, `limit` | candidates after stages 1–2: id, kind, title, scores, signals, verification status |
+| `search` | `question`, `context`, `limit` | candidates after stages 1–2: id, kind, title and text as short excerpts, verification status, trust; best first (score and signals only in the events) |
 | `get` | `id` | full entry incl. evidence links, validity, statistics |
-| `get_raw_evidence` | `id` or case span | excerpt in original language with language tag |
+| `get_raw_evidence` | `id` or case span; optional `offset` or `contains` (several texts) | compact excerpt (text, tool calls, tool results) in original language with language tag; `next_offset` |
 | `lookup_terms` | `text` | glossary matches |
 
-Write tools — every call requires `occasion` and `justification`; derived statements require `evidence`:
+Write tools — every single write requires `occasion` and `justification`; derived statements require `evidence`. In
+`record_report` every entry except feedback has its own `justification`; the service sets occasion and evidence (D23):
 
 | Tool | Holder |
 |---|---|
+| `record_report` (case, new questions, aliases, sources, answers, hypotheses and feedback in one transaction) | memory |
 | `map_alias` | memory |
-| `create_question` (additionally: why no existing question fits) | memory, curator |
-| `record_case`, `record_hypothesis`, `record_answer`, `record_usage_feedback`, `propose_term` | memory |
+| `create_source`, `create_question` (additionally: why no existing question fits) | curator (stage 2); the operation `create_question` exists in the daemon, without an MCP tool. The memory subagent creates both with `record_report` |
+| `propose_term` | memory |
 | `merge_questions`, `split_question`, `invalidate`, `promote_from_quarantine`, `purge`, `derive_lesson`, `upsert_term`, `extract_case_from_raw`, `list_work_queue` (read) | curator |
 
 ### 10.3 Daemon API
@@ -416,8 +429,9 @@ Local Unix domain socket. Operations: `hint(prompt, session)`, `capture(session,
 |---|---|---|
 | `SessionStart` | register session; store Claude Code version | none |
 | `UserPromptSubmit` | catch-up capture; `hint` (not for a queued subagent hand-back, `<agent-message …>`) | `additionalContext` with hint, or nothing [R31] |
-| `Stop` | incremental capture; if memory consulted or case open without report and `stop_hook_active` is false → block once with reason [R31] | block with reason, or nothing |
-| `PostToolUse` | report memory tool calls with `session_id` / `agent_type` for actor stamping and report-due tracking | none |
+| `Stop` | incremental capture; if a report is due, `stop_hook_active` is false and no memory subagent is running → block once with reason [R31]. A report is due after the memory was consulted, or after substantial work (≥ 5 tool calls or a failed tool result, D19), if no case was recorded and no reminder was given since | block with reason, or nothing |
+| `PreToolUse` | report memory tool calls and `Agent` calls to the memory subagent with `session_id`, `agent_type` and tool use ID, for write authorization, actor stamping and report-due tracking (D14) | none |
+| `PostToolUse` | report the same calls as finished; not used for stamping | none |
 
 ## 11. Error Handling
 
@@ -483,11 +497,16 @@ After a fixed number of real tasks, evaluate the repetition rate of task familie
 as one task) and arms A/B/C/D. If no benefit is shown, stop and rethink. The numbers (task count, benefit criterion)
 are fixed in the implementation plan before stage 1 starts.
 
-The rule, over the variant tasks (D16, D20):
+The rule, over the variant tasks (D16, D20, D21):
 
-- **Go:** B − A ≥ 20 pp, B − D ≥ 10 pp, cost ratio B/A ≤ 1.5, harm rate ≤ 5 % and D active.
+- **Go:** B − A ≥ 20 pp, B − D ≥ 10 pp, the lower bounds of both > 0, cost ratio B/A ≤ 1.5, harm rate ≤ 5 %
+  and D active.
 - **No-go:** B − A ≤ 0, or D active and B − D ≤ 0.
 - **Grey:** anything else.
+
+A lower bound is the one-sided 95 % bound of a paired bootstrap over the variant tasks (whole tasks are resampled,
+because runs of the same task are not independent; computed exactly, without random draws). With 8 tasks it is above
+zero only if at least 3 tasks benefit.
 
 D is active if, in every run, its notes file changed after at least one logic original of the run and no attempt of
 the run was refused because the notes file was too large. An inactive D is no fair comparison, so B − D then gives
@@ -580,6 +599,10 @@ These are deliberately decided during planning, with measurements, before the re
 | D18 | Launcher adds `--strict-mcp-config` (only the inline memory server loads; the user's MCP servers are not available in reasoner sessions); the `memory` subagent runs on `sonnet` (reproducible measurement, lower quota) with `maxTurns: 30` | user, 2026-12-22, on recommendation |
 | D19 | `config/reasoner-settings.json` sets `"model": "opus"` (user settings are not loaded; the CLI default model needed usage credits); the Stop hook also reminds after substantial work without a recorded case (≥ 5 tool calls or a failed tool result since the last case or reminder; starting values, checked in the probe), not only after memory use | user, 2026-12-22, on recommendation |
 | D20 | Evaluation arm D (notes file as the only memory, prepended to every task prompt) is part of the go/no-go rule: go needs B − D ≥ 10 pp on the variants; B − D ≤ 0 is no-go (both only if D is active) | user, 2026-12-23 |
+| D21 | A go also needs the one-sided 95 % lower bounds of B − A and B − D (paired bootstrap over the variant tasks) above zero, so that one or two tasks cannot decide; fixed before the first full evaluation run | user, 2026-12-28, on recommendation |
+| D22 | Search results are short excerpts with `limit` 10 (was 20, full texts); ranking by log-odds of the reranker score plus a small quality bonus instead of one weighted sum, because verified but unrelated entries displaced relevant ones (target set by the user: the matching entry is within the limit for > 80 % of the questions. Measured on the real store: 90–95 % at limit 10, against 58–78 % with the old ranking at limit 10 and 94–97 % at the old limit 20; with 102 more entries the old limit 20 falls to 55–77 %, the new limit 10 stays at 90–96 %) | user, 2026-12-28 (limit 10 and ranking on recommendation) |
+| D23 | A report is written with one bundled tool `record_report`, all or nothing, because the dependent write steps were a median 4 of 9 model calls and 38 % of the tokens of a report; the single write tools were removed after the probe of 2026-12-28 (a report took 4–5 instead of 9–10 model calls and 78 % fewer tokens); only the operation `create_question` stays, for the curator | user, 2026-12-28, on recommendation |
+| D24 | `logic` and `human` hold only for what the check covered. In the probe a wrong result (503 instead of 474 hours) was stored as `logic`, because the check had only reproduced another month | user, 2026-12-28, on recommendation |
 
 ## 18. References
 

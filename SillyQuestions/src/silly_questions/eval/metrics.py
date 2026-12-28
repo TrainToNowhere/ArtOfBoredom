@@ -7,7 +7,9 @@ tokens of ``RunRecord``.
 
 import math
 from collections import defaultdict
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
+from fractions import Fraction
+from itertools import accumulate
 from typing import Literal
 
 from silly_questions.eval.calibration import CalibrationRecord
@@ -20,6 +22,7 @@ GO_DIFF = 0.20
 GO_COST_RATIO = 1.5
 GO_HARM_RATE = 0.05
 GO_DIFF_NOTES = 0.10
+BOUND_ERROR = Fraction(1, 20)  # one-sided error of the lower bounds: 95 % confidence
 
 
 def diff_with_se(successes_b: int, n_b: int, successes_a: int, n_a: int) -> tuple[float, float]:
@@ -56,6 +59,40 @@ def arm_diff(records: Sequence[RunRecord], task_ids: Collection[str], arm: str, 
 def variant_diff(records: Sequence[RunRecord], variant_ids: Collection[str]) -> tuple[float, float]:
     """B − A and its standard error over the (variant, run) units of the given variant tasks."""
     return arm_diff(records, variant_ids, "B", "A")
+
+
+def diff_lower_bound(records: Sequence[RunRecord], task_ids: Collection[str], arm: str, other: str) -> float:
+    """One-sided 95 % lower bound of ``arm`` − ``other``: a paired bootstrap over the tasks that both arms ran.
+
+    Whole tasks are resampled, since the runs of one task are not independent. The distribution of the resampled mean
+    is computed exactly instead of drawn at random, so the same records always give the same decision.
+    """
+    rates, other_rates = (
+        {task: Fraction(sum(runs), len(runs)) for task, runs in solved_units(records, name, task_ids).items()}
+        for name in (arm, other)
+    )
+    diffs = [rates[task] - other_rates[task] for task in sorted(rates.keys() & other_rates.keys())]
+    if not diffs:
+        raise ValueError("both arms need at least one common task")
+    return float(_lower_quantile(_resampled_sums(diffs), BOUND_ERROR) / len(diffs))
+
+
+def _resampled_sums(values: Sequence[Fraction]) -> dict[Fraction, Fraction]:
+    """Probability of each sum of ``len(values)`` draws with replacement from ``values``."""
+    sums = {Fraction(0): Fraction(1)}
+    for _ in values:
+        drawn: dict[Fraction, Fraction] = defaultdict(Fraction)
+        for total, probability in sums.items():
+            for value in values:
+                drawn[total + value] += probability / len(values)
+        sums = drawn
+    return sums
+
+
+def _lower_quantile(distribution: Mapping[Fraction, Fraction], share: Fraction) -> Fraction:
+    """The smallest value whose cumulative probability reaches ``share``."""
+    cumulative = accumulate(probability for _, probability in sorted(distribution.items()))
+    return next(value for value, reached in zip(sorted(distribution), cumulative, strict=True) if reached >= share)
 
 
 def notes_activity(
@@ -106,18 +143,29 @@ def cost_ratio(a: Sequence[RunRecord], b: Sequence[RunRecord]) -> float:
 
 
 def decide_checkpoint(
-    *, diff: float, cost_ratio: float, harm_rate: float, diff_b_d: float, notes_active: bool
+    *,
+    diff: float,
+    diff_low: float,
+    cost_ratio: float,
+    harm_rate: float,
+    diff_b_d: float,
+    diff_b_d_low: float,
+    notes_active: bool,
 ) -> Decision:
     """The checkpoint rule; ``diff`` is B − A and ``diff_b_d`` is B − D (D: one notes file as the only memory).
 
     no-go iff diff ≤ 0, or ``notes_active`` and diff_b_d ≤ 0; go iff diff ≥ 0.20, cost ratio ≤ 1.5, harm rate ≤ 0.05,
-    ``notes_active`` and diff_b_d ≥ 0.10; else grey. ``notes_active`` says that every run of D was active (as defined
-    by ``notes_activity``). An inactive D is no fair comparison, so B − D then gives neither go nor no-go.
+    ``notes_active``, diff_b_d ≥ 0.10 and both lower bounds (``diff_low``, ``diff_b_d_low``; see
+    ``diff_lower_bound``) > 0; else grey. The bounds keep a benefit that rests on one or two tasks from passing.
+    ``notes_active`` says that every run of D was active (as defined by ``notes_activity``). An inactive D is no
+    fair comparison, so B − D then gives neither go nor no-go.
     """
     if diff <= 0 or (notes_active and diff_b_d <= 0):
         return "no-go"
     cheap_and_safe = cost_ratio <= GO_COST_RATIO and harm_rate <= GO_HARM_RATE
-    if diff >= GO_DIFF and cheap_and_safe and notes_active and diff_b_d >= GO_DIFF_NOTES:
+    large_enough = diff >= GO_DIFF and diff_b_d >= GO_DIFF_NOTES
+    reliable = diff_low > 0 and diff_b_d_low > 0
+    if large_enough and reliable and cheap_and_safe and notes_active:
         return "go"
     return "grey"
 

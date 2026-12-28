@@ -5,6 +5,11 @@ project count working days?", "Why does this import fail?"). Silly Questions sto
 questions, together with how they were checked. When a similar task comes up later, the same or similar questions
 find that knowledge again, and Claude Code does not have to work it out from scratch.
 
+The whole system is based on one insight: **loose knowledge without a concrete link to its application and benefit
+is nothing but empty ballast, and does not help in a solution-oriented process.**
+That is why every piece of knowledge here is stored with the question it answers, the task that needed it, how it was
+checked and whether it helped later.
+
 ## Why
 
 Claude Code forgets everything at the end of a session. What it worked out on the way, such as a project convention,
@@ -93,7 +98,7 @@ interactive session. The evaluation has not been run yet.
 # Reference
 
 Everything below is the detailed reference for coding agents and maintainers: modules, protocols, rules, tests and
-evaluation. The design is in `2026-12-22-silly-questions-memory-design.md`, the hypothesis in `HYPOTHESIS.md`.
+evaluation. `ARCHITECTURE.md` gives an overview with diagrams. The design is in `2026-12-22-silly-questions-memory-design.md`, the hypothesis in `HYPOTHESIS.md`.
 
 ## Modules
 
@@ -111,8 +116,8 @@ All under `src/silly_questions/`:
   `mail`, ...) is accepted only with `low` or `unknown`, so external content cannot bypass the quarantine. Free-text
   fields of every write (and the justification) are checked with the redaction patterns; a match rejects the write
   (`secret in field '<name>' (<kind>)`, never the value) so the memory subagent can rephrase. Not checked: the JSON
-  `context_values` and category names. MCP write tools take the occasion `case:<id>` or `session:current`; the daemon
-  stamps the real session.
+  `context_values` and category names. Single MCP write tools take the occasion `case:<id>` or `session:current`
+  (`record_report` sets it per entry); the daemon stamps the real session.
 - `events` – `EventRecorder` (retrieval, hint, feedback and confirmation events) and `Statistics` (per-item counts,
   Wilson lower bound, repetition rate over tasks: a case with its follow-ups is one task).
 - `capture` – incremental, offset-based copy of Claude Code transcripts into `raw_capture`, with secret redaction at
@@ -128,12 +133,32 @@ All under `src/silly_questions/`:
   `mysql`, `mysqldump` or `mysqladmin`.
 - `retrieval` – stage 1 candidates (exact alias, FTS5, vector KNN, hard filters), stage 2 ranking (reranker plus
   verification, trust, proven usefulness, recency for volatile questions, category overlap, exploration slots), the
-  hint text and the glossary lookup. Weights are uncalibrated initial estimates.
+  hint text and the glossary lookup. The order follows relevance; the other signals only decide between entries of
+  similar relevance. Weights and `QUALITY_GAIN` are uncalibrated initial estimates (gains from 0 to 4 gave the same
+  hit rate at limit 10).
+
+  Hit rate of the matching answer within the limit, measured on 2026-12-28 with the real models on a copy of the real
+  store (39 active answers, 16 cases), exploration slots included. Question sets 1 and 2 were written independently by
+  an LLM that did not see the stored question wording:
+
+  | Ranking and limit | Real store, set 1 / 2 | With 102 verified unrelated answers, set 1 / 2 |
+  |---|---|---|
+  | old, limit 20 (full texts) | 97 % / 94 % | 77 % / 55 % |
+  | old, limit 10 | 78 % / 58 % | 77 % / 55 % |
+  | new, limit 8 | 94 % / 85 % | 96 % / 88 % |
+  | **new, limit 10 (used by the profiles)** | **95 % / 90 %** | **96 % / 90 %** |
+  | new, limit 20 | 100 % / 97 % | 99 % / 99 % |
+
+  Limits of the measurement: each set asks for the same 39 answers in two phrasings, so its 78 questions are not
+  independent; for vaguely worded tasks alone, limit 10 reaches 90 % / 82 % on the real store (39 questions each), close
+  to the 80 % target; questions without an answer did not occur. Repeat it when the store has grown a lot.
 - `daemon` – the memory service (see "Memory daemon").
 - `mcp_adapter` – the stdio MCP server for the `memory` subagent (see "MCP adapter").
 - `hooks` – the Claude Code hook commands (see "Hooks").
 - `launcher` – starts reasoner sessions from the agent profiles in `agents/` (see "Launcher").
-- `cli` – `python -m silly_questions.cli {stats,checkpoint}` (see "Checkpoint runbook").
+- `cli` – `python -m silly_questions.cli {stats,checkpoint,quarantine ls}` (see "Checkpoint runbook"). `quarantine ls`
+  (`make quarantine-ls`) lists the answers in quarantine with question and source, read-only like `stats`; the
+  untrusted texts are printed as quoted literals with control characters escaped.
 - `eval` – the evaluation task loader and checker runner, and the evaluation harness (see "Evaluation task set" and
   "Evaluation harness").
 
@@ -153,6 +178,7 @@ Run `make help` for the list. Current targets:
 - `make daemon-start` / `daemon-stop` / `daemon-status` – background memory daemon (see "Memory daemon")
 - `make eval-calibrate` / `eval-probe` / `eval` – evaluation runs; **spend quota**, need `CONFIRM=1` (see "Evaluation harness")
 - `make stats` – real-use case and task counts and repetition rate (see "Checkpoint runbook")
+- `make quarantine-ls` – answers in quarantine with question and source, read-only
 - `make e2e` – end-to-end tests with the real `claude`; **spends quota** (see "Checkpoint runbook")
 
 ## Configuration
@@ -210,19 +236,34 @@ file removed); `make daemon-status` checks `daemon.pid`. Autostart is not set up
 - **Client**: `silly_questions.daemon.client.DaemonClient(socket_path, timeout_s).call(op, args, ctx)` raises
   `DaemonUnavailable` (socket missing, refused, timeout) or `DaemonError` (`code`, `message`).
 - **Operations**: `health`, `register_session`, `hint`, `capture`, `report_tool_call`, `report_due`, `search`, `get`,
-  `get_raw_evidence`, `session_evidence`, `lookup_terms`, `create_source`, `create_question`, `map_alias`, `record_answer`, `record_case`,
-  `record_hypothesis`, `propose_term`, `record_usage_feedback`. Write operations take the `WriteService` keyword
-  arguments as `args` (datetimes as ISO strings, `decomposition` as a list of objects) and a `WriteContext` as `ctx`;
-  the new question, alias and case are indexed, a new case is assigned to a similar task family, and a `logic` or
-  `human` answer records a `confirmed` event. `record_case` takes the optional `follows`: the id of a case of the same
-  run kind that this one continues (a follow-up step of a recorded task; otherwise `rejected`); `get` returns it for a
-  case. A follow-up still gets its family by similarity. If one of these steps after the committed write fails (e.g.
-  the GPU runs out of memory while embedding), the write still succeeds: the result is `{"id", ..., "warning":
-  "post_write_failed: <steps>"}` (steps `indexing`, `family`, `capture`, `event`), the log names op, step and exception
-  class, and a `post_write_failed` event (reason = step, payload `op`, `target_id`, `error` class) allows a later
-  repair. Without the warning the result is unchanged (an id, or `{"id", "store"}` for `record_answer`). `hint`
+  `get_raw_evidence`, `session_evidence`, `lookup_terms`, `map_alias`, `propose_term`, `create_question`,
+  `record_report`. Write operations except `record_report` take the `WriteService` keyword arguments as `args` and a
+  `WriteContext` as `ctx`. `create_question` has no MCP tool; it is kept for the curator of stage 2. If a step after the
+  committed write fails (e.g. the GPU runs out of memory while embedding), the write still succeeds: the result is
+  `{"id", "warning": "post_write_failed: <steps>"}` instead of the id, the log names op, step and exception class, and a
+  `post_write_failed` event (reason = step, payload `op`, `target_id`, `error` class) allows a later repair. `hint`
   returns `null` (and records `hint_silent` with reason `timeout`, and nothing as shown) when computing took longer
   than `hint_timeout_s` or ended after the optional `deadline` argument (epoch seconds, sent by `user_prompt_submit`).
+- **`record_report {case, questions?, aliases?, sources?, answers?, hypotheses?, feedback?}`** (ctx only `actor`,
+  `session_id`, `agent_type`, `tool_use_id`): writes a whole report in one transaction through the `WriteService`
+  (`write/report.py`), so all its checks and protocol rows apply to every entry.
+  - New questions and sources carry a `ref` `new:<name>`; the other entries name them by it, existing ones by id. A
+    malformed, duplicate, unknown or unused reference, or one of the wrong kind, is `rejected`. An alias or a `parent`
+    alone does not count as using a new question.
+  - Every entry except feedback has its own `justification`. The service sets the occasion (`session:current` before
+    the case, `case:<id>` after it) and, for answers and hypotheses, the evidence: the case and their own
+    `raw_capture_ids`, which must be raw captures. The captures of the case do not back its answers.
+  - All or nothing: a refused entry discards the report, also in the quarantine; the reason names the place, e.g.
+    `answers[1]: secret in field 'content' (...)`.
+  - `case.follows` is the id of a case of the same run kind that this one continues (a follow-up step of a recorded
+    task; otherwise `rejected`); `get` returns it. A follow-up still gets its family by similarity.
+  - After the commit the new questions, aliases and the case are indexed, the case is assigned to a similar task family,
+    a `logic` or `human` answer records a `confirmed` event, and the feedback is recorded (steps `indexing`, `family`,
+    `capture`, `event`). A failure or an
+    unknown feedback item keeps the writes and gives a `warning`, e.g. `post_write_failed: questions[0] indexing,
+    feedback[1] ans_x`.
+  - Returns `{"case", "questions": {ref: id}, "sources": {ref: id}, "aliases", "answers": [{"id", "store"}],
+    "hypotheses"}`. A report with 18 entries takes about 0.1 s with the real models on the GPU (0.7 s for the first).
 - **Write authorization** (raises the bar, is not isolation): the socket does not authenticate clients, so `ctx.actor`
   alone proves nothing. A write as any actor except `hook` and `service` (which `WriteService` limits to raw captures
   and family assignment) needs `ctx.tool_use_id` and a `pre` report with that id whose `tool` is
@@ -253,9 +294,30 @@ file removed); `make daemon-status` checks `daemon.pid`. Autostart is not set up
   `session.reminder_issued_at` and records a `report_reminded` event whose `reason` names the rule that fired.
 - **Transcript path**: `capture` accepts only absolute paths ending in `.jsonl`. `register_session` and `capture` store
   such a path in `session.transcript_path` (any other path is ignored by `register_session`, rejected by `capture`).
+- **`search {question, context, limit, categories?, session_id?}`**: at most `limit` (never more than
+  `Settings.stage2_limit`) ranked items, best first, with `id`, `kind`, `question_id`, `title`, `text`,
+  `verification` and `trust`. `title` and `text` are one-line excerpts of at most `SEARCH_EXCERPT_CHARS = 200`
+  characters (`…` marks a cut); the ranking uses the full texts, `get` returns them. Score and ranking signals are
+  only in the `scored` events.
+- **`get_raw_evidence {max_chars, capture_ids?, case_id?, offset?, contains?}`**: compact view of raw captures
+  (`silly_questions.capture.evidence`), one JSON object per message part: text with role and, for the user, `origin`
+  (`human` only for real user input), tool calls and tool results. Line metadata, the duplicate `toolUseResult` and
+  thinking blocks are left out; the stored capture is unchanged. A line of unexpected shape becomes `{"unparsed"}`.
+  Returns `{"excerpts", "total_chars", "next_offset"}`; `next_offset` is the `offset` of the next call, `null` at the
+  end; a page ends after a whole entry unless one entry is longer than the page. At most `MAX_EVIDENCE_CHARS = 20000`
+  characters per call, whatever `max_chars` says.
+  - `contains` (1 to 6 texts, case-insensitive, not together with `offset`) searches instead: `{"matches":
+    [{"contains", "hits", "excerpts": [{"id", "language", "offset", "content"}]}]}`. Each text gets the same share of
+    `max_chars`. Chosen are first the entries with the text in a tool result or typed by the user, then those whose call
+    matches, then mere claims (of the assistant or another agent), each newest first; they are returned in the order
+    of the transcript. A tool call and its result are one entry. The best entry per text is shown even if it exceeds
+    the share.
+  - Strings over 400 characters are shortened to their start, the last three matches with context and their end (`[…]`);
+    an entry over 3000 characters loses its middle. `offset` with the capture id is where to start reading the entry
+    in full.
 - **`session_evidence {session_id?}`** (ctx `{tool_use_id?}`): resolves the session like writes do (the `pre` report
   with that `tool_use_id`, else `args.session_id`), captures the stored transcript up to now and returns
-  `{"session_id", "capture_ids", "chars"}` (all `transcript` captures of the session in order, total content length).
+  `{"session_id", "capture_ids", "chars"}` (all `transcript` captures of the session in order, total length as `get_raw_evidence` renders them).
   An unknown session or one without a stored transcript path is `invalid`. Without it the memory could not check a
   claimed verification. Nothing is logged.
 
@@ -265,10 +327,12 @@ file removed); `make daemon-status` checks `daemon.pid`. Autostart is not set up
 `mcp__silly_questions__<tool>`). It forwards every tool call 1:1 to a daemon operation, with a new daemon connection
 per call (timeout 10 s).
 
-- **Tools (stage 1, 13)**: read `search`, `get`, `get_raw_evidence`, `get_session_evidence`, `lookup_terms`; write `map_alias`, `create_question`,
-  `create_source`, `record_case`, `record_hypothesis`, `record_answer`, `propose_term`; event `record_usage_feedback`.
+- **Tools (stage 1, 8)**: read `search`, `get`, `get_raw_evidence`, `get_session_evidence`, `lookup_terms`; write
+  `map_alias`, `propose_term`, `record_report`. `record_report` takes a whole report in its one argument `report` (the
+  MCP SDK drops unknown top-level arguments silently; inside `report` a misspelt field is an error).
   `get_session_evidence` takes no arguments and returns the raw-capture ids of the current session, to check claimed
-  verification with `get_raw_evidence`. Write tools require `occasion` and `justification`; `record_answer` and `record_hypothesis` also require `evidence`.
+  verification with `get_raw_evidence` (search several texts at once with `contains`, read on with `offset`). 
+  `map_alias` and `propose_term` require `occasion` and `justification`.
   Enum arguments are typed, so invalid values are rejected before they reach the daemon.
 - **Actor**: `SQ_ACTOR` (`memory` or `curator`). Without a valid actor, write tools return an error; read tools work.
   Tool arguments can never set the actor.
@@ -351,7 +415,7 @@ get the memory hooks and the memory MCP server. Nothing is written to `~/.claude
   user skills folder nothing is created and no `--add-dir` is passed.
 - **Agent profiles** (`agents/*.md`, YAML frontmatter plus prompt):
   - `reasoner`: standard tools plus `Agent`, memory tools disallowed, all five hooks.
-  - `memory`: runs on `sonnet`, `maxTurns: 30`; only the 13 memory tools; inline MCP server `silly_questions` with `SQ_ACTOR=memory`,
+  - `memory`: runs on `sonnet`, `maxTurns: 30`; 8 memory tools (the read tools, `map_alias`, `propose_term`, `record_report`); inline MCP server `silly_questions` with `SQ_ACTOR=memory`,
     `SQ_PROFILE=<file stem>` and `alwaysLoad`.
   - Placeholders `{python}` (the repository's `.venv/bin/python`), `{data_dir}` and `{profile}` are resolved in the
     frontmatter only; the prompt text is never changed. Hook and MCP commands run Python with `-I`, so files in the
@@ -487,8 +551,10 @@ over all models in `modelUsage` (so the memory subagent's model counts in B and 
 `output_tokens` likewise; `cost_usd` = `total_cost_usd`. The decision metric is the cost ratio in input + output tokens
 per success; the report shows it in USD as well.
 
-**Layout** (`EVAL_OUT`, default `eval-runs/current`, git-ignored; keep the path short, a daemon socket path is limited
-to about 100 characters): `<arm>/run-<n>/` holds `data/` (B and C: the run's private memory copy; D: only `notes.md`,
+**Layout** (`EVAL_OUT`, default `eval-runs/current`, git-ignored; keep the path short: `EVAL_OUT` is used as an
+absolute path, and the daemon socket path `<EVAL_OUT>/<arm>/run-<n>/data/daemon.sock` may have at most 107 bytes, so the
+checkout path counts towards it, and `eval-probe` adds `probe-<n>/`; a run that would exceed it stops before its daemon
+starts): `<arm>/run-<n>/` holds `data/` (B and C: the run's private memory copy; D: only `notes.md`,
 i.e. `D/run-<n>/data/notes.md`), `workspaces/<task>`, `output/` (raw stdout and stderr), and `run.json` (session ids and
 records; for D each record also has `notes_changed`, `notes_bytes` and `data_extra`, the names found in `data/` besides
 `notes.md` after the attempt). All tasks of one run share one memory copy or notes file; originals run before their
@@ -528,22 +594,25 @@ and `report.md` into `EVAL_OUT`. `EVAL_RUNS` (default 3) sets the runs per task.
 session id and the matching `answer`/`task_case`/`hypothesis` text in `<arm>/run-<n>/data/memory.db`).
 
 **Report** (`report.json`; `report.md` renders it): `decision`, `diff` and `se` (B − A over the 8 variant tasks,
-standard error; originals are reported separately under `originals`), `cost_ratio` (tokens per success B ÷ A, logic
-class; `null` if an arm has no success), `cost_ratio_usd`, `harm_rate` (share of logic tasks that A solves in the
-majority of its runs and B does not), `diff_b_d` and `se_b_d` (B − D over the variants), `diff_d_a` and `se_d_a` (D − A
-over the variants), `cost_ratio_b_d` (tokens per success B ÷ D, logic class; `null` if either arm has no success),
-`notes` (per D run: `changed_tasks`, the number of attempts that changed the notes file; `notes_bytes`, its size after
-the run; `active`, true if the file changed after at least one logic original of that run and never grew too large;
-`too_large`, true if an attempt was refused because of its size; `extra_files`, the names found next to the notes file,
-with a warning in `report.md`, because `--add-dir` could be a second memory channel), `notes_active` (every D run is
-active), `success` per verifiability class and arm, `variants`, `originals`, `cost_per_success`, `funnel` rates for B
-and C, and `memory_metrics` (`<arm>.hint_follow_up_rate`, `criterion_before_solving_share`, `duplicate_question_rate`,
+standard error; originals are reported separately under `originals`), `diff_low` and `diff_b_d_low` (one-sided 95 %
+lower bounds of B − A and B − D: paired bootstrap over the variant tasks, computed exactly, so the same records give
+the same bounds), `cost_ratio` (tokens per success B ÷ A, logic class; `null` if an arm has no success),
+`cost_ratio_usd`, `harm_rate` (share of logic tasks that A solves in the majority of its runs and B does not),
+`diff_b_d` and `se_b_d` (B − D over the variants), `diff_d_a` and `se_d_a` (D − A over the variants), `cost_ratio_b_d`
+(tokens per success B ÷ D, logic class; `null` if either arm has no success), `notes` (per D run: `changed_tasks`, the
+number of attempts that changed the notes file; `notes_bytes`, its size after the run; `active`, true if the file
+changed after at least one logic original of that run and never grew too large; `too_large`, true if an attempt was
+refused because of its size; `extra_files`, the names found next to the notes file, with a warning in `report.md`,
+because `--add-dir` could be a second memory channel), `notes_active` (every D run is active), `success` per
+verifiability class and arm, `variants`, `originals`, `cost_per_success`, `funnel` rates for B and C, and
+`memory_metrics` (`<arm>.hint_follow_up_rate`, `criterion_before_solving_share`, `duplicate_question_rate`,
 `hit_quality_<language>`; metrics without data are left out; definitions in `silly_questions.eval.memory_metrics`). A
 (task, arm, run) counts as solved when any attempt succeeded; tokens sum over attempts.
 
-**Decision rule**: **go** iff B − A over the 8 variants ≥ 20 pp, B − D over them ≥ 10 pp, cost ratio B/A ≤ 1.5, harm
-rate ≤ 5 % and `notes_active`; **no-go** iff B − A ≤ 0, or `notes_active` and B − D ≤ 0; otherwise **grey**. An inactive
-D is no fair comparison, so B − D then gives neither go nor no-go.
+**Decision rule**: **go** iff B − A over the 8 variants ≥ 20 pp, B − D over them ≥ 10 pp, `diff_low` and
+`diff_b_d_low` > 0 (with 8 variants only possible if at least 3 benefit), cost ratio B/A ≤ 1.5, harm rate ≤ 5 % and
+`notes_active`; **no-go** iff B − A ≤ 0, or `notes_active` and B − D ≤ 0; otherwise **grey**. An inactive D is no fair
+comparison, so B − D then gives neither go nor no-go.
 
 **Spot check of `human` and `none` tasks** (they have no checker and a documented limit: only logic tasks make hard
 claims). Their records have `success=None`; the workspaces are kept in `<arm>/run-<n>/workspaces/<task>` and the final
@@ -569,10 +638,11 @@ Order of the stage-1 checkpoint. The steps that spend quota need the user's expl
 4. **Probe, then run.** `make eval-probe CONFIRM=1` and show the extrapolated cost to the user. Only on approval:
    `make eval CONFIRM=1`.
 5. **Decide.** `python -m silly_questions.cli checkpoint <EVAL_OUT>/report.json` prints `decision: go|no-go|grey`
-   (reads `diff`, `cost_ratio`, `harm_rate`, `diff_b_d`, `notes_active`). A `cost_ratio` of `null` (an arm without
-   success) counts as infinite, so the result is grey at best; a missing key (e.g. a report without arm D), a
-   non-numeric value or a non-boolean `notes_active` is an error (exit code 2). Grey: double the runs (`EVAL_RUNS=6`)
-   and decide again; if `notes_active` is false, fix arm D and run the evaluation again.
+   (reads `diff`, `diff_low`, `cost_ratio`, `harm_rate`, `diff_b_d`, `diff_b_d_low`, `notes_active`). A `cost_ratio`
+   of `null` (an arm without success) counts as infinite, so the result is grey at best; a missing key (e.g. a report
+   without arm D), a non-numeric value or a non-boolean `notes_active` is an error (exit code 2). Grey: double the
+   runs (`EVAL_RUNS=6`) and decide again, but if only a lower bound fails because too few tasks benefit, add variant
+   pairs instead; if `notes_active` is false, fix arm D and run the evaluation again.
 
 ### End-to-end tests (`make e2e`)
 

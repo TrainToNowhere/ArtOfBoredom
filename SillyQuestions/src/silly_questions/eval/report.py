@@ -1,13 +1,14 @@
 """The checkpoint report: JSON (machine-readable) plus a Markdown rendering next to it.
 
-Top-level JSON keys: ``decision``, ``diff`` and ``se`` (B − A over the variant tasks), ``cost_ratio`` (tokens per
-success B ÷ A, logic class; ``null`` if an arm has no success), ``cost_ratio_usd`` (the same in USD), ``harm_rate``,
-``diff_b_d``/``se_b_d`` and ``diff_d_a``/``se_d_a`` (B − D and D − A over the variant tasks; D has one notes file as its
-only memory), ``cost_ratio_b_d`` (tokens per success B ÷ D, logic class; ``null`` as above), ``notes`` (per D run:
-``changed_tasks``, ``notes_bytes``, ``active``, ``too_large``, ``extra_files``), ``notes_active`` (every D run is
-active), ``success`` (per verifiability class and arm), ``originals`` and ``variants`` (logic success per arm),
-``cost_per_success`` (tokens and USD per arm), ``funnel`` (rate of each step for B and C), ``memory_metrics`` and the
-``rule``.
+Top-level JSON keys: ``decision``, ``diff`` and ``se`` (B − A over the variant tasks), ``diff_low`` and
+``diff_b_d_low`` (one-sided 95 % lower bounds of B − A and B − D, bootstrap over the variant tasks), ``cost_ratio``
+(tokens per success B ÷ A, logic class; ``null`` if an arm has no success), ``cost_ratio_usd`` (the same in USD),
+``harm_rate``, ``diff_b_d``/``se_b_d`` and ``diff_d_a``/``se_d_a`` (B − D and D − A over the variant tasks; D has one
+notes file as its only memory), ``cost_ratio_b_d`` (tokens per success B ÷ D, logic class; ``null`` as above),
+``notes`` (per D run: ``changed_tasks``, ``notes_bytes``, ``active``, ``too_large``, ``extra_files``),
+``notes_active`` (every D run is active), ``success`` (per verifiability class and arm), ``originals`` and
+``variants`` (logic success per arm), ``cost_per_success`` (tokens and USD per arm), ``funnel`` (rate of each step for
+B and C), ``memory_metrics`` and the ``rule``.
 
 Success counts (task, run) units. Only the logic class has a success rate; ``human`` and ``none`` tasks are counted
 as runs and as failed runs (``errors``) and need a manual spot check (README).
@@ -28,6 +29,7 @@ from silly_questions.eval.metrics import (
     arm_diff,
     cost_ratio,
     decide_checkpoint,
+    diff_lower_bound,
     harm_rate,
     notes_activity,
     solved_units,
@@ -41,9 +43,9 @@ from silly_questions.launcher import REPO
 TASKS_DIR = REPO / "eval" / "tasks"
 _ARMS = ("A", "B", "C", "D")
 RULE = (
-    f"go iff B − A over the variants ≥ {GO_DIFF:.0%}, B − D ≥ {GO_DIFF_NOTES:.0%}, cost ratio B/A ≤ "
-    f"{GO_COST_RATIO}, harm rate ≤ {GO_HARM_RATE:.0%} and every run of D was active; no-go iff B − A ≤ 0, or every "
-    "run of D was active and B − D ≤ 0; else grey"
+    f"go iff B − A over the variants ≥ {GO_DIFF:.0%}, B − D ≥ {GO_DIFF_NOTES:.0%}, the 95 % lower bounds of both > 0, "
+    f"cost ratio B/A ≤ {GO_COST_RATIO}, harm rate ≤ {GO_HARM_RATE:.0%} and every run of D was active; no-go iff "
+    "B − A ≤ 0, or every run of D was active and B − D ≤ 0; else grey"
 )
 
 
@@ -71,6 +73,8 @@ def write_report(
     if not by_arm["D"]:
         raise ValueError("records of arm D are missing")
     diff_b_d, se_b_d = arm_diff(records, variant_ids, "B", "D")
+    diff_low = diff_lower_bound(records, variant_ids, "B", "A")
+    diff_b_d_low = diff_lower_bound(records, variant_ids, "B", "D")
     diff_d_a, se_d_a = arm_diff(records, variant_ids, "D", "A")
     notes = notes_activity(records, original_ids)
     notes_active = all(run["active"] for run in notes.values())
@@ -79,15 +83,23 @@ def write_report(
     ratio_usd = _ratio(_usd_per_success(by_arm["B"]), _usd_per_success(by_arm["A"]))
     report: dict[str, Any] = {
         "decision": decide_checkpoint(
-            diff=diff, cost_ratio=ratio, harm_rate=harm, diff_b_d=diff_b_d, notes_active=notes_active
+            diff=diff,
+            diff_low=diff_low,
+            cost_ratio=ratio,
+            harm_rate=harm,
+            diff_b_d=diff_b_d,
+            diff_b_d_low=diff_b_d_low,
+            notes_active=notes_active,
         ),
         "diff": diff,
         "se": se,
+        "diff_low": diff_low,
         "cost_ratio": _finite(ratio),
         "cost_ratio_usd": ratio_usd,
         "harm_rate": harm,
         "diff_b_d": diff_b_d,
         "se_b_d": se_b_d,
+        "diff_b_d_low": diff_b_d_low,
         "diff_d_a": diff_d_a,
         "se_d_a": se_d_a,
         "cost_ratio_b_d": _finite(cost_ratio(by_arm["D"], by_arm["B"])),
@@ -153,11 +165,13 @@ def _markdown(report: Mapping[str, Any]) -> str:
         "",
         f"**Decision: {report['decision']}**",
         "",
-        f"- B − A over the variants: {report['diff']:+.1%} (standard error {report['se']:.1%})",
+        f"- B − A over the variants: {report['diff']:+.1%} (standard error {report['se']:.1%}, "
+        f"95 % lower bound {report['diff_low']:+.1%})",
         f"- Cost ratio B/A (tokens per success, logic): {report['cost_ratio']}",
         f"- Cost ratio B/A (USD per success, logic): {report['cost_ratio_usd']}",
         f"- Harm rate: {pct(report['harm_rate'])}",
-        f"- B − D over the variants: {report['diff_b_d']:+.1%} (standard error {report['se_b_d']:.1%})",
+        f"- B − D over the variants: {report['diff_b_d']:+.1%} (standard error {report['se_b_d']:.1%}, "
+        f"95 % lower bound {report['diff_b_d_low']:+.1%})",
         f"- D − A over the variants: {report['diff_d_a']:+.1%} (standard error {report['se_d_a']:.1%})",
         f"- Cost ratio B/D (tokens per success, logic): {report['cost_ratio_b_d']}",
         *(

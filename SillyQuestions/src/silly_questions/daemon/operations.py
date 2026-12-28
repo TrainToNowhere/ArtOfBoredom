@@ -21,12 +21,14 @@ import logging
 import sqlite3
 import uuid
 from collections import deque
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
-from typing import Any, get_args
+from typing import Any, cast, get_args
 
+from silly_questions.capture.evidence import Hit, find_evidence, page_end, render_evidence
 from silly_questions.capture.transcript import TranscriptCapturer
 from silly_questions.config import Settings
 from silly_questions.events.recorder import EventRecorder, format_timestamp
@@ -37,14 +39,35 @@ from silly_questions.retrieval.index import Indexer
 from silly_questions.retrieval.models import Embedder, Reranker
 from silly_questions.retrieval.ranking import DEFAULT_WEIGHTS, Scored, rank
 from silly_questions.store.db import transaction
-from silly_questions.store.types import RunKind, Verification
-from silly_questions.write.service import DecompositionNode, WriteContext, WriteRejected, WriteService
+from silly_questions.store.text import excerpt
+from silly_questions.store.types import RawKind, RunKind, Verification
+from silly_questions.write.report import (
+    Report,
+    ReportAlias,
+    ReportAnswer,
+    ReportCase,
+    ReportCaseQuestion,
+    ReportHypothesis,
+    ReportQuestion,
+    ReportResult,
+    ReportSource,
+    record_report,
+)
+from silly_questions.write.service import (
+    WriteContext,
+    WriteIdentity,
+    WriteRejected,
+    WriteService,
+)
 
 MEMORY_TOOL_PREFIX = "mcp__silly_questions__"
 MEMORY_AGENT = "memory"
 RECENT_PRE_REPORT_S = 10.0
 MAX_REPORTS = 1000
 MAX_SESSIONS = 1000
+SEARCH_EXCERPT_CHARS = 200  # per title and text of a search result; get returns the full entry
+MAX_EVIDENCE_CHARS = 20_000  # per call; Claude Code rejects tool results above about 50 KB
+MAX_EVIDENCE_TEXTS = 6  # searched in one call; each may show one entry of about 3000 characters
 # Stop-hook reminder after substantial work (user decision D19). Starting values, to be checked in the evaluation probe.
 REMINDER_TOOL_CALLS = 5
 REMINDER_FAILED_RESULTS = 1
@@ -98,6 +121,13 @@ def _positive(value: Any) -> int:
     return number
 
 
+def _not_negative(value: Any) -> int:
+    number = _int(value)
+    if number < 0:
+        raise ValueError("expected a non-negative integer")
+    return number
+
+
 def _number(value: Any) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise TypeError("expected a number")
@@ -127,11 +157,6 @@ def _list_of(validator: Validator) -> Validator:
     return check
 
 
-def _node(value: Any) -> DecompositionNode:
-    fields = _check(_obj(value), {"question_id": _str, "position": _int}, {"parent_question_id": _str})
-    return DecompositionNode(fields["question_id"], fields["parent_question_id"], fields["position"])
-
-
 def _check(
     args: Mapping[str, Any], required: Mapping[str, Validator], optional: Mapping[str, Validator] | None = None
 ) -> dict[str, Any]:
@@ -154,59 +179,157 @@ def _check(
     return result
 
 
+def _check_ctx(
+    ctx: Mapping[str, Any] | None, required: Mapping[str, Validator], optional: Mapping[str, Validator]
+) -> dict[str, Any]:
+    """Validate a write's ``ctx``: the identity fields plus the given ones."""
+    if ctx is None:
+        raise InvalidRequest("ctx is required")
+    unknown = set(ctx) - _CTX_KEYS
+    if unknown:
+        raise InvalidRequest(f"unknown ctx keys: {sorted(unknown)}")
+    return _check(
+        {k: v for k, v in ctx.items() if k != "run_kind"},  # a client cannot choose the run kind
+        {"actor": _str, **required},
+        {"session_id": _str, "agent_type": _str, "tool_use_id": _str, **optional},
+    )
+
+
 _STR_LIST = _list_of(_str)
 
-# op -> (required arguments, optional arguments); argument names are the WriteService keywords.
-_WRITE_SPECS: dict[str, tuple[dict[str, Validator], dict[str, Validator]]] = {
-    "create_source": ({"kind": _str, "location": _str, "trust": _str}, {}),
-    "create_question": (
-        {
-            "template": _str,
-            "params_schema": _obj,
-            "categories": _STR_LIST,
-            "volatile": _bool,
-            "why_no_existing": _str,
-        },
+
+def _search_texts(value: Any) -> list[str]:
+    texts: list[str] = _STR_LIST(value)
+    if not 1 <= len(texts) <= MAX_EVIDENCE_TEXTS or not all(text.strip() for text in texts):
+        raise ValueError("expected a few texts that are not blank")
+    return texts
+
+
+# Single writes: op -> arguments, all required; the names are the WriteService keywords. Everything a finished task
+# leaves behind is written with record_report instead.
+_WRITE_SPECS: dict[str, dict[str, Validator]] = {
+    "create_question": {
+        "template": _str,
+        "params_schema": _obj,
+        "categories": _STR_LIST,
+        "volatile": _bool,
+        "why_no_existing": _str,
+    },
+    "map_alias": {"phrasing": _str, "question_id": _str, "mapped_by": _str, "confidence": _number},
+    "propose_term": {"source_term": _str, "target_term": _str, "definition": _str, "context": _str},
+}
+
+
+def _one_of(allowed: frozenset[str]) -> Validator:
+    def check(value: Any) -> str:
+        if _str(value) not in allowed:
+            raise ValueError("expected one of the allowed values")
+        return str(value)
+
+    return check
+
+
+# section of record_report -> (entry class, required fields, optional fields); field names are those of the class.
+_REPORT_SECTIONS: dict[str, tuple[Callable[..., Any], dict[str, Validator], dict[str, Validator]]] = {
+    "questions": (
+        ReportQuestion,
+        {"ref": _str, **_WRITE_SPECS["create_question"], "justification": _str},
         {},
     ),
-    "map_alias": ({"phrasing": _str, "question_id": _str, "mapped_by": _str, "confidence": _number}, {}),
-    "record_answer": (
+    "aliases": (
+        ReportAlias,
+        {"phrasing": _str, "question": _str, "confidence": _number, "justification": _str},
+        {},
+    ),
+    "sources": (
+        ReportSource,
+        {"ref": _str, "kind": _str, "location": _str, "trust": _str, "justification": _str},
+        {},
+    ),
+    "answers": (
+        ReportAnswer,
         {
-            "question_id": _str,
+            "question": _str,
+            "source": _str,
             "context_values": _obj,
             "content": _str,
             "verification": _str,
-            "source_id": _str,
+            "raw_capture_ids": _STR_LIST,
+            "justification": _str,
         },
         {"valid_from": _datetime, "valid_to": _datetime, "supersedes": _str},
     ),
-    "record_case": (
+    "hypotheses": (
+        ReportHypothesis,
         {
-            "task": _str,
-            "language": _str,
-            "decomposition": _list_of(_node),
-            "success_criterion": _optional(_str),
-            "criterion_set_at": _optional(_datetime),
-            "verifiability": _str,
-            "outcome": _str,
-            "verification": _str,
-            "raw_capture_ids": _STR_LIST,
-            "categories": _STR_LIST,
-        },
-        {"follows": _str},
-    ),
-    "record_hypothesis": (
-        {
-            "case_id": _str,
             "statement": _str,
             "context_values": _obj,
             "outcome": _str,
-            "suspected_cause": _optional(_str),
+            "raw_capture_ids": _STR_LIST,
+            "justification": _str,
         },
-        {"question_id": _str},
+        {"suspected_cause": _str, "question": _str},
     ),
-    "propose_term": ({"source_term": _str, "target_term": _str, "definition": _str, "context": _str}, {}),
+    "feedback": (
+        dict,
+        {"item_id": _str, "helped": _one_of(_HELPED), "verification": _one_of(_VERIFICATIONS)},
+        {},
+    ),
 }
+
+
+def _entry(
+    place: str, value: Any, spec: tuple[Callable[..., Any], Mapping[str, Validator], Mapping[str, Validator]]
+) -> Any:
+    """One checked entry of a report; the error names its place."""
+    build, required, optional = spec
+    if not isinstance(value, dict):
+        raise InvalidRequest(f"{place}: expected an object")
+    try:
+        return build(**_check(value, required, optional))
+    except InvalidRequest as exc:
+        raise InvalidRequest(f"{place}: {exc}") from exc
+
+
+def _entries(place: str, value: Any, spec: Any) -> list[Any]:
+    if not isinstance(value, list):
+        raise InvalidRequest(f"{place}: expected a list")
+    return [_entry(f"{place}[{i}]", item, spec) for i, item in enumerate(value)]
+
+
+def _case_questions(value: Any) -> list[Any]:
+    return _entries("questions", value, (ReportCaseQuestion, {"question": _str}, {"parent": _str}))
+
+
+_REPORT_CASE = (
+    ReportCase,
+    {
+        "task": _str,
+        "language": _str,
+        "questions": _case_questions,
+        "success_criterion": _optional(_str),
+        "criterion_set_at": _optional(_datetime),
+        "verifiability": _str,
+        "outcome": _str,
+        "verification": _str,
+        "raw_capture_ids": _STR_LIST,
+        "categories": _STR_LIST,
+        "justification": _str,
+    },
+    {"follows": _str},
+)
+
+
+def _parse_report(args: Mapping[str, Any]) -> tuple[Report, list[dict[str, Any]]]:
+    """The entries to write and the usage feedback, which is recorded after them."""
+    unknown = set(args) - {"case", *_REPORT_SECTIONS}
+    if unknown:
+        raise InvalidRequest(f"unknown arguments: {sorted(unknown)}")
+    if "case" not in args:
+        raise InvalidRequest("missing argument: case")
+    sections = {name: _entries(name, args.get(name, []), spec) for name, spec in _REPORT_SECTIONS.items()}
+    feedback = sections.pop("feedback")
+    return Report(case=_entry("case", args["case"], _REPORT_CASE), **sections), feedback
 
 
 def _is_transcript_path(path: Path) -> bool:
@@ -258,6 +381,72 @@ class _RunStats:
 
     def item_stats(self, item_id: str) -> ItemStats:
         return self._statistics.item_stats(item_id, run_kind=self._run_kind)
+
+
+@dataclass(frozen=True)
+class _Capture:
+    id: str
+    language: str
+    kind: RawKind
+    content: str
+
+
+def _evidence_page(captures: Sequence[_Capture], start: int, max_chars: int) -> dict[str, Any]:
+    """One page of the rendered captures in a row.
+
+    ``start`` and ``total_chars`` count over all of them; ``next_offset`` continues the reading and is ``None`` at the
+    end. A page ends after a whole entry, unless one entry is longer than the page.
+    """
+    rendered = [render_evidence(capture.kind, capture.content) for capture in captures]
+    text = "".join(rendered)
+    end = page_end(text, start, max_chars)
+    excerpts: list[dict[str, Any]] = []
+    position = 0  # of the capture within ``text``
+    for capture, content in zip(captures, rendered, strict=True):
+        shown = content[max(start - position, 0) : max(end - position, 0)]
+        position += len(content)
+        if shown:
+            excerpts.append({"id": capture.id, "language": capture.language, "content": shown})
+    return {"excerpts": excerpts, "total_chars": len(text), "next_offset": end if end < len(text) else None}
+
+
+def _evidence_matches(captures: Sequence[_Capture], texts: Sequence[str], max_chars: int) -> dict[str, Any]:
+    """For each text the number of entries with it and the best of them; every text gets the same share of the page."""
+    hits: list[list[tuple[_Capture, Hit]]] = [[] for _ in texts]
+    for capture in captures:
+        for found, new in zip(hits, find_evidence(capture.kind, capture.content, texts), strict=True):
+            found += [(capture, hit) for hit in new]
+    share = max(max_chars // len(texts), 1)
+    return {
+        "matches": [
+            {"contains": text, "hits": len(found), "excerpts": _best_hits(found, share)}
+            for text, found in zip(texts, hits, strict=True)
+        ]
+    }
+
+
+def _best_hits(hits: Sequence[tuple[_Capture, Hit]], max_chars: int) -> list[dict[str, Any]]:
+    """The strongest and then newest hits that fit in their original order.
+
+    The best one is always shown in full: cutting it could hide that a check failed.
+    """
+    chosen: list[int] = []
+    free = max_chars
+    for index in sorted(range(len(hits)), key=lambda i: (hits[i][1].strength, i), reverse=True):
+        size = len(hits[index][1].content)
+        if chosen and size > free:
+            break
+        chosen.append(index)
+        free -= size
+    return [
+        {
+            "id": capture.id,
+            "language": capture.language,
+            "offset": hit.offset,
+            "content": hit.content,
+        }
+        for capture, hit in (hits[index] for index in sorted(chosen))
+    ]
 
 
 def _remember(store: dict[str, Any], key: str, value: Any) -> None:
@@ -321,6 +510,8 @@ class MemoryOperations:
         """Run one operation."""
         if op in _WRITE_SPECS:
             return self._write_op(op, args, ctx)
+        if op == "record_report":
+            return self.op_record_report(args, ctx)
         if op == "session_evidence":
             return self.op_session_evidence(args, ctx)
         method = getattr(self, f"op_{op}", None)
@@ -378,6 +569,8 @@ class MemoryOperations:
     def op_session_evidence(self, args: Mapping[str, Any], ctx: Mapping[str, Any] | None) -> dict[str, Any]:
         """Capture the session's transcript up to now and list its transcript captures (ids and total length only).
 
+        ``chars`` is the length as ``get_raw_evidence`` renders it, not the stored length.
+
         The session is the one of the ``pre`` report of this tool call (``ctx.tool_use_id``), else ``args.session_id``.
         """
         p = _check(args, {}, {"session_id": _str})
@@ -395,28 +588,12 @@ class MemoryOperations:
             raise InvalidRequest("unknown session or no transcript path")
         self._add_work(session_id, self._capturer.capture(session_id, Path(row[0]), None).work)
         captures = self._conn.execute(
-            "select id, length(content) from raw_capture where session_id = ? and kind = 'transcript' "
+            "select id, content from raw_capture where session_id = ? and kind = 'transcript' "
             "order by byte_start, captured_at, id",
             (session_id,),
         ).fetchall()
-        return {"session_id": session_id, "capture_ids": [r[0] for r in captures], "chars": sum(r[1] for r in captures)}
-
-    def op_record_usage_feedback(self, args: Mapping[str, Any]) -> dict[str, Any]:
-        p = _check(args, {"item_id": _str, "helped": _str, "verification": _str}, {"session_id": _str})
-        if p["helped"] not in _HELPED or p["verification"] not in _VERIFICATIONS:
-            raise InvalidRequest("invalid argument: helped or verification")
-        if self._conn.execute("select 1 from memory_item where id = ?", (p["item_id"],)).fetchone() is None:
-            raise InvalidRequest("unknown item")
-        with transaction(self._conn):
-            self._events.record(
-                "feedback",
-                session_id=p["session_id"],
-                item_id=p["item_id"],
-                payload={"helped": p["helped"], "verification": p["verification"]},
-            )
-            if p["helped"] == "yes":
-                self._events.record("used", session_id=p["session_id"], item_id=p["item_id"])
-        return {}
+        chars = sum(len(render_evidence("transcript", content)) for _, content in captures)
+        return {"session_id": session_id, "capture_ids": [r[0] for r in captures], "chars": chars}
 
     # ---- hint and search -----------------------------------------------------------------------
 
@@ -522,15 +699,14 @@ class MemoryOperations:
 
     @staticmethod
     def _search_item(item: Scored) -> dict[str, Any]:
+        """Enough to choose what to ``get``; the ranking itself saw the full texts, the events keep its signals."""
         c = item.candidate
         return {
             "id": _item_id(c),
             "kind": c.kind,
             "question_id": c.question_id,
-            "title": c.title,
-            "text": c.text,
-            "score": item.score,
-            "signals": dict(item.signals),
+            "title": excerpt(c.title, SEARCH_EXCERPT_CHARS),
+            "text": excerpt(c.text, SEARCH_EXCERPT_CHARS),
             "verification": c.verification,
             "trust": c.trust,
         }
@@ -647,25 +823,38 @@ class MemoryOperations:
         }
 
     def op_get_raw_evidence(self, args: Mapping[str, Any]) -> dict[str, Any]:
-        p = _check(args, {"max_chars": _int}, {"capture_ids": _STR_LIST, "case_id": _str})
+        """Compact excerpts of raw captures (see ``capture.evidence``), at most ``MAX_EVIDENCE_CHARS`` per call: a page
+        of the captures, or with ``contains`` the entries that hold the given texts."""
+        p = _check(
+            args,
+            {"max_chars": _positive},
+            {"capture_ids": _STR_LIST, "case_id": _str, "offset": _not_negative, "contains": _search_texts},
+        )
         if p["capture_ids"] is None and p["case_id"] is None:
             raise InvalidRequest("capture_ids or case_id is required")
-        ids: list[str] = list(p["capture_ids"] or [])
-        if p["case_id"] is not None:
-            rows = self._conn.execute("select capture_id from case_raw where case_id = ?", (p["case_id"],)).fetchall()
-            ids.extend(r[0] for r in rows)
-        remaining = max(p["max_chars"], 0)
-        excerpts: list[dict[str, Any]] = []
-        for capture_id in dict.fromkeys(ids):
-            if remaining <= 0:
-                break
-            row = self._conn.execute("select language, content from raw_capture where id = ?", (capture_id,)).fetchone()
-            if row is None:
-                continue
-            content = row[1][:remaining]
-            remaining -= len(content)
-            excerpts.append({"id": capture_id, "language": row[0], "content": content})
-        return {"excerpts": excerpts}
+        if p["contains"] is not None and p["offset"] is not None:
+            raise InvalidRequest("offset cannot be combined with contains")
+        captures = self._raw_captures(p["capture_ids"] or [], p["case_id"])
+        max_chars = min(p["max_chars"], MAX_EVIDENCE_CHARS)
+        if p["contains"] is not None:
+            return _evidence_matches(captures, p["contains"], max_chars)
+        return _evidence_page(captures, p["offset"] or 0, max_chars)
+
+    def _raw_captures(self, capture_ids: Sequence[str], case_id: str | None) -> list[_Capture]:
+        """The named captures, then those of the case from old to new, each once; unknown ids are left out."""
+        rows = self._conn.execute(
+            "select c.id from case_raw r join raw_capture c on c.id = r.capture_id "
+            "where r.case_id = ? order by c.rowid",
+            (case_id,),
+        ).fetchall()
+        captures = []
+        for capture_id in dict.fromkeys([*capture_ids, *(row[0] for row in rows)]):
+            row = self._conn.execute(
+                "select id, language, kind, content from raw_capture where id = ?", (capture_id,)
+            ).fetchone()
+            if row is not None:
+                captures.append(_Capture(*row))
+        return captures
 
     # ---- tool-call reports and the report reminder ---------------------------------------------
 
@@ -692,7 +881,7 @@ class MemoryOperations:
         - **Memory rule:** the reasoner consulted the memory subagent and no case was recorded after that. A
           consultation is the ``pre`` report of an ``Agent(subagent_type=memory)`` call; it is covered by any case
           recorded after it started (during the call, by a backgrounded subagent, or in a later report consultation).
-          The memory subagent's own tool calls never count, so its follow-up writes after ``record_case`` and the
+          The memory subagent's own tool calls never count, so its follow-up writes after ``record_report`` and the
           ``post`` report of the covered call cannot ask for a second report.
         - **Work rule (D19):** at least ``REMINDER_TOOL_CALLS`` tool calls or ``REMINDER_FAILED_RESULTS`` failed tool
           results were captured since the last case or reminder.
@@ -741,22 +930,82 @@ class MemoryOperations:
     # ---- writes --------------------------------------------------------------------------------
 
     def _write_op(self, op: str, args: Mapping[str, Any], ctx: Mapping[str, Any] | None) -> Any:
-        required, optional = _WRITE_SPECS[op]
-        params = _check(args, required, optional)
+        params = _check(args, _WRITE_SPECS[op])
         context = self._context(op, ctx)
         self._authorize(op, context.actor, (ctx or {}).get("tool_use_id"))
-        result = getattr(self._write, op)(context, **params)
-        target_id: str = result.id if op == "record_answer" else result
+        target_id: str = getattr(self._write, op)(context, **params)
+        failed = self._run_post_write_steps(op, context, params, target_id)
+        return {"id": target_id, "warning": f"post_write_failed: {', '.join(failed)}"} if failed else target_id
+
+    def op_record_report(self, args: Mapping[str, Any], ctx: Mapping[str, Any] | None) -> dict[str, Any]:
+        """Write a whole report in one transaction, then index it and record its usage feedback.
+
+        The feedback consists of events only, so a mistyped item id gives a warning instead of discarding the report.
+        """
+        report, feedback = _parse_report(args)
+        identity = self._identity("record_report", _check_ctx(ctx, {}, {}))
+        self._authorize("record_report", identity.actor, (ctx or {}).get("tool_use_id"))
+        result = record_report(self._write, identity, report)
+        context = identity.context(f"case:{result.case}", report.case.justification)
+        failed = self._after_report(context, report, result)
+        self._case_recorded(context.session_id)
+        failed += self._report_feedback(context, feedback)
+        warning = {"warning": f"post_write_failed: {', '.join(failed)}"} if failed else {}
+        return {**asdict(result), **warning}
+
+    def _after_report(self, context: WriteContext, report: Report, result: ReportResult) -> list[str]:
+        """Run the post-write steps of every entry; the failed ones as ``<place> <step>``."""
+        entries: list[tuple[str, str, Mapping[str, Any], str]] = [
+            *((f"questions[{i}]", "create_question", {}, id_) for i, id_ in enumerate(result.questions.values())),
+            *((f"aliases[{i}]", "map_alias", {}, id_) for i, id_ in enumerate(result.aliases)),
+            ("case", "record_case", {}, result.case),
+            *(
+                (f"answers[{i}]", "record_answer", {"verification": answer.verification}, written.id)
+                for i, (answer, written) in enumerate(zip(report.answers, result.answers, strict=True))
+            ),
+        ]
+        return [
+            f"{place} {step}"
+            for place, op, params, target_id in entries
+            for step in self._run_post_write_steps(op, context, params, target_id)
+        ]
+
+    def _report_feedback(self, context: WriteContext, feedback: Sequence[Mapping[str, Any]]) -> list[str]:
+        """Record the feedback of a report; the entries that failed."""
+        failed = []
+        for i, entry in enumerate(feedback):
+            step = partial(self._record_feedback, context.session_id, entry)
+            if not self._post_write("record_usage_feedback", context, entry["item_id"], "feedback", step):
+                failed.append(f"feedback[{i}] {entry['item_id']}")
+        return failed
+
+    def _record_feedback(self, session_id: str | None, feedback: Mapping[str, Any]) -> None:
+        item_id, helped = feedback["item_id"], feedback["helped"]
+        if self._conn.execute("select 1 from memory_item where id = ?", (item_id,)).fetchone() is None:
+            raise LookupError("unknown item")
+        with transaction(self._conn):
+            self._events.record(
+                "feedback",
+                session_id=session_id,
+                item_id=item_id,
+                payload={"helped": helped, "verification": feedback["verification"]},
+            )
+            if helped == "yes":
+                self._events.record("used", session_id=session_id, item_id=item_id)
+
+    def _case_recorded(self, session_id: str | None) -> None:
+        """The Stop hook needs no reminder for anything before this case."""
+        session = cast(str, session_id)  # an authorized write always has the session of its hook report
+        self._seq += 1
+        _remember(self._last_case, session, self._seq)
+        self._work.pop(session, None)
+
+    def _run_post_write_steps(
+        self, op: str, context: WriteContext, params: Mapping[str, Any], target_id: str
+    ) -> list[str]:
+        """Run the steps of one committed write and return the names of the failed ones."""
         steps = self._post_write_steps(op, context, params, target_id)
-        failed = [name for name, step in steps if not self._post_write(op, context, target_id, name, step)]
-        if op == "record_case" and context.session_id is not None:
-            self._seq += 1
-            _remember(self._last_case, context.session_id, self._seq)
-            self._work.pop(context.session_id, None)
-        fields = {"id": result.id, "store": result.store} if op == "record_answer" else {"id": result}
-        if failed:
-            return {**fields, "warning": f"post_write_failed: {', '.join(failed)}"}
-        return fields if op == "record_answer" else result
+        return [name for name, step in steps if not self._post_write(op, context, target_id, name, step)]
 
     def _post_write_steps(
         self, op: str, context: WriteContext, params: Mapping[str, Any], target_id: str
@@ -785,18 +1034,22 @@ class MemoryOperations:
 
         The write stands, so a failure (e.g. the GPU running out of memory while embedding) must not become an
         ``internal`` error: the caller would retry and duplicate the write. It is logged (op, step, exception class)
-        and recorded as a ``post_write_failed`` event (ids and exception class, never content).
+        and recorded as a ``post_write_failed`` event (ids and exception class, never content), unless the database
+        refuses that event too.
         """
         try:
             step()
         except Exception as exc:
             log.warning("op=%s status=post_write_failed step=%s error=%s", op, name, type(exc).__name__)
-            self._events.record(
-                "post_write_failed",
-                session_id=context.session_id,
-                reason=name,
-                payload={"op": op, "target_id": target_id, "error": type(exc).__name__},
-            )
+            try:
+                self._events.record(
+                    "post_write_failed",
+                    session_id=context.session_id,
+                    reason=name,
+                    payload={"op": op, "target_id": target_id, "error": type(exc).__name__},
+                )
+            except sqlite3.Error as event_exc:
+                log.warning("op=%s status=event_failed step=%s error=%s", op, name, type(event_exc).__name__)
             return False
         return True
 
@@ -818,29 +1071,16 @@ class MemoryOperations:
             self._capturer.capture(row[0], Path(row[1]), None)
 
     def _context(self, op: str, ctx: Mapping[str, Any] | None) -> WriteContext:
-        if ctx is None:
-            raise InvalidRequest("ctx is required")
-        unknown = set(ctx) - _CTX_KEYS
-        if unknown:
-            raise InvalidRequest(f"unknown ctx keys: {sorted(unknown)}")
-        c = _check(
-            {k: v for k, v in ctx.items() if k != "run_kind"},  # a client cannot choose the run kind
-            {"actor": _str, "occasion": _str, "justification": _str},
-            {"evidence": _STR_LIST, "session_id": _str, "agent_type": _str, "tool_use_id": _str},
-        )
-        session_id, agent_type = c["session_id"], c["agent_type"]
-        report = self._find_report(op, c["tool_use_id"]) if c["tool_use_id"] or session_id is None else None
+        c = _check_ctx(ctx, {"occasion": _str, "justification": _str}, {"evidence": _STR_LIST})
+        return self._identity(op, c).context(c["occasion"], c["justification"], tuple(c["evidence"] or ()))
+
+    def _identity(self, op: str, ctx: Mapping[str, Any]) -> WriteIdentity:
+        """Who writes; session and agent come from the hook's report of this tool call if there is one."""
+        session_id, agent_type = ctx["session_id"], ctx["agent_type"]
+        report = self._find_report(op, ctx["tool_use_id"]) if ctx["tool_use_id"] or session_id is None else None
         if report is not None:
             session_id, agent_type = report.session_id, report.agent_type
-        return WriteContext(
-            actor=c["actor"],
-            session_id=session_id,
-            agent_type=agent_type,
-            occasion=c["occasion"],
-            justification=c["justification"],
-            evidence=tuple(c["evidence"] or ()),
-            run_kind=self._run_kind,
-        )
+        return WriteIdentity(actor=ctx["actor"], session_id=session_id, agent_type=agent_type, run_kind=self._run_kind)
 
     def _authorize(self, op: str, actor: str, tool_use_id: str | None) -> None:
         """Accept a write only with the hook's ``pre`` report of this tool call from the actor's agent (module doc).

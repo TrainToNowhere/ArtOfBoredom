@@ -215,6 +215,20 @@ def test_a_too_long_socket_path_is_refused_before_a_daemon_starts(tmp_path: Path
     assert no_daemon_threads()
 
 
+def test_a_socket_path_of_107_bytes_still_starts_the_daemon(tmp_path: Path, snap: Path) -> None:
+    suffix = "/B/run-1/data/daemon.sock"
+    padding = 107 - len(str(tmp_path)) - 1 - len(suffix)  # sun_path holds 108 bytes: 107 plus the closing NUL
+    assert padding > 0
+    out_dir = tmp_path / ("d" * padding)
+    bin_dir = tmp_path / "bin"
+    run_arm(
+        "B", [logic_task()], runs=1, snapshot_dir=snap, out_dir=out_dir,
+        claude_bin=fake_claude.install(bin_dir, {"payload": payload(), "health": True}), models=fakes, env=ENV,
+    )  # fmt: skip
+    [call] = fake_claude.calls(bin_dir)
+    assert len(call["sq_data_dir"] + "/daemon.sock") == 107 and call["health"]["ok"] is True
+
+
 def test_real_models_are_loaded_lazily_once_per_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
     loaded: list[str] = []
     stub = types.ModuleType("silly_questions.retrieval.models_st")
@@ -397,6 +411,25 @@ def test_run_files_written_before_arm_d_stay_readable(tmp_path: Path) -> None:
         del item["notes_changed"], item["notes_bytes"], item["data_extra"]  # a run.json written before arm D existed
     run_json.write_text(json.dumps(data))
     assert read_run(run_json.parent)[1][0].notes_changed is None
+
+
+@pytest.mark.parametrize("arm", ["B", "C"])
+def test_memory_arms_reach_their_daemon_for_a_relative_output_directory(
+    tmp_path: Path, snap: Path, monkeypatch: pytest.MonkeyPatch, arm: str
+) -> None:
+    bin_dir = tmp_path / "bin"
+    claude_bin = fake_claude.install(bin_dir, {"payload": payload(), "health": True})
+    eval_root = Path("eval").resolve()
+    monkeypatch.chdir(tmp_path)
+    run_arm(
+        arm, [logic_task()], runs=1, snapshot_dir=snap, out_dir=Path("o"), claude_bin=claude_bin,  # type: ignore[arg-type]
+        models=fakes, env=ENV, eval_root=eval_root,
+    )  # fmt: skip
+    [call] = fake_claude.calls(bin_dir)  # hooks and the MCP server run in the task workspace, not in the cwd
+    data_dir = tmp_path / "o" / arm / "run-1" / "data"
+    assert call["sq_data_dir"] == str(data_dir) and call["health"]["ok"] is True
+    agents = json.loads(argv_value(call, "--agents"))
+    assert agents["memory"]["mcpServers"][0]["silly_questions"]["env"]["SQ_DATA_DIR"] == str(data_dir)
 
 
 def test_arm_d_names_its_notes_file_absolutely_for_a_relative_output_directory(

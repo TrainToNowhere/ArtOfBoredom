@@ -16,10 +16,10 @@ from silly_questions.daemon.client import DaemonClient
 from silly_questions.daemon.server import DaemonHandle, start_daemon
 from silly_questions.hooks import common
 from silly_questions.retrieval.fakes import FakeEmbedder, FakeReranker
-from tests.helpers import HookedClient
+from tests.helpers import HookedClient, write_answer
 
 CTX = {"actor": "memory", "occasion": "case:c0", "justification": "hook test", "evidence": []}
-MEMORY_TOOL = "mcp__silly_questions__create_source"
+MEMORY_TOOL = "mcp__silly_questions__propose_term"
 
 
 @pytest.fixture
@@ -60,7 +60,6 @@ def query(env: dict[str, str], sql: str) -> list[Any]:
 def test_prompt_hook_injects_bounded_hint(env: tuple[dict[str, str], DaemonHandle], tmp_path: Path) -> None:
     e, h = env
     c = HookedClient(h.socket_path)
-    src = c.call("create_source", {"kind": "own_execution", "location": "session:s0", "trust": "high"}, CTX)
     q = c.call(
         "create_question",
         {
@@ -75,17 +74,7 @@ def test_prompt_hook_injects_bounded_hint(env: tuple[dict[str, str], DaemonHandl
     c.call(
         "map_alias", {"phrasing": "billing api login", "question_id": q, "mapped_by": "memory", "confidence": 0.9}, CTX
     )
-    c.call(
-        "record_answer",
-        {
-            "question_id": q,
-            "context_values": {},
-            "content": "Use OAuth for the billing api login.",
-            "verification": "self",
-            "source_id": src,
-        },
-        {**CTX, "evidence": [src]},
-    )
+    write_answer(load_settings(e).data_dir, q, "Use OAuth for the billing api login.")
     p = run("user_prompt_submit", base(tmp_path, hook_event_name="UserPromptSubmit", prompt="billing api login"), e)
     out = json.loads(p.stdout)["hookSpecificOutput"]
     assert p.returncode == 0 and out["hookEventName"] == "UserPromptSubmit"
@@ -199,8 +188,8 @@ def test_pre_report_for_memory_tool_joins_the_write_to_the_session(
     p = run("pre_tool_use", payload, e)
     assert (p.returncode, p.stdout) == (0, "")
     DaemonClient(h.socket_path, 2.0).call(
-        "create_source",
-        {"kind": "own_execution", "location": "session:s", "trust": "high"},
+        "propose_term",
+        {"source_term": "PW", "target_term": "password", "definition": "d", "context": "auth"},
         {**CTX, "tool_use_id": "toolu_1"},
     )
     assert query(e, "select session_id, agent_type from protocol") == [("s", "memory")]

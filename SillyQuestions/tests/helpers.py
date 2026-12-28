@@ -2,7 +2,9 @@
 
 import sqlite3
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +12,10 @@ import sqlite_vec  # type: ignore[import-untyped]
 
 import silly_questions.store
 from silly_questions.daemon.client import DaemonClient
+from silly_questions.daemon.operations import new_id
+from silly_questions.store.db import open_store
+from silly_questions.store.types import Trust, Verification
+from silly_questions.write.service import RecordResult, WriteContext, WriteService
 
 NOW = "2026-01-01T00:00:00Z"
 HOOKED_ACTORS = frozenset({"memory", "curator"})
@@ -40,6 +46,35 @@ class HookedClient(DaemonClient):
             super().call("report_tool_call", report)
             ctx = {**ctx, "tool_use_id": tool_use_id}
         return super().call(op, args, ctx)
+
+
+def write_answer(
+    data_dir: Path,
+    question_id: str,
+    content: str,
+    *,
+    verification: Verification = "self",
+    trust: Trust = "high",
+    evidence: Sequence[str] = (),
+) -> tuple[str, RecordResult]:
+    """Write a source and an answer directly into the store of a daemon, without the case a report would add."""
+    conn = open_store(data_dir / "memory.db", data_dir / "quarantine.db", vector_dim=8)
+    try:
+        service = WriteService(conn, clock=lambda: datetime.now(UTC), new_id=new_id)
+        ctx = WriteContext("memory", "seed", "memory", "session:current", "test data")
+        source = service.create_source(ctx, kind="own_execution", location="run 1", trust=trust)
+        answer = service.record_answer(
+            replace(ctx, evidence=(source, *evidence)),
+            question_id=question_id,
+            context_values={},
+            content=content,
+            verification=verification,
+            source_id=source,
+            valid_from=datetime(2026, 1, 1, tzinfo=UTC),
+        )
+        return source, answer
+    finally:
+        conn.close()
 
 
 def seed_basic(conn: sqlite3.Connection) -> dict[str, str]:

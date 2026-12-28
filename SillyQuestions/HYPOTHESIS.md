@@ -1,6 +1,13 @@
 # Working Hypothesis
 
-Status: **untested** (stage 1 builds the measurement). Last updated: 2026-12-23.
+Status: **untested** (stage 1 builds the measurement). Last updated: 2026-12-28.
+
+## Underlying insight
+
+The whole system is based on one insight: **loose knowledge without a concrete link to its application and benefit
+is nothing but empty ballast, and does not help in a solution-oriented process.**
+The hypothesis below follows from it: knowledge is stored under the question it answers and retrieved when a task raises
+that question. The insight itself is a premise and is not tested separately.
 
 ## Main hypothesis
 
@@ -24,10 +31,14 @@ similar questions when a similar task comes up — instead of starting from scra
 ## Decision rule
 
 - **Go** (continue with stage 2: curator, lessons, ranking calibration from statistics): B − A ≥ 20 pp on the variants
-  **and** B − D ≥ 10 pp on the variants **and** cost ratio ≤ 1.5 **and** harm rate ≤ 5 % **and** D active.
+  **and** B − D ≥ 10 pp on the variants **and** the 95 % lower bounds of both > 0 **and** cost ratio ≤ 1.5 **and**
+  harm rate ≤ 5 % **and** D active.
 - **No-go** (hypothesis refuted or not worth it): B − A ≤ 0 on the variants, or D active and B − D ≤ 0 on the variants,
   or H1 fails in real use.
 - **Grey:** anything else → double the evaluation runs.
+- **Lower bound:** one-sided 95 % bound of a paired bootstrap over the variant tasks. With 8 tasks it is above zero only
+  if at least 3 tasks benefit. If only a bound fails because too few tasks benefit, more runs do not help; more variant
+  pairs do.
 - **D active:** in every run of arm D the notes file changed after at least one logic original and its notes file never
   grew too large. An inactive D is no fair comparison, so B − D then gives neither go nor no-go; fix arm D and run the
   evaluation again.
@@ -65,7 +76,10 @@ without the fact (at most 1 of 3 runs solved) and succeed when the fact is given
   that part.
 - The funnel detects "stored" by marker words in memory entries; this is an approximation and needs manual spot checks.
 - The evaluation uses 24 variant trials per arm (standard error of B − A about 14 pp); a false go is possible (roughly
-  8 % if the memory had no effect, ignoring the correlation between repeated runs of the same task).
+  8 % for the 20 pp threshold alone if the memory had no effect, ignoring the correlation between repeated runs of the
+  same task). The lower bound over tasks takes that correlation into account and makes a false go less likely
+  (simulated without any effect, B − A conditions only: about 8 to 10 % without the bound, 5 to 6 % with it). Its 95 %
+  are nominal: with only 8 tasks it is above zero in about 7 % of such cases, not 5 %.
 - `human` and `none` tasks are only spot-checked by hand; they inform cost and harm, not learning.
 - The 4 rediscoverable variants are all tool/config tasks and the 4 others all data/calculation tasks. Results per
   class therefore cannot separate "rediscoverable" from "task type"; they are reported descriptively only.

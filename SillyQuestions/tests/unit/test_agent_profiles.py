@@ -65,12 +65,37 @@ def test_memory_prompt_explains_secret_rejection_and_source_trust_by_kind(name: 
 # ---- additional checks ----------------------------------------------------------------------------
 
 
-async def test_memory_tools_are_exactly_the_adapter_tools() -> None:
+async def test_memory_tools_are_registered_by_the_adapter() -> None:
     fm, _ = load("memory")
     server = build_server(lambda: DaemonClient(Path("unused.sock"), 1.0), "memory")
     registered = {f"mcp__{SERVER_NAME}__{tool.name}" for tool in await server.list_tools()}
-    assert len(registered) == 13
-    assert sorted(as_list(fm["tools"])) == sorted(registered)
+    assert set(as_list(fm["tools"])) == registered
+    assert {tool.removeprefix(MEMORY_TOOLS) for tool in as_list(fm["tools"])} == {
+        "search",
+        "get",
+        "get_raw_evidence",
+        "get_session_evidence",
+        "lookup_terms",
+        "map_alias",
+        "propose_term",
+        "record_report",
+    }
+
+
+@pytest.mark.parametrize("name", ["memory", "memory-nojudge"])
+def test_memory_reports_with_one_write_and_mentions_no_single_write_tool(name: str) -> None:
+    _, body = load(name)
+    text = " ".join(body.split())
+    assert "send one `record_report`" in text and "has stored nothing" in text and "do not send it again" in text
+    for tool in (
+        "create_question",
+        "create_source",
+        "record_case",
+        "record_answer",
+        "record_hypothesis",
+        "record_usage_feedback",
+    ):
+        assert tool not in body, tool
 
 
 def test_reasoner_hooks_cover_the_hook_commands_and_resolve_to_modules() -> None:
@@ -104,7 +129,7 @@ def test_reasoner_hooks_cover_the_hook_commands_and_resolve_to_modules() -> None
 def test_tool_matcher_matches_memory_tools_and_agent_only() -> None:
     fm, _ = load("reasoner")
     matcher = re.compile(fm["hooks"]["PreToolUse"][0]["matcher"])
-    assert matcher.fullmatch("mcp__silly_questions__record_case")
+    assert matcher.fullmatch("mcp__silly_questions__record_report")
     assert matcher.fullmatch("Agent")
     assert not matcher.fullmatch("Bash")
     assert not matcher.fullmatch("mcp__other__search")
@@ -198,6 +223,43 @@ def test_memory_checks_claimed_verification_through_session_evidence() -> None:
     assert fm["maxTurns"] == 30 and fm["model"] == "sonnet"
 
 
+@pytest.mark.parametrize("name", ["memory", "memory-nojudge"])
+def test_memory_searches_the_evidence_and_does_not_take_the_report_as_proof(name: str) -> None:
+    _, body = load(name)
+    text = " ".join(body.split())
+    assert "with one `get_raw_evidence` call" in text and "do not read whole captures" in text
+    assert "only the `tool_result` of the checking command itself shows a check" in text and "is a claim" in text
+    assert "origin `human` or the `tool_result` of `askuserquestion` shows a confirmation" in text
+    assert "cut off (`[…]`) proves nothing until you have read it" in text
+
+
+@pytest.mark.parametrize("name", ["memory", "memory-nojudge"])
+def test_memory_searches_with_the_measured_limit(name: str) -> None:
+    _, body = load(name)
+    assert "`limit` 10" in body and "`search` returns excerpts" in body
+
+
+@pytest.mark.parametrize("name", ["memory", "memory-nojudge"])
+def test_memory_confirms_only_what_the_check_covered(name: str) -> None:
+    _, body = load(name)
+    text = " ".join(body.split())
+    assert "`logic` and `human` hold only for what the check covered" in text
+    assert "a passing test that exercises it covers it" in text
+    assert "only if the check covered the result that the user asked for" in text
+
+
+def test_reasoner_reports_an_unchecked_result_as_self() -> None:
+    _, body = load("reasoner")
+    assert "the new result without its own check is `self`" in " ".join(body.split())
+
+
+def test_reasoner_quotes_the_check_so_that_the_memory_finds_it() -> None:
+    _, body = load("reasoner")
+    text = " ".join(body.split())
+    assert "quote word for word the command you ran and the output line" in text
+    assert "quote the user's confirmation in the original language" in text
+
+
 def test_reasoner_waits_for_the_memory_answer_and_reports_once() -> None:
     _, body = load("reasoner")
     section = body.split("<!-- memory:start -->")[1].split("<!-- memory:end -->")[0]
@@ -229,7 +291,7 @@ def test_reasoner_asks_the_memory_once_before_solving_a_non_trivial_task() -> No
 def test_nojudge_has_the_same_frontmatter_as_memory() -> None:
     memory, _ = load("memory")
     nojudge, _ = load("memory-nojudge")
-    assert as_list(nojudge["tools"]) == as_list(memory["tools"]) and len(as_list(nojudge["tools"])) == 13
+    assert as_list(nojudge["tools"]) == as_list(memory["tools"]) and len(as_list(nojudge["tools"])) == 8
     assert nojudge["mcpServers"] == memory["mcpServers"]
     assert nojudge["model"] == "sonnet" and nojudge["maxTurns"] == 30
     assert "hooks" not in nojudge

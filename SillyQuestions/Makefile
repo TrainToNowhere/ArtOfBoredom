@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup lint beautify typecheck test test-slow coverage all benchmark daemon-start daemon-stop daemon-status eval-calibrate eval-probe eval e2e stats
+.PHONY: help setup lint beautify typecheck test test-slow coverage all benchmark daemon-start daemon-stop daemon-status eval-calibrate eval-probe eval e2e stats quarantine-ls
 
 SQ_DATA_DIR ?= $(HOME)/.local/share/silly-questions
 export SQ_DATA_DIR
@@ -87,3 +87,6 @@ e2e: ## End-to-end tests with the real claude and real models (spends quota)
 
 stats: ## Real-use case and task counts and repetition rate of the memory store
 	uv run python -m silly_questions.cli stats
+
+quarantine-ls: ## List the answers in quarantine (unconfirmed outside content; read-only)
+	uv run python -m silly_questions.cli quarantine ls
