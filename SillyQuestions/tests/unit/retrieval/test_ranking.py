@@ -65,6 +65,51 @@ def test_verified_outranks_self_assessed_at_equal_relevance() -> None:
     assert r[0].candidate.item_id == "logic"
 
 
+class FixedReranker:
+    def __init__(self, *scores: float) -> None:
+        self.scores = list(scores)
+
+    def score(self, query: str, docs: Sequence[str]) -> list[float]:
+        return self.scores
+
+
+def order(cands: Sequence[Candidate], *relevance: float, stats: Stats | None = None) -> list[str | None]:
+    ranked = rank(
+        "q",
+        cands,
+        reranker=FixedReranker(*relevance),
+        stats=stats or Stats({}),
+        weights=DEFAULT_WEIGHTS,
+        query_categories=(),
+        now=NOW,
+        limit=10,
+        exploration_slots=0,
+    )
+    return [s.candidate.item_id for s in ranked]
+
+
+def test_a_verified_and_proven_but_unrelated_item_does_not_outrank_a_relevant_one() -> None:
+    # a vaguely worded task: the reranker gives even the right entry only a few hundredths
+    unrelated = replace(BASE, item_id="unrelated", verification="logic")
+    relevant = replace(BASE, item_id="relevant", verification="self")
+    stats = Stats({"unrelated": (50, 45, 0)})
+    assert order([unrelated, relevant], 0.0005, 0.03, stats=stats) == ["relevant", "unrelated"]
+
+
+def test_verification_decides_between_items_of_similar_relevance() -> None:
+    cands = [replace(BASE, item_id="self"), replace(BASE, item_id="logic", verification="logic")]
+    assert order(cands, 0.033, 0.03) == ["logic", "self"]
+
+
+def test_order_is_defined_for_relevance_zero_and_one() -> None:
+    assert order([replace(BASE, item_id="no"), replace(BASE, item_id="yes")], 0.0, 1.0) == ["yes", "no"]
+
+
+def test_a_question_without_an_answer_gets_no_quality_bonus() -> None:
+    question = replace(BASE, kind="question", item_id=None, verification=None, trust=None)
+    assert order([question, replace(BASE, item_id="answer")], 0.5, 0.5) == ["answer", None]
+
+
 def test_small_sample_does_not_outrank_proven_item() -> None:
     stats = Stats({"lucky": (1, 1, 0), "proven": (50, 45, 0)})
     r = run([replace(BASE, item_id="lucky"), replace(BASE, item_id="proven")], stats)

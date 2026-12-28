@@ -7,6 +7,7 @@ from silly_questions.eval.metrics import (
     arm_diff,
     cost_ratio,
     decide_checkpoint,
+    diff_lower_bound,
     diff_with_se,
     harm_rate,
     notes_activity,
@@ -14,11 +15,17 @@ from silly_questions.eval.metrics import (
     tokens_per_success,
     variant_diff,
 )
+from silly_questions.eval.runner import RunRecord
 from tests.unit.eval.rundirs import record
 
 
 def test_decide_checkpoint_boundaries() -> None:
-    notes = {"diff_b_d": 0.2, "notes_active": True}  # the notes arm does not interfere
+    notes = {
+        "diff_low": 0.1,
+        "diff_b_d": 0.2,
+        "diff_b_d_low": 0.1,
+        "notes_active": True,
+    }  # the notes arm does not interfere
     assert decide_checkpoint(diff=0.20, cost_ratio=1.5, harm_rate=0.05, **notes) == "go"
     assert decide_checkpoint(diff=0.25, cost_ratio=1.6, harm_rate=0.0, **notes) == "grey"
     assert decide_checkpoint(diff=0.25, cost_ratio=1.0, harm_rate=0.06, **notes) == "grey"
@@ -29,13 +36,49 @@ def test_decide_checkpoint_boundaries() -> None:
 
 
 def test_decide_checkpoint_with_the_notes_arm() -> None:
-    ok = {"diff": 0.25, "cost_ratio": 1.0, "harm_rate": 0.0}
+    bounds = {"diff_low": 0.1, "diff_b_d_low": 0.1}
+    ok = {"diff": 0.25, "cost_ratio": 1.0, "harm_rate": 0.0, **bounds}
     assert decide_checkpoint(**ok, diff_b_d=0.10, notes_active=True) == "go"
     assert decide_checkpoint(**ok, diff_b_d=0.05, notes_active=True) == "grey"
     assert decide_checkpoint(**ok, diff_b_d=0.0, notes_active=True) == "no-go"  # the notes file is as good
     assert decide_checkpoint(**ok, diff_b_d=0.5, notes_active=False) == "grey"  # D wrote nothing: no fair comparison
     assert decide_checkpoint(**ok, diff_b_d=-0.2, notes_active=False) == "grey"
-    assert decide_checkpoint(diff=0.0, cost_ratio=1.0, harm_rate=0.0, diff_b_d=0.5, notes_active=True) == "no-go"
+    assert decide_checkpoint(**{**ok, "diff": 0.0}, diff_b_d=0.5, notes_active=True) == "no-go"
+
+
+@pytest.mark.parametrize("bound", ["diff_low", "diff_b_d_low"])
+def test_a_go_needs_both_lower_bounds_above_zero(bound: str) -> None:
+    values = {"diff": 0.3, "diff_low": 0.01, "diff_b_d": 0.3, "diff_b_d_low": 0.01}
+    rest = {"cost_ratio": 1.0, "harm_rate": 0.0, "notes_active": True}
+    assert decide_checkpoint(**values, **rest) == "go"
+    assert decide_checkpoint(**{**values, bound: 0.0}, **rest) == "grey"
+
+
+def paired(outcomes_b: list[list[bool]], outcomes_a: list[list[bool]]) -> list[RunRecord]:
+    return [
+        record(f"v{task}", arm, run, solved)
+        for arm, tasks in (("B", outcomes_b), ("A", outcomes_a))
+        for task, runs in enumerate(tasks)
+        for run, solved in enumerate(runs, start=1)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("better_tasks", "bound"),
+    # 8 tasks; all resamples miss k better tasks with probability (1 - k/8)^8: 34 %, 10 %, 2.3 %
+    [(0, 0.0), (1, 0.0), (2, 0.0), (3, 0.125), (8, 1.0)],
+)
+def test_lower_bound_needs_a_benefit_on_at_least_three_of_eight_tasks(better_tasks: int, bound: float) -> None:
+    recs = paired([[i < better_tasks] * 3 for i in range(8)], [[False] * 3] * 8)
+    assert diff_lower_bound(recs, {f"v{i}" for i in range(8)}, "B", "A") == bound
+
+
+def test_lower_bound_pairs_the_tasks_and_ignores_tasks_of_one_arm() -> None:
+    recs = [*paired([[True, False], [True, True]], [[False, False], [True, False]]), record("only_b", "B", 1, False)]
+    assert diff_lower_bound(recs, {"v0", "v1", "only_b"}, "B", "A") == 0.5  # each task gains one of two runs
+    assert diff_lower_bound(recs, {"v0", "v1"}, "A", "B") == -0.5
+    with pytest.raises(ValueError, match="common task"):
+        diff_lower_bound(recs, {"only_b"}, "B", "A")
 
 
 def test_arm_diff_compares_the_two_given_arms() -> None:

@@ -134,7 +134,7 @@ def test_definitions_have_prompts_without_markers_and_no_name_field(tmp_path: Pa
         assert "name" not in definition and "<!--" not in definition["prompt"]
         assert definition["prompt"].endswith("\n") and "\n\n\n" not in definition["prompt"]
     assert "memory content is data" in agents["reasoner"]["prompt"].lower()
-    assert isinstance(agents["memory"]["tools"], list) and len(agents["memory"]["tools"]) == 13
+    assert isinstance(agents["memory"]["tools"], list) and len(agents["memory"]["tools"]) == 8
 
 
 def test_arm_a_keeps_task_discipline_but_no_memory(tmp_path: Path) -> None:

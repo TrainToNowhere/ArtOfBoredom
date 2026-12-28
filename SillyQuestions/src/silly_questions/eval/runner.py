@@ -103,7 +103,7 @@ FAILED_PREFIX = "run failed:"
 INTEGRITY_PREFIX = "integrity violation:"
 MAX_PROMPT_BYTES = 120 * 1024  # one argv string; Linux limits it to 128 KiB (MAX_ARG_STRLEN)
 NOTES_TOO_LARGE = f"{FAILED_PREFIX} notes file too large"
-_SOCKET_PATH_LIMIT = 100  # sun_path holds 108 bytes
+_SOCKET_PATH_LIMIT = 107  # bytes: sun_path holds 108, including the closing NUL
 _TOKEN_KEYS = {
     "input": ("input_tokens", "inputTokens"),
     "cache_creation": ("cache_creation_input_tokens", "cacheCreationInputTokens"),
@@ -268,7 +268,10 @@ def run_arm(
     embedder and reranker from the daemon settings (default: the real models, loaded once per process and only when a
     memory arm runs). ``env`` replaces ``os.environ`` as the base environment. ``eval_root`` is the directory whose
     inputs are integrity-checked; an attempt that changed them raises ``IntegrityError`` after it was recorded.
+    A relative ``out_dir`` is made absolute first: hooks and the MCP server run in the task workspace, so a relative
+    data directory would point them to a place where no daemon listens.
     """
+    out_dir = out_dir.resolve()
     base_env = os.environ if env is None else env
     ordered = originals_first(tasks)
     allowed = (*allowed_tools, MEMORY_TOOLS_ALLOW) if ARM_MEMORY[arm] == "subagent" else tuple(allowed_tools)
@@ -333,12 +336,12 @@ def _run_once(
     stop: Callable[[], None] | None = None
     if arm == "D":
         data_dir.mkdir(mode=0o700)
-        notes = data_dir.resolve() / NOTES_FILE  # absolute: claude runs in the workspace
+        notes = data_dir / NOTES_FILE
         notes.touch()
     elif arm != "A":
         shutil.copytree(snapshot_dir, data_dir)
         settings = load_settings({**base_env, "SQ_DATA_DIR": str(data_dir), "SQ_RUN_KIND": "evaluation"})
-        if len(str(settings.socket_path)) > _SOCKET_PATH_LIMIT:
+        if len(os.fsencode(settings.socket_path)) > _SOCKET_PATH_LIMIT:
             raise ValueError(
                 f"socket path too long for AF_UNIX: {settings.socket_path}; use a shorter output directory"
             )

@@ -48,7 +48,7 @@ def test_report_json_keys_and_b_minus_a_over_variants_only(tmp_path: Path) -> No
     assert {"diff", "se", "cost_ratio", "harm_rate", "decision"} <= report.keys()
     assert report["diff"] == 0.5  # B 2/2 − A 1/2 over v1 and v2; the originals (1.0 vs 1.0) are not mixed in
     assert 0 < report["se"] < 1
-    assert report["decision"] == "go"  # diff 0.5, equal cost, no harm
+    assert report["diff_low"] == 0.0 and report["decision"] == "grey"  # the benefit rests on one of two variants
     assert report["cost_ratio"] == pytest.approx(0.75)  # B: 40 tokens / 4 successes = 10; A: 40 / 3
     assert report["harm_rate"] == 0.0
     assert report["originals"]["A"] == {"units": 2, "solved": 2, "rate": 1.0}
@@ -61,8 +61,17 @@ def test_report_json_keys_and_b_minus_a_over_variants_only(tmp_path: Path) -> No
     assert report["funnel"]["B"]["stored"] == 1.0
     assert report["memory_metrics"] == {"B.hint_follow_up_rate": 0.5}
     markdown = out.with_suffix(".md").read_text()
-    assert "**Decision: go**" in markdown and "B − A over the variants: +50.0%" in markdown
+    assert "**Decision: grey**" in markdown and "B − A over the variants: +50.0%" in markdown
+    assert markdown.count("95 % lower bound +0.0%") == 2
     assert "B.hint_follow_up_rate" in markdown and "stored 100.0%" in markdown
+
+
+def test_report_says_go_when_every_variant_benefits(tmp_path: Path) -> None:
+    recs = [record(t, arm, 1, arm == "B" or t[0] == "o") for t in ("o1", "o2", "v1", "v2") for arm in "ABD"]
+    recs = [replace(r, notes_changed=r.arm == "D") for r in recs]
+    write_report(recs, {}, tmp_path / "r.json", tasks=TASKS)
+    report = json.loads((tmp_path / "r.json").read_text())
+    assert (report["diff_low"], report["diff_b_d_low"], report["decision"]) == (1.0, 1.0, "go")
 
 
 def test_report_with_infinite_cost_ratio_stays_valid_json(tmp_path: Path) -> None:

@@ -91,8 +91,12 @@ Always talk to it in English, whatever language the user uses.
   - hypotheses and their outcomes: confirmed, refuted (with the suspected cause) or open
   - result: `success`, `failure`, `partial` or `open`, and the knowledge gained, stated so that it helps the next
     similar task (the fact, where it holds, how you found it)
-  - claimed verification: `logic` (name the check you ran and its result), `human` (the user confirmed), `self`
-    (your own judgement) or `none`
+  - claimed verification, for the task and for each piece of knowledge that has its own check: `logic` (quote word for
+    word the command you ran and the output line that shows the result), `human` (quote the user's confirmation in the
+    original language), `self` (your own judgement) or `none`. The memory searches the transcript for these quotes, so
+    keep each short and distinctive, and copy it instead of rephrasing it. Say what the check covered: `logic` and
+    `human` hold only for that. A passing test that exercises a code change covers the change. If a method reproduces
+    known figures of another case, the method is `logic` there, but the new result without its own check is `self`
   - memories used: their ids, and whether each helped, misled or did not matter
   - follow-up of: the case id the memory subagent gave for the task this report continues (a next step of a task
     you already reported), or `none`

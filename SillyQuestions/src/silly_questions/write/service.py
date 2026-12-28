@@ -56,6 +56,27 @@ class WriteContext:
 
 
 @dataclass(frozen=True)
+class WriteIdentity:
+    """Who writes; a bundled report derives the context of each entry from it."""
+
+    actor: Actor
+    session_id: str | None
+    agent_type: str | None
+    run_kind: RunKind = "real"
+
+    def context(self, occasion: str, justification: str, evidence: tuple[str, ...] = ()) -> WriteContext:
+        return WriteContext(
+            actor=self.actor,
+            session_id=self.session_id,
+            agent_type=self.agent_type,
+            occasion=occasion,
+            justification=justification,
+            evidence=evidence,
+            run_kind=self.run_kind,
+        )
+
+
+@dataclass(frozen=True)
 class RecordResult:
     id: str
     store: Literal["main", "quarantine"]
@@ -304,8 +325,7 @@ class WriteService:
                 self._require("question", node.question_id)
                 if node.parent_question_id is not None:
                     self._require("question", node.parent_question_id)
-            for capture_id in raw_capture_ids:
-                self._require("raw_capture", capture_id)
+            self.require_raw_captures(raw_capture_ids)
             if follows is not None:
                 self._require_followed_case(follows, ctx.run_kind)
             now = self._now()
@@ -451,6 +471,12 @@ class WriteService:
                 )
             self._append_protocol(ctx, "raw_capture", capture_id)
         return capture_id
+
+    # ---- checks for bundled writes -------------------------------------------------------------
+
+    def require_raw_captures(self, ids: Sequence[str]) -> None:
+        for capture_id in ids:
+            self._require("raw_capture", capture_id)
 
     # ---- internals -----------------------------------------------------------------------------
 

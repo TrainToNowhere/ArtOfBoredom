@@ -1,15 +1,21 @@
 """Retrieval stage 2: ranking of stage-1 candidates by relevance, verification, trust, proven usefulness and recency.
 
-``score = sum(w_i * s_i) / sum(w_i)`` over the *applicable* signals, so every score lies in [0, 1]. Verified knowledge
-(logic > human > self > none) and proven usefulness (Wilson lower bound, so small samples do not win) outrank merely
-similar entries; recency only matters for volatile questions. The last ``exploration_slots`` positions go to
-candidates with fewer than ``_EXPLORATION_EXPOSURES`` exposures so that new entries can surface and collect statistics.
+The order follows relevance: the log-odds of the reranker score plus ``QUALITY_GAIN`` times the quality, which is the
+weighted mean of the other applicable signals. Verified knowledge (logic > human > self > none) and proven usefulness
+(Wilson lower bound, so small samples do not win) thus decide between entries of similar relevance; they outweigh at
+most a factor of about 7 (``exp(QUALITY_GAIN)``) in the odds, so a clearly less relevant entry stays below. (Adding
+them to the plain reranker score did: for a vaguely worded task the reranker gives even the right entry only a few
+hundredths, far less than the bonus for verification.) Recency only matters for volatile questions.
+
+``score = sum(w_i * s_i) / sum(w_i)`` over all applicable signals lies in [0, 1]. It is the absolute measure for the
+hint threshold and does not define the order. The last ``exploration_slots`` positions go to candidates with fewer than
+``_EXPLORATION_EXPOSURES`` exposures so that new entries can surface and collect statistics.
 
 ``DEFAULT_WEIGHTS`` are initial estimates. They are NOT calibrated; calibration needs evaluation data (stage 3).
 """
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -24,6 +30,8 @@ _VERIFICATION = {"logic": 1.0, "human": 0.9, "self": 0.3, "none": 0.1}
 _TRUST = {"high": 1.0, "medium": 0.6, "low": 0.2, "unknown": 0.2}
 _VERIFIED_SHARE = 0.7
 _SELF_SHARE = 0.3
+QUALITY_GAIN = 2.0  # log-odds between the lowest and the highest quality; an uncalibrated estimate
+_MIN_RELEVANCE = 1e-9  # keeps the log-odds finite for reranker scores of 0 and 1
 _SIGNALS = ("rerank", "category", "verification", "trust", "proven", "recency")
 
 
@@ -85,7 +93,8 @@ def _score(
     weights: SignalWeights,
     query_categories: Sequence[str],
     now: datetime,
-) -> tuple[float, dict[str, float]]:
+) -> tuple[float, float, dict[str, float]]:
+    """Order key, score and signal values of one candidate."""
     is_question = candidate.kind == "question"
     values = dict.fromkeys(_SIGNALS, 0.0)
     applicable = {"rerank", "recency"}
@@ -102,11 +111,21 @@ def _score(
         if candidate.trust is not None:
             applicable.add("trust")
             values["trust"] = _TRUST[candidate.trust]
-    total = sum(getattr(weights, name) for name in applicable)
+    score = _weighted_mean(values, weights, applicable)
+    quality = 0.0 if is_question else _weighted_mean(values, weights, applicable - {"rerank"})
+    return _log_odds(values["rerank"]) + QUALITY_GAIN * quality, score, values
+
+
+def _weighted_mean(values: Mapping[str, float], weights: SignalWeights, names: Set[str]) -> float:
+    total = sum(getattr(weights, name) for name in names)
     if total <= 0.0:
-        return 0.0, values
-    weighted = sum(getattr(weights, name) * values[name] for name in applicable)
-    return _clamp(weighted / total), values
+        return 0.0
+    return _clamp(sum(getattr(weights, name) * values[name] for name in names) / total)
+
+
+def _log_odds(relevance: float) -> float:
+    bounded = min(1.0 - _MIN_RELEVANCE, max(_MIN_RELEVANCE, relevance))
+    return math.log(bounded / (1.0 - bounded))
 
 
 def rank(
@@ -130,13 +149,15 @@ def rank(
         return []
     rerank_scores = reranker.score(query, [f"{c.title}\n{c.text}" for c in candidates])
     scored: list[Scored] = []
+    keys: list[float] = []
     exposures: list[int] = []
     for candidate, rerank_score in zip(candidates, rerank_scores, strict=True):
         item_stats = stats.item_stats(candidate.item_id) if candidate.item_id is not None else None
         exposures.append(item_stats.exposures if item_stats is not None else 0)
-        score, values = _score(candidate, rerank_score, item_stats, weights, query_categories, now)
+        key, score, values = _score(candidate, rerank_score, item_stats, weights, query_categories, now)
+        keys.append(key)
         scored.append(Scored(candidate, score, {**values, "exploration": 0.0}))
-    order = sorted(range(len(scored)), key=lambda i: (-scored[i].score, i))
+    order = sorted(range(len(scored)), key=lambda i: (-keys[i], i))
     slots = min(max(exploration_slots, 0), limit)
     normal = order[: limit - slots]
     rest = order[limit - slots :]

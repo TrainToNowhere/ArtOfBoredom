@@ -128,10 +128,13 @@ def _kept(line: str) -> str:
         return ""
     if not _omit_base64(entry):
         return line
-    dumped = json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
+    return compact_json(entry) + line[len(line.rstrip("\r\n")) :]
+
+
+def compact_json(node: object) -> str:
+    dumped = json.dumps(node, ensure_ascii=False, separators=(",", ":"))
     # A lone surrogate (from a "\ud83d" escape) cannot be stored as UTF-8: write it back as the same JSON escape.
-    dumped = dumped.encode("utf-8", "backslashreplace").decode("utf-8")
-    return dumped + line[len(line.rstrip("\r\n")) :]
+    return dumped.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def _omit_base64(node: object) -> bool:

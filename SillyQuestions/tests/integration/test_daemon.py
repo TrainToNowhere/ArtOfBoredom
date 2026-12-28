@@ -20,13 +20,16 @@ from silly_questions.daemon.backup import backup
 from silly_questions.daemon.client import DaemonClient, DaemonError, DaemonUnavailable
 from silly_questions.daemon.operations import InvalidRequest, MemoryOperations
 from silly_questions.daemon.server import DaemonAlreadyRunning, DaemonHandle, serve, start_daemon
+from silly_questions.eval import funnel as funnel_module
 from silly_questions.retrieval.fakes import FakeEmbedder, FakeReranker
 from silly_questions.store.db import open_store
+from silly_questions.store.types import Verification
 from silly_questions.write.service import WriteContext, WriteRejected
-from tests.helpers import HookedClient
+from tests.helpers import HookedClient, write_answer
 
 CTX = {"actor": "memory", "occasion": "case:c0", "justification": "integration test", "evidence": []}
-SOURCE = {"kind": "test", "location": "l", "trust": "high"}
+REPORT_CTX = {"actor": "memory"}
+TERM = {"source_term": "PW", "target_term": "password", "definition": "d", "context": "auth"}
 
 
 @pytest.fixture
@@ -49,9 +52,7 @@ def test_health_and_socket_permissions(daemon: DaemonHandle) -> None:
 
 def test_rejected_write_maps_to_error_code(daemon: DaemonHandle) -> None:
     with pytest.raises(DaemonError) as e:
-        client(daemon).call(
-            "create_source", {"kind": "own_execution", "location": "x", "trust": "high"}, {**CTX, "justification": ""}
-        )
+        client(daemon).call("propose_term", TERM, {**CTX, "justification": ""})
     assert e.value.code == "rejected"
 
 
@@ -60,7 +61,7 @@ def test_parallel_writes_are_serialised(daemon: DaemonHandle) -> None:
 
     def write(i: int) -> None:
         try:
-            client(daemon).call("create_source", {"kind": "own_execution", "location": f"s{i}", "trust": "high"}, CTX)
+            client(daemon).call("propose_term", {**TERM, "source_term": f"t{i}"}, CTX)
         except Exception as exc:
             errors.append(exc)
 
@@ -115,22 +116,7 @@ def test_report_due_after_memory_use_until_case_recorded(daemon: DaemonHandle) -
     )
     assert c.call("report_due", {"session_id": "s"})["due"] is True
     assert c.call("report_due", {"session_id": "s"})["due"] is False  # reminder already issued
-    c.call(
-        "record_case",
-        {
-            "task": "t",
-            "language": "en",
-            "decomposition": [],
-            "success_criterion": None,
-            "criterion_set_at": None,
-            "verifiability": "none",
-            "outcome": "success",
-            "verification": "self",
-            "raw_capture_ids": [],
-            "categories": [],
-        },
-        {**CTX, "session_id": "s"},
-    )
+    record_case(c, session_id="s")
     assert c.call("report_due", {"session_id": "s"})["due"] is False
 
 
@@ -190,7 +176,7 @@ def case_args(task: str = "t", **changes: Any) -> dict[str, Any]:
     args = {
         "task": task,
         "language": "en",
-        "decomposition": [],
+        "questions": [],
         "success_criterion": None,
         "criterion_set_at": None,
         "verifiability": "none",
@@ -198,11 +184,21 @@ def case_args(task: str = "t", **changes: Any) -> dict[str, Any]:
         "verification": "self",
         "raw_capture_ids": [],
         "categories": [],
+        "justification": "integration test",
     }
     return {**args, **changes}
 
 
-def seed_answer(c: DaemonClient, verification: str = "self", evidence: Sequence[str] = ()) -> dict[str, str]:
+def record_case(c: DaemonClient, task: str = "t", *, session_id: str = "hooked", **changes: Any) -> dict[str, Any]:
+    """A report with only a case; returns the result."""
+    ctx = {**REPORT_CTX, "session_id": session_id}
+    result: dict[str, Any] = c.call("record_report", {"case": case_args(task, **changes)}, ctx)
+    return result
+
+
+def seed_answer(
+    c: DaemonClient, tmp_path: Path, verification: Verification = "self", evidence: Sequence[str] = ()
+) -> dict[str, str]:
     """Question + alias + source + answer about billing authentication."""
     q = c.call(
         "create_question",
@@ -220,20 +216,9 @@ def seed_answer(c: DaemonClient, verification: str = "self", evidence: Sequence[
         {"phrasing": "billing api login", "question_id": q, "mapped_by": "memory", "confidence": 0.9},
         CTX,
     )
-    src = c.call("create_source", {"kind": "own_execution", "location": "run 1", "trust": "high"}, CTX)
-    answer = c.call(
-        "record_answer",
-        {
-            "question_id": q,
-            "context_values": {},
-            "content": "The billing api requires an oauth bearer token",
-            "verification": verification,
-            "source_id": src,
-            "valid_from": "2026-01-01T00:00:00+00:00",
-        },
-        {**CTX, "evidence": [src, *evidence]},
-    )
-    return {"question": q, "source": src, "answer": answer["id"]}
+    content = "The billing api requires an oauth bearer token"
+    source, answer = write_answer(tmp_path, q, content, verification=verification, evidence=evidence)
+    return {"question": q, "source": source, "answer": answer.id}
 
 
 def capture_two(tmp_path: Path, c: DaemonClient) -> list[str]:
@@ -266,8 +251,8 @@ def capture_two(tmp_path: Path, c: DaemonClient) -> list[str]:
         b'{"op": "hint", "args": {"session_id": "s", "prompt": "p", "other": 1}}\n',
         b'{"op": "search", "args": {"question": "q", "context": {}, "limit": 0}}\n',
         b'{"op": "search", "args": {"question": "q", "context": {}, "limit": true}}\n',
-        b'{"op": "create_source", "args": {"kind": "test", "location": "l", "trust": "high"}}\n',
-        b'{"op": "create_source", "args": {"kind": "test", "location": "l", "trust": "high"}, "ctx": {"zzz": 1}}\n',
+        json.dumps({"op": "propose_term", "args": TERM}).encode() + b"\n",  # no ctx
+        json.dumps({"op": "propose_term", "args": TERM, "ctx": {"zzz": 1}}).encode() + b"\n",
         b"[" * 100_000 + b"\n",
     ],
 )
@@ -312,14 +297,16 @@ def test_request_cut_off_without_newline_gets_no_answer(daemon: DaemonHandle) ->
         assert sock.recv(10) == b""
 
 
-def test_internal_error_reports_only_the_exception_class(make_daemon: Callable[..., DaemonHandle]) -> None:
+def test_internal_error_reports_only_the_exception_class(
+    tmp_path: Path, make_daemon: Callable[..., DaemonHandle]
+) -> None:
     class Broken:
         def score(self, query: str, docs: Sequence[str]) -> list[float]:
             raise RuntimeError("secret memory content")
 
     h = make_daemon(reranker=Broken())
     c = client(h)
-    seed_answer(c)
+    seed_answer(c, tmp_path)
     with pytest.raises(DaemonError) as e:
         c.call("search", {"question": "billing api login", "context": {}, "limit": 3})
     assert (e.value.code, e.value.message) == ("internal", "RuntimeError")
@@ -587,12 +574,10 @@ def test_evaluation_daemon_stamps_everything_and_ignores_client_run_kind(
     h = make_daemon(env={"SQ_RUN_KIND": "evaluation"})
     c = client(h)
     assert c.call("health", {})["run_kind"] == "evaluation"
-    ids = seed_answer(c)
-    c.call("create_source", {"kind": "test", "location": "l", "trust": "high"}, {**CTX, "run_kind": "real"})
+    c.call("record_report", report_args(), REPORT_CTX)
+    c.call("propose_term", TERM, {**CTX, "run_kind": "real"})
     c.call("search", {"question": "billing api login", "context": {}, "limit": 3})
-    c.call("record_case", case_args(), CTX)
     capture_two(tmp_path, c)
-    assert ids["answer"]
     assert db(tmp_path, "select distinct run_kind from protocol") == [("evaluation",)]
     assert db(tmp_path, "select distinct run_kind from event") == [("evaluation",)]
     assert db(tmp_path, "select distinct run_kind from task_case") == [("evaluation",)]
@@ -601,7 +586,7 @@ def test_evaluation_daemon_stamps_everything_and_ignores_client_run_kind(
 
 def test_default_daemon_stamps_real(tmp_path: Path, daemon: DaemonHandle) -> None:
     c = client(daemon)
-    seed_answer(c)
+    seed_answer(c, tmp_path)
     c.call("search", {"question": "billing api login", "context": {}, "limit": 3})
     assert db(tmp_path, "select distinct run_kind from protocol") == [("real",)]
     assert db(tmp_path, "select distinct run_kind from event") == [("real",)]
@@ -612,7 +597,7 @@ def test_default_daemon_stamps_real(tmp_path: Path, daemon: DaemonHandle) -> Non
 
 def test_hint_returns_text_and_records_shown_items(tmp_path: Path, make_daemon: Callable[..., DaemonHandle]) -> None:
     c = client(make_daemon(hint_threshold=0.0))
-    ids = seed_answer(c)
+    ids = seed_answer(c, tmp_path)
     text = c.call("hint", {"session_id": "s1", "prompt": "which authentication does the billing api require"})["text"]
     assert text is not None and ids["answer"] in text
     rows = db(tmp_path, "select item_id, rank, score, session_id from event where type = 'shown_in_hint'")
@@ -635,7 +620,7 @@ def test_hint_with_only_glossary_shows_no_items(tmp_path: Path, daemon: DaemonHa
 
 def test_hint_without_a_match_records_hint_silent(tmp_path: Path, daemon: DaemonHandle) -> None:
     c = client(daemon)
-    seed_answer(c)
+    seed_answer(c, tmp_path)
     assert c.call("hint", {"session_id": "s", "prompt": "zzz"})["text"] is None
     assert db(tmp_path, "select reason from event where type = 'hint_silent'") == [("no_match",)]
 
@@ -647,7 +632,7 @@ def test_hint_timeout_is_silent(tmp_path: Path, make_daemon: Callable[..., Daemo
             return super().score(query, docs)
 
     c = client(make_daemon(reranker=Slow(), hint_threshold=0.0, hint_timeout_s=0.01))
-    seed_answer(c)
+    seed_answer(c, tmp_path)
     assert c.call("hint", {"session_id": "s", "prompt": "billing api authentication"})["text"] is None
     assert db(tmp_path, "select reason from event where type = 'hint_silent'") == [("timeout",)]
     assert db(tmp_path, "select count(*) from event where type = 'shown_in_hint'")[0][0] == 0
@@ -655,7 +640,7 @@ def test_hint_timeout_is_silent(tmp_path: Path, make_daemon: Callable[..., Daemo
 
 def test_search_records_events_and_hint_followed(tmp_path: Path, make_daemon: Callable[..., DaemonHandle]) -> None:
     c = client(make_daemon(hint_threshold=0.0))
-    ids = seed_answer(c)
+    ids = seed_answer(c, tmp_path)
     assert c.call("hint", {"session_id": "s", "prompt": "which authentication does the billing api require"})["text"]
     items = c.call(
         "search",
@@ -666,7 +651,7 @@ def test_search_records_events_and_hint_followed(tmp_path: Path, make_daemon: Ca
     answer = by_id[ids["answer"]]
     assert answer["kind"] == "answer" and answer["question_id"] == ids["question"]
     assert answer["title"] and "oauth" in answer["text"] and answer["verification"] == "self"
-    assert answer["trust"] == "high" and 0.0 <= answer["score"] <= 1.0 and "rerank" in answer["signals"]
+    assert answer["trust"] == "high" and not {"score", "signals"} & answer.keys()
     counts = dict(db(tmp_path, "select type, count(*) from event group by type"))
     assert counts["question_asked"] == 1 and counts["returned"] == 1 and counts["scored"] == 1
     assert counts["candidate"] == 1 and counts["hint_followed"] == 1
@@ -674,9 +659,20 @@ def test_search_records_events_and_hint_followed(tmp_path: Path, make_daemon: Ca
     assert db(tmp_path, "select item_id from event where type = 'hint_followed'") == [(ids["answer"],)]
 
 
+def test_search_returns_excerpts_and_get_the_full_entry(tmp_path: Path, daemon: DaemonHandle) -> None:
+    c = client(daemon)
+    ids = seed_answer(c, tmp_path)
+    content = "billing login " + "word " * 100
+    _, written = write_answer(tmp_path, ids["question"], content)
+    items = c.call("search", {"question": "billing api login", "context": {}, "limit": 8})["items"]
+    [item] = [i for i in items if i["id"] == written.id]
+    assert len(item["text"]) <= operations_module.SEARCH_EXCERPT_CHARS and item["text"].endswith("word…")
+    assert c.call("get", {"id": written.id})["content"] == content
+
+
 def test_search_without_session_or_hint_records_no_hint_followed(tmp_path: Path, daemon: DaemonHandle) -> None:
     c = client(daemon)
-    seed_answer(c)
+    seed_answer(c, tmp_path)
     c.call("search", {"question": "billing api login", "context": {}, "limit": 5})
     assert db(tmp_path, "select count(*) from event where type = 'hint_followed'")[0][0] == 0
     assert db(tmp_path, "select session_id from event where type = 'question_asked'") == [(None,)]
@@ -691,7 +687,7 @@ def test_hint_records_only_the_items_that_made_it_into_the_text(
     tmp_path: Path, make_daemon: Callable[..., DaemonHandle]
 ) -> None:
     c = client(make_daemon(hint_threshold=0.0, hint_max_items=1))
-    first = seed_answer(c)
+    seed_answer(c, tmp_path)
     second = c.call(
         "create_question",
         {
@@ -703,17 +699,7 @@ def test_hint_records_only_the_items_that_made_it_into_the_text(
         },
         CTX,
     )
-    c.call(
-        "record_answer",
-        {
-            "question_id": second,
-            "context_values": {},
-            "content": "billing api authentication is oauth",
-            "verification": "self",
-            "source_id": first["source"],
-        },
-        {**CTX, "evidence": [first["source"]]},
-    )
+    write_answer(tmp_path, second, "billing api authentication is oauth")
     assert c.call("hint", {"session_id": "s", "prompt": "which authentication does the billing api require"})["text"]
     assert db(tmp_path, "select count(*) from event where type = 'shown_in_hint'")[0][0] == 1
 
@@ -739,39 +725,32 @@ def test_closing_server_refuses_new_connections(tmp_path: Path) -> None:
 def test_get_answer_case_question_and_unknown_id(tmp_path: Path, daemon: DaemonHandle) -> None:
     c = client(daemon)
     raw = capture_two(tmp_path, c)
-    ids = seed_answer(c, verification="human", evidence=[raw[0]])
+    ids = seed_answer(c, tmp_path, verification="human", evidence=[raw[0]])
     answer = c.call("get", {"id": ids["answer"]})
     assert answer["content"].startswith("The billing api") and answer["verification"] == "human"
     assert answer["source"] == {"kind": "own_execution", "location": "run 1", "trust": "high"}
     assert answer["status"] == "active" and answer["question_id"] == ids["question"]
     assert answer["validity"]["valid_from"] == "2026-01-01T00:00:00Z" and answer["context"] == {}
     assert answer["evidence"] == [ids["source"], raw[0]]
-    assert answer["stats"]["confirmed"] == {"human": 1}
-    case_id = c.call(
-        "record_case",
-        case_args(
-            "deploy the app",
-            decomposition=[{"question_id": ids["question"], "position": 0}],
-            success_criterion="app is up",
-            criterion_set_at="2026-01-02T00:00:00+00:00",
-            verifiability="human",
-            verification="human",
-            raw_capture_ids=raw,
-        ),
-        CTX,
+    case = case_args(
+        "deploy the app",
+        questions=[{"question": ids["question"]}],
+        success_criterion="app is up",
+        criterion_set_at="2026-01-02T00:00:00+00:00",
+        verifiability="human",
+        verification="human",
+        raw_capture_ids=raw,
     )
-    c.call(
-        "record_hypothesis",
-        {
-            "case_id": case_id,
-            "statement": "token expired",
-            "context_values": {"env": "prod"},
-            "outcome": "refuted",
-            "suspected_cause": "wrong scope",
-            "question_id": ids["question"],
-        },
-        {**CTX, "evidence": [raw[0]]},
-    )
+    hypothesis = {
+        "statement": "token expired",
+        "context_values": {"env": "prod"},
+        "outcome": "refuted",
+        "suspected_cause": "wrong scope",
+        "question": ids["question"],
+        "raw_capture_ids": [raw[0]],
+        "justification": "tested",
+    }
+    case_id = c.call("record_report", {"case": case, "hypotheses": [hypothesis]}, REPORT_CTX)["case"]
     case = c.call("get", {"id": case_id})
     assert case["task"] == "deploy the app" and case["language"] == "en"
     assert case["criterion"] == {"text": "app is up", "set_at": "2026-01-02T00:00:00Z"}
@@ -789,24 +768,13 @@ def test_get_answer_case_question_and_unknown_id(tmp_path: Path, daemon: DaemonH
         assert e.value.code == "invalid"
 
 
-def test_get_does_not_serve_quarantined_answers(daemon: DaemonHandle) -> None:
+def test_get_does_not_serve_quarantined_answers(tmp_path: Path, daemon: DaemonHandle) -> None:
     c = client(daemon)
-    ids = seed_answer(c)
-    low = c.call("create_source", {"kind": "web", "location": "x", "trust": "low"}, CTX)
-    result = c.call(
-        "record_answer",
-        {
-            "question_id": ids["question"],
-            "context_values": {},
-            "content": "unverified claim",
-            "verification": "none",
-            "source_id": low,
-        },
-        {**CTX, "evidence": [low]},
-    )
-    assert result["store"] == "quarantine"
+    ids = seed_answer(c, tmp_path)
+    _, answer = write_answer(tmp_path, ids["question"], "unverified claim", verification="none", trust="low")
+    assert answer.store == "quarantine"
     with pytest.raises(DaemonError) as e:
-        c.call("get", {"id": result["id"]})
+        c.call("get", {"id": answer.id})
     assert e.value.code == "invalid"
 
 
@@ -816,10 +784,16 @@ def test_get_raw_evidence_by_ids_and_by_case_with_cap(tmp_path: Path, daemon: Da
     contents = {r[0]: r[1] for r in db(tmp_path, "select id, content from raw_capture")}
     by_ids = c.call("get_raw_evidence", {"capture_ids": [*raw, "missing", raw[0]], "max_chars": 10_000})["excerpts"]
     assert [e["id"] for e in by_ids] == raw
-    assert {e["id"]: e["content"] for e in by_ids} == contents and by_ids[0]["language"] in ("de", "en", "und")
+    transcript, snapshot = by_ids
+    assert json.loads(transcript["content"]) == {"unparsed": contents[raw[0]].strip()} and by_ids[0]["language"] in (
+        "de",
+        "en",
+        "und",
+    )
+    assert json.loads(snapshot["content"]) == {"role": "assistant", "text": contents[raw[1]]}
     capped = c.call("get_raw_evidence", {"capture_ids": raw, "max_chars": 4})["excerpts"]
     assert len(capped) == 1 and len(capped[0]["content"]) == 4
-    case_id = c.call("record_case", case_args(verification="human", raw_capture_ids=raw), CTX)
+    case_id = record_case(c, verification="human", raw_capture_ids=raw)["case"]
     by_case = c.call("get_raw_evidence", {"case_id": case_id, "max_chars": 10_000})["excerpts"]
     assert sorted(e["id"] for e in by_case) == sorted(raw)
     both = c.call("get_raw_evidence", {"case_id": case_id, "capture_ids": raw, "max_chars": 10_000})["excerpts"]
@@ -828,6 +802,114 @@ def test_get_raw_evidence_by_ids_and_by_case_with_cap(tmp_path: Path, daemon: Da
     assert sum(len(e["content"]) for e in total) == 6
     with pytest.raises(DaemonError) as e:
         c.call("get_raw_evidence", {"max_chars": 5})
+    assert e.value.code == "invalid"
+
+
+def test_get_raw_evidence_reads_on_with_offset_across_captures(tmp_path: Path, daemon: DaemonHandle) -> None:
+    c = client(daemon)
+    raw = capture_two(tmp_path, c)
+    whole = c.call("get_raw_evidence", {"capture_ids": raw, "max_chars": 10_000})
+    text = "".join(e["content"] for e in whole["excerpts"])
+    assert whole["total_chars"] == len(text) and whole["next_offset"] is None
+    pages, offset = [], 0
+    while offset is not None:
+        page = c.call("get_raw_evidence", {"capture_ids": raw, "max_chars": 7, "offset": offset})
+        pages += [e["content"] for e in page["excerpts"]]
+        offset = page["next_offset"]
+    assert "".join(pages) == text
+    exact = c.call("get_raw_evidence", {"capture_ids": raw, "max_chars": len(text)})
+    assert exact["next_offset"] is None
+    beyond = c.call("get_raw_evidence", {"capture_ids": raw, "max_chars": 7, "offset": len(text)})
+    assert beyond == {"excerpts": [], "total_chars": len(text), "next_offset": None}
+
+
+def test_get_raw_evidence_searches_several_texts_in_one_call(tmp_path: Path, daemon: DaemonHandle) -> None:
+    c = client(daemon)
+    raw = capture_two(tmp_path, c)
+    found = c.call("get_raw_evidence", {"capture_ids": raw, "max_chars": 4000, "contains": ["FINAL", "nowhere"]})
+    [final, nowhere] = found["matches"]
+    assert nowhere == {"contains": "nowhere", "hits": 0, "excerpts": []}
+    [excerpt] = final["excerpts"]
+    assert final["hits"] == 1 and excerpt["id"] == raw[1]
+    whole = c.call("get_raw_evidence", {"capture_ids": [raw[1]], "max_chars": 4000, "offset": excerpt["offset"]})
+    assert whole["excerpts"][0]["content"] == excerpt["content"]
+
+
+def test_evidence_search_prefers_results_over_claims_and_then_the_newest(tmp_path: Path, daemon: DaemonHandle) -> None:
+    c = client(daemon)
+    path = tmp_path / "t.jsonl"
+    texts = ["needle old", "needle new", *(f"needle claim {i} " + "x" * 300 for i in range(20))]
+    entries = [
+        {"type": "user" if i < 2 else "assistant", "origin": {"kind": "human"}, "message": {"content": text}}
+        for i, text in enumerate(texts)
+    ]
+    path.write_text("".join(json.dumps(e) + "\n" for e in entries))
+    c.call("capture", {"session_id": "s", "transcript_path": str(path)})
+    raw = [r[0] for r in db(tmp_path, "select id from raw_capture")]
+
+    def shown(max_chars: int) -> list[str]:
+        args = {"capture_ids": raw, "max_chars": max_chars, "contains": ["needle"]}
+        [match] = c.call("get_raw_evidence", args)["matches"]
+        assert match["hits"] == 22
+        return [e["content"] for e in match["excerpts"]]
+
+    assert [json.loads(content)["text"] for content in shown(100)] == ["needle new"]
+    old, new, claim = shown(600)
+    assert "needle old" in old and "needle new" in new and "needle claim 19" in claim
+    assert shown(20) == [new]  # the best hit is shown in full even if it exceeds the budget
+
+
+def test_every_searched_text_gets_the_same_share(tmp_path: Path, daemon: DaemonHandle) -> None:
+    c = client(daemon)
+    path = tmp_path / "t.jsonl"
+    path.write_text("".join(json.dumps({"type": "assistant", "message": {"content": "a b"}}) + "\n" for _ in range(50)))
+    c.call("capture", {"session_id": "s", "transcript_path": str(path)})
+    raw = [r[0] for r in db(tmp_path, "select id from raw_capture")]
+    size = len('{"role":"assistant","text":"a b"}\n')
+    args = {"capture_ids": raw, "max_chars": 10 * size, "contains": ["a", "b"]}
+    assert [len(m["excerpts"]) for m in c.call("get_raw_evidence", args)["matches"]] == [5, 5]
+
+
+def test_the_captures_of_a_case_are_searched_from_old_to_new(tmp_path: Path, daemon: DaemonHandle) -> None:
+    c = client(daemon)
+    path = tmp_path / "t.jsonl"
+    path.touch()
+    for i in range(6):
+        write_lines(path, f"needle {i}", append=True)
+        c.call("capture", {"session_id": "s", "transcript_path": str(path)})
+    raw = [r[0] for r in db(tmp_path, "select id from raw_capture order by rowid")]
+    case_id = record_case(c, raw_capture_ids=sorted(raw))["case"]
+    args = {"case_id": case_id, "max_chars": 4000, "contains": ["needle"]}
+    [match] = c.call("get_raw_evidence", args)["matches"]
+    assert len(raw) == 6 and [e["id"] for e in match["excerpts"]] == raw
+
+
+def test_get_raw_evidence_is_capped_per_call(tmp_path: Path, daemon: DaemonHandle) -> None:
+    c = client(daemon)
+    cap = operations_module.MAX_EVIDENCE_CHARS
+    transcript = tmp_path / "t.jsonl"
+    write_lines(transcript, "x" * (cap + 1))
+    c.call("capture", {"session_id": "s", "transcript_path": str(transcript)})
+    raw = [r[0] for r in db(tmp_path, "select id from raw_capture")]
+    page = c.call("get_raw_evidence", {"capture_ids": raw, "max_chars": 10 * cap})
+    assert len(page["excerpts"][0]["content"]) == cap and page["next_offset"] == cap
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"max_chars": 0},
+        {"offset": -1},
+        {"contains": "text"},
+        {"contains": []},
+        {"contains": [" "]},
+        {"contains": ["x"] * 7},
+        {"contains": ["x"], "offset": 0},
+    ],
+)
+def test_get_raw_evidence_rejects_bad_arguments(daemon: DaemonHandle, bad: dict[str, Any]) -> None:
+    with pytest.raises(DaemonError) as e:
+        client(daemon).call("get_raw_evidence", {"capture_ids": ["x"], "max_chars": 5, **bad})
     assert e.value.code == "invalid"
 
 
@@ -908,7 +990,8 @@ def test_session_evidence_captures_up_to_now_and_lists_transcript_captures(
     second = c.call("session_evidence", {"session_id": "s"})
     assert len(second["capture_ids"]) == 2 and second["capture_ids"][0] == first["capture_ids"][0]
     contents = [r[0] for r in db(tmp_path, "select content from raw_capture order by byte_start")]
-    assert second["chars"] == sum(len(x) for x in contents) and "second line" in contents[1]
+    evidence = c.call("get_raw_evidence", {"capture_ids": second["capture_ids"], "max_chars": 10_000})
+    assert second["chars"] == evidence["total_chars"] and "second line" in contents[1]
     assert c.call("session_evidence", {"session_id": "s"}) == second  # nothing new: same answer
     assert db(tmp_path, "select count(*) from raw_capture where kind = 'stop_snapshot'")[0][0] == 0
 
@@ -973,43 +1056,31 @@ def test_session_evidence_needs_a_stored_transcript_path(daemon: DaemonHandle) -
 
 def test_similar_cases_share_a_family_and_others_do_not(daemon: DaemonHandle) -> None:
     c = client(daemon)
-    first = c.call("record_case", case_args("deploy billing service to production"), CTX)
-    second = c.call("record_case", case_args("deploy billing service to production"), CTX)
-    other = c.call("record_case", case_args("alpha beta gamma delta epsilon zeta eta theta iota"), CTX)
+    first = record_case(c, "deploy billing service to production")["case"]
+    second = record_case(c, "deploy billing service to production")["case"]
+    other = record_case(c, "alpha beta gamma delta epsilon zeta eta theta iota")["case"]
     families = {i: c.call("get", {"id": i})["family_id"] for i in (first, second, other)}
     assert families[first] == families[second] != families[other]
 
 
 def test_a_follow_up_case_names_the_case_it_continues(daemon: DaemonHandle) -> None:
     c = client(daemon)
-    first = c.call("record_case", case_args("deploy billing service to production"), CTX)
-    second = c.call("record_case", case_args("roll back the billing deployment", follows=first), CTX)
+    first = record_case(c, "deploy billing service to production")["case"]
+    second = record_case(c, "roll back the billing deployment", follows=first)["case"]
     assert c.call("get", {"id": second})["follows"] == first
     assert c.call("get", {"id": first})["follows"] is None
     with pytest.raises(DaemonError) as unknown:
-        c.call("record_case", case_args(follows="case_ghost"), CTX)
+        record_case(c, follows="case_ghost")
     assert unknown.value.code == "rejected"
     with pytest.raises(DaemonError) as not_text:
-        c.call("record_case", case_args(follows=[first]), CTX)
+        record_case(c, follows=[first])
     assert not_text.value.code == "invalid"
-
-
-def test_logic_and_human_answers_record_confirmed(tmp_path: Path, daemon: DaemonHandle) -> None:
-    c = client(daemon)
-    raw = capture_two(tmp_path, c)
-    seed_answer(c, verification="logic", evidence=[raw[0]])
-    seed_answer(c, verification="self")
-    assert db(tmp_path, "select count(*), min(session_id) from event where type = 'confirmed'") == [(1, "hooked")]
 
 
 def test_write_validation_errors_are_invalid_and_rejections_are_rejected(daemon: DaemonHandle) -> None:
     c = client(daemon)
     bad_args: list[tuple[str, dict[str, Any]]] = [
         ("map_alias", {"phrasing": "p", "question_id": "q", "mapped_by": "memory", "confidence": "high"}),
-        ("record_case", case_args(decomposition=[{"question_id": "q"}])),
-        ("record_case", case_args(decomposition=["q"])),
-        ("record_case", case_args(criterion_set_at="yesterday")),
-        ("record_case", case_args(raw_capture_ids="raw")),
         (
             "create_question",
             {"template": "t", "params_schema": {}, "categories": [], "volatile": 0, "why_no_existing": "w"},
@@ -1029,32 +1100,8 @@ def test_write_validation_errors_are_invalid_and_rejections_are_rejected(daemon:
         )
     assert e.value.code == "rejected"
     with pytest.raises(DaemonError) as e:
-        c.call("record_case", case_args(), {**CTX, "actor": "hook"})
+        c.call("propose_term", TERM, {**CTX, "actor": "hook"})
     assert e.value.code == "rejected"
-
-
-def test_record_usage_feedback(tmp_path: Path, daemon: DaemonHandle) -> None:
-    c = client(daemon)
-    ids = seed_answer(c)
-    assert c.call("record_usage_feedback", {"item_id": ids["answer"], "helped": "yes", "verification": "logic"}) == {}
-    assert (
-        c.call(
-            "record_usage_feedback",
-            {"item_id": ids["answer"], "helped": "no", "verification": "self", "session_id": "s"},
-        )
-        == {}
-    )
-    assert dict(db(tmp_path, "select type, count(*) from event group by type")) == {"feedback": 2, "used": 1}
-    stats = c.call("get", {"id": ids["answer"]})["stats"]
-    assert stats["helped"] == {"logic": 1} and stats["harmed"] == {"self": 1} and stats["used"] == 1
-    for args in (
-        {"item_id": ids["answer"], "helped": "maybe", "verification": "logic"},
-        {"item_id": ids["answer"], "helped": "yes", "verification": "sure"},
-        {"item_id": "nope", "helped": "yes", "verification": "logic"},
-    ):
-        with pytest.raises(DaemonError) as e:
-            c.call("record_usage_feedback", args)
-        assert e.value.code == "invalid"
 
 
 # ---- session stamping and report_due ---------------------------------------------------------------
@@ -1071,12 +1118,12 @@ def test_write_is_stamped_by_tool_use_id(tmp_path: Path, daemon: DaemonHandle) -
         session_id="s9",
         agent_type="memory",
         agent_id="a1",
-        tool="mcp__silly_questions__create_source",
+        tool="mcp__silly_questions__propose_term",
         tool_use_id="toolu_1",
         phase="pre",
         ok=None,
     )
-    c.call("create_source", {"kind": "test", "location": "l", "trust": "high"}, {**CTX, "tool_use_id": "toolu_1"})
+    c.call("propose_term", TERM, {**CTX, "tool_use_id": "toolu_1"})
     rows = db(tmp_path, "select session_id, agent_type from protocol order by rowid")
     assert rows == [("s9", "memory")]
 
@@ -1087,7 +1134,7 @@ def make_ops(tmp_path: Path) -> Iterator[Callable[..., MemoryOperations]]:
 
     def make(now: list[float], **changes: Any) -> MemoryOperations:
         settings = replace(load_settings({"SQ_DATA_DIR": str(tmp_path), "SQ_VECTOR_DIM": "8"}), **changes)
-        conn = open_store(tmp_path / "m.db", tmp_path / "q.db", vector_dim=8)
+        conn = open_store(settings.main_db, settings.quarantine_db, vector_dim=8)
         opened.append(conn)
         return MemoryOperations(
             conn,
@@ -1109,17 +1156,17 @@ def test_context_without_tool_use_id_and_session_uses_the_latest_pre_report_for_
     # Stamping only: such a write is not authorized (no tool_use_id), see the write authorization tests.
     ops = make_ops([100.0])
     for fields in (
-        {"session_id": "old", "tool": "mcp__silly_questions__create_source", "phase": "pre"},
-        {"session_id": "new", "agent_type": "memory", "tool": "mcp__silly_questions__create_source", "phase": "pre"},
+        {"session_id": "old", "tool": "mcp__silly_questions__propose_term", "phase": "pre"},
+        {"session_id": "new", "agent_type": "memory", "tool": "mcp__silly_questions__propose_term", "phase": "pre"},
         {"session_id": "other", "tool": "mcp__silly_questions__create_question", "phase": "pre"},
-        {"session_id": "post", "tool": "mcp__silly_questions__create_source", "phase": "post"},
+        {"session_id": "post", "tool": "mcp__silly_questions__propose_term", "phase": "post"},
     ):
         ops.handle("report_tool_call", fields, None)
-    context = ops._context("create_source", CTX)
+    context = ops._context("propose_term", CTX)
     assert (context.session_id, context.agent_type) == ("new", "memory")
-    assert ops._context("create_source", {**CTX, "session_id": "explicit"}).session_id == "explicit"
+    assert ops._context("propose_term", {**CTX, "session_id": "explicit"}).session_id == "explicit"
     with pytest.raises(WriteRejected, match="no tool_use_id"):
-        ops.handle("create_source", SOURCE, CTX)
+        ops.handle("propose_term", TERM, CTX)
 
 
 def test_old_pre_reports_are_not_used_for_stamping(make_ops: Callable[..., MemoryOperations]) -> None:
@@ -1127,17 +1174,17 @@ def test_old_pre_reports_are_not_used_for_stamping(make_ops: Callable[..., Memor
     ops = make_ops(now)
     ops.handle(
         "report_tool_call",
-        {"session_id": "s", "tool": "mcp__silly_questions__create_source", "phase": "pre"},
+        {"session_id": "s", "tool": "mcp__silly_questions__propose_term", "phase": "pre"},
         None,
     )
     now[0] += 10.1
-    assert ops._context("create_source", CTX).session_id is None
+    assert ops._context("propose_term", CTX).session_id is None
 
 
 def test_a_direct_call_does_not_wait_for_the_report(make_ops: Callable[..., MemoryOperations]) -> None:
     ops = make_ops([0.0])
     with pytest.raises(operations_module.AwaitingReport):  # the server retries it, the worker never waits
-        ops.handle("create_source", SOURCE, {**CTX, "tool_use_id": "toolu_none"})
+        ops.handle("propose_term", TERM, {**CTX, "tool_use_id": "toolu_none"})
 
 
 def test_remembered_sessions_are_bounded(
@@ -1156,7 +1203,7 @@ def test_unknown_ops_and_missing_context_in_direct_calls(make_ops: Callable[...,
         with pytest.raises(InvalidRequest):
             ops.handle(op, {}, None)
     with pytest.raises(InvalidRequest):
-        ops.handle("create_source", {"kind": "test", "location": "l", "trust": "high"}, None)
+        ops.handle("propose_term", TERM, None)
     context = WriteContext("memory", None, None, "o", "j")
     assert context.run_kind == "real"  # a client-side default; the daemon overrides it on every write
 
@@ -1212,22 +1259,7 @@ def _append_and_capture(c: DaemonClient, path: Path, calls: int, failed: int = 0
 
 
 def _record_case(c: DaemonClient) -> None:
-    c.call(
-        "record_case",
-        {
-            "task": "t",
-            "language": "en",
-            "decomposition": [],
-            "success_criterion": None,
-            "criterion_set_at": None,
-            "verifiability": "none",
-            "outcome": "success",
-            "verification": "self",
-            "raw_capture_ids": [],
-            "categories": [],
-        },
-        {**CTX, "session_id": "s"},
-    )
+    record_case(c, session_id="s")
 
 
 def test_report_due_after_five_tool_calls(tmp_path: Path, daemon: DaemonHandle) -> None:
@@ -1317,10 +1349,9 @@ def _consult(c: DaemonClient, tool_use_id: str, *, records_case: bool) -> None:
         report(c, tool="mcp__silly_questions__search", agent_type="memory", phase=phase)
     if records_case:
         _record_case(c)  # with the hook's pre report (HookedClient)
-        report(c, tool="mcp__silly_questions__record_case", agent_type="memory")
-        for follow_up in ("record_answer", "record_hypothesis", "record_usage_feedback"):
-            for phase in ("pre", "post"):
-                report(c, tool=f"mcp__silly_questions__{follow_up}", agent_type="memory", phase=phase)
+        report(c, tool="mcp__silly_questions__record_report", agent_type="memory")
+        for phase in ("pre", "post"):  # a later write of the subagent is no consultation
+            report(c, tool="mcp__silly_questions__propose_term", agent_type="memory", phase=phase)
     report(c, **agent)
 
 
@@ -1366,7 +1397,7 @@ def pre_report(c: DaemonClient, tool_use_id: str, **fields: Any) -> None:
     report_fields = {
         "session_id": "s",
         "agent_type": "memory",
-        "tool": "mcp__silly_questions__create_source",
+        "tool": "mcp__silly_questions__propose_term",
         "phase": "pre",
         "tool_use_id": tool_use_id,
         **fields,
@@ -1383,7 +1414,7 @@ def test_write_without_tool_use_id_is_rejected(tmp_path: Path, daemon: DaemonHan
     c = raw_client(daemon)
     pre_report(c, "toolu_1", agent_type=actor)  # a matching report does not help without the id in ctx
     with pytest.raises(DaemonError) as e:
-        c.call("create_source", SOURCE, {**CTX, "actor": actor})
+        c.call("propose_term", TERM, {**CTX, "actor": actor})
     assert (e.value.code, e.value.message) == ("rejected", "not authorized: no tool_use_id")
     assert protocol_count(tmp_path) == 0
 
@@ -1392,7 +1423,7 @@ def test_write_without_a_pre_report_is_rejected_after_a_bounded_wait(tmp_path: P
     c = raw_client(daemon)
     started = time.monotonic()
     with pytest.raises(DaemonError) as e:
-        c.call("create_source", SOURCE, {**CTX, "tool_use_id": "toolu_missing"})
+        c.call("propose_term", TERM, {**CTX, "tool_use_id": "toolu_missing"})
     assert time.monotonic() - started >= server_module.REPORT_WAIT_S
     assert (e.value.code, e.value.message) == ("rejected", "not authorized: no hook report for this tool call")
     assert protocol_count(tmp_path) == 0
@@ -1415,7 +1446,7 @@ def test_write_with_a_mismatching_pre_report_is_rejected(
     c = raw_client(daemon)
     pre_report(c, "toolu_1", **fields)
     with pytest.raises(DaemonError) as e:
-        c.call("create_source", SOURCE, {**CTX, "tool_use_id": "toolu_1"})
+        c.call("propose_term", TERM, {**CTX, "tool_use_id": "toolu_1"})
     assert (e.value.code, e.value.message) == ("rejected", f"not authorized: {reason}")
     assert protocol_count(tmp_path) == 0
 
@@ -1426,7 +1457,7 @@ def test_write_with_a_matching_pre_report_is_accepted_and_stamped(
 ) -> None:
     c = raw_client(daemon)
     pre_report(c, "toolu_1", agent_type=actor, session_id="s9")
-    c.call("create_source", SOURCE, {**CTX, "actor": actor, "tool_use_id": "toolu_1", "session_id": "forged"})
+    c.call("propose_term", TERM, {**CTX, "actor": actor, "tool_use_id": "toolu_1", "session_id": "forged"})
     assert db(tmp_path, "select actor, session_id, agent_type from protocol") == [(actor, "s9", actor)]
 
 
@@ -1438,7 +1469,7 @@ def test_a_pre_report_arriving_within_the_wait_is_accepted(tmp_path: Path, daemo
     reporter = threading.Thread(target=report_late)
     reporter.start()
     try:
-        raw_client(daemon).call("create_source", SOURCE, {**CTX, "tool_use_id": "toolu_late"})
+        raw_client(daemon).call("propose_term", TERM, {**CTX, "tool_use_id": "toolu_late"})
     finally:
         reporter.join()
     assert protocol_count(tmp_path) == 1
@@ -1479,19 +1510,19 @@ def test_failed_indexing_after_the_write_returns_the_id_with_a_warning(
         CTX,
     )
     assert alias["warning"] == "post_write_failed: indexing" and alias["id"]
-    case = c.call("record_case", case_args("explode the build"), CTX)
-    assert case["warning"] == "post_write_failed: indexing, family"
-    assert c.call("get", {"id": case["id"]})["task"] == "explode the build"
+    case = record_case(c, "explode the build")
+    assert case["warning"] == "post_write_failed: case indexing, case family"
+    assert c.call("get", {"id": case["case"]})["task"] == "explode the build"
     rows = db(tmp_path, "select reason, payload_json from event where type = 'post_write_failed' order by rowid")
     assert [(r[0], json.loads(r[1])) for r in rows] == [
         ("indexing", {"op": "create_question", "target_id": question["id"], "error": "RuntimeError"}),
         ("indexing", {"op": "map_alias", "target_id": alias["id"], "error": "RuntimeError"}),
-        ("indexing", {"op": "record_case", "target_id": case["id"], "error": "RuntimeError"}),
-        ("family", {"op": "record_case", "target_id": case["id"], "error": "RuntimeError"}),
+        ("indexing", {"op": "record_case", "target_id": case["case"], "error": "RuntimeError"}),
+        ("family", {"op": "record_case", "target_id": case["case"], "error": "RuntimeError"}),
     ]
     assert "op=create_question status=post_write_failed step=indexing error=RuntimeError" in caplog.text
     assert "explode" not in caplog.text and "CUDA" not in caplog.text
-    assert c.call("create_source", SOURCE, CTX).startswith("src")  # writes without a failure keep their result
+    assert c.call("propose_term", TERM, CTX).startswith("term")  # writes without a failure keep their result
 
 
 def test_failed_family_assignment_keeps_the_case_and_its_bookkeeping(
@@ -1503,9 +1534,9 @@ def test_failed_family_assignment_keeps_the_case_and_its_bookkeeping(
     monkeypatch.setattr(operations_module, "find_family", broken)
     c = client(daemon)
     report(c, tool="Agent", subagent_type="memory", phase="pre", ok=None)
-    case = c.call("record_case", case_args(), {**CTX, "session_id": "s"})
-    assert case["warning"] == "post_write_failed: family"
-    assert c.call("get", {"id": case["id"]})["kind"] == "case"
+    case = record_case(c, session_id="s")
+    assert case["warning"] == "post_write_failed: case family"
+    assert c.call("get", {"id": case["case"]})["kind"] == "case"
     assert c.call("report_due", {"session_id": "s"})["due"] is False  # the recorded case still covers the consultation
     assert db(tmp_path, "select reason, session_id from event where type = 'post_write_failed'") == [("family", "s")]
 
@@ -1536,9 +1567,8 @@ def seed_ops_answer(ops: MemoryOperations) -> str:
             "why_no_existing": "empty store",
         },
     )
-    source = ops_write(ops, "create_source", SOURCE)
-    answer = {"question_id": question, "context_values": {}, "content": "oauth", "verification": "self"}
-    return str(ops_write(ops, "record_answer", {**answer, "source_id": source}, {**CTX, "evidence": [source]})["id"])
+    _, answer = write_answer(Path(ops._settings.data_dir), question, "oauth")
+    return answer.id
 
 
 def event_count(ops: MemoryOperations, sql_where: str) -> int:
@@ -1564,3 +1594,232 @@ def test_hint_without_a_deadline_is_unchanged(make_ops: Callable[..., MemoryOper
     assert ops._last_hint["s"] == [answer] and event_count(ops, "type = 'shown_in_hint'") == 1
     with pytest.raises(InvalidRequest):
         ops.handle("hint", {"session_id": "s", "prompt": HINT_PROMPT, "deadline": "soon"}, None)
+
+
+# ---- record_report ---------------------------------------------------------------------------------
+
+
+def report_args(**changes: Any) -> dict[str, Any]:
+    """A report with every section; the feedback names no item yet."""
+    args: dict[str, Any] = {
+        "case": case_args("fix the billing login", questions=[{"question": "new:q1"}]),
+        "questions": [
+            {
+                "ref": "new:q1",
+                "template": "Which authentication does the billing api require?",
+                "params_schema": {},
+                "categories": ["api"],
+                "volatile": False,
+                "why_no_existing": "empty store",
+                "justification": "asked",
+            }
+        ],
+        "aliases": [
+            {"phrasing": "billing api login", "question": "new:q1", "confidence": 0.9, "justification": "same meaning"}
+        ],
+        "sources": [{"ref": "new:s1", "kind": "test", "location": "l", "trust": "high", "justification": "own test"}],
+        "answers": [
+            {
+                "question": "new:q1",
+                "source": "new:s1",
+                "context_values": {},
+                "content": "The billing api requires an oauth bearer token",
+                "verification": "self",
+                "raw_capture_ids": [],
+                "justification": "knowledge gained",
+            }
+        ],
+        "hypotheses": [
+            {
+                "statement": "basic auth is enough",
+                "context_values": {},
+                "outcome": "refuted",
+                "suspected_cause": "the api changed",
+                "raw_capture_ids": [],
+                "justification": "tested",
+            }
+        ],
+    }
+    return {**args, **changes}
+
+
+def test_record_report_stores_indexes_and_confirms_everything(tmp_path: Path, daemon: DaemonHandle) -> None:
+    c = client(daemon)
+    [capture, _] = capture_two(tmp_path, c)
+    args = report_args()
+    args["answers"][0] |= {"verification": "logic", "raw_capture_ids": [capture]}
+    result = c.call("record_report", args, REPORT_CTX)
+    assert "warning" not in result
+    question, [answer] = result["questions"]["new:q1"], result["answers"]
+    assert answer["store"] == "main"
+    items = c.call("search", {"question": "billing api login", "context": {}, "limit": 5})["items"]
+    assert question in {item["question_id"] for item in items}
+    for table, key in (("question", question), ("alias", result["aliases"][0]), ("case", result["case"])):
+        assert db_vec_count(tmp_path, table, key) == 1, table
+    assert db(tmp_path, "select item_id from event where type = 'confirmed'") == [(answer["id"],)]
+    assert db(tmp_path, "select distinct session_id, agent_type from protocol where actor = 'memory'") == [
+        ("hooked", "memory")
+    ]
+
+
+def test_only_logic_and_human_answers_of_a_report_are_confirmed(tmp_path: Path, daemon: DaemonHandle) -> None:
+    c = client(daemon)
+    [capture, _] = capture_two(tmp_path, c)
+    args = report_args()
+    [answer] = args["answers"]
+    args["answers"] = [
+        {**answer, "content": f"checked by {level}", "verification": level, "raw_capture_ids": [capture]}
+        for level in ("logic", "human", "self")
+    ]
+    logic, human, _ = (written["id"] for written in c.call("record_report", args, REPORT_CTX)["answers"])
+    confirmed = db(tmp_path, "select item_id, payload_json from event where type = 'confirmed' order by rowid")
+    assert [(item, json.loads(payload)) for item, payload in confirmed] == [
+        (logic, {"verification": "logic"}),
+        (human, {"verification": "human"}),
+    ]
+    assert c.call("get", {"id": human})["stats"]["confirmed"] == {"human": 1}
+
+
+def db_vec_count(tmp_path: Path, kind: str, key: str) -> int:
+    conn = open_store(tmp_path / "memory.db", tmp_path / "quarantine.db", vector_dim=8)
+    try:
+        return int(conn.execute(f"select count(*) from vec_{kind} where key = ?", (key,)).fetchone()[0])
+    finally:
+        conn.close()
+
+
+def test_a_report_covers_the_consultation_and_the_work_before_it(tmp_path: Path, daemon: DaemonHandle) -> None:
+    c = client(daemon)
+    report(c, tool="Agent", subagent_type="memory", phase="pre", ok=None)
+    _append_and_capture(c, tmp_path / "t.jsonl", calls=5)
+    c.call("record_report", report_args(), {**REPORT_CTX, "session_id": "s"})
+    assert c.call("report_due", {"session_id": "s"})["due"] is False
+
+
+def test_the_case_of_a_similar_report_joins_the_family(tmp_path: Path, daemon: DaemonHandle) -> None:
+    c = client(daemon)
+    for _ in range(2):
+        c.call("record_report", report_args(), REPORT_CTX)
+    assert db(tmp_path, "select count(*), count(distinct family_id) from task_case") == [(2, 1)]
+
+
+def test_a_report_stays_stored_when_the_failure_events_cannot_be_written_either(
+    tmp_path: Path, daemon: DaemonHandle, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise sqlite3.OperationalError("disk full")
+
+    [capture, _] = capture_two(tmp_path, client(daemon))
+    monkeypatch.setattr(operations_module._Events, "record", broken)
+    args = report_args(feedback=[{"item_id": "ans_x", "helped": "no", "verification": "self"}])
+    args["answers"][0] |= {"verification": "logic", "raw_capture_ids": [capture]}
+    result = client(daemon).call("record_report", args, REPORT_CTX)
+    assert result["warning"] == "post_write_failed: answers[0] event, feedback[0] ans_x"
+    assert "status=event_failed step=feedback error=OperationalError" in caplog.text
+
+
+def test_report_feedback_is_recorded_and_an_unknown_item_only_warns(tmp_path: Path, daemon: DaemonHandle) -> None:
+    c = client(daemon)
+    first = c.call("record_report", report_args(), REPORT_CTX)
+    result = c.call(
+        "record_report",
+        report_args(
+            feedback=[
+                {"item_id": first["answers"][0]["id"], "helped": "yes", "verification": "self"},
+                {"item_id": "ans_typo", "helped": "no", "verification": "self"},
+                {"item_id": first["case"], "helped": "no", "verification": "self"},
+            ]
+        ),
+        REPORT_CTX,
+    )
+    assert result["warning"] == "post_write_failed: feedback[1] ans_typo"
+    stats = c.call("get", {"id": first["answers"][0]["id"]})["stats"]
+    assert stats["helped"] == {"self": 1} and stats["used"] == 1
+    assert db(
+        tmp_path, "select type, item_id, session_id from event where type in ('feedback', 'used') order by rowid"
+    ) == [
+        ("feedback", first["answers"][0]["id"], "hooked"),
+        ("used", first["answers"][0]["id"], "hooked"),
+        ("feedback", first["case"], "hooked"),
+    ]
+
+
+def test_failed_steps_after_a_report_name_their_entries_and_keep_the_writes(
+    tmp_path: Path, make_daemon: Callable[..., DaemonHandle], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c = client(make_daemon(embedder=ExplodingEmbedder(dim=8)))
+    first = c.call("record_report", report_args(), REPORT_CTX)
+
+    def broken(*args: Any) -> None:
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(MemoryOperations, "_record_feedback", broken)
+    args = report_args(feedback=[{"item_id": first["case"], "helped": "yes", "verification": "self"}])
+    args["questions"][0]["template"] = "How do I explode the build?"
+    result = c.call("record_report", args, REPORT_CTX)
+    assert result["warning"] == f"post_write_failed: questions[0] indexing, feedback[0] {first['case']}"
+    assert c.call("get", {"id": result["questions"]["new:q1"]})["template"] == "How do I explode the build?"
+    rows = db(tmp_path, "select payload_json from event where type = 'post_write_failed' order by rowid")
+    assert [json.loads(row[0])["op"] for row in rows] == ["create_question", "record_usage_feedback"]
+
+
+def test_a_report_with_an_untrusted_source_puts_the_answer_into_quarantine(daemon: DaemonHandle) -> None:
+    source = {"ref": "new:s1", "kind": "web_page", "location": "l", "trust": "low", "justification": "read"}
+    result = client(daemon).call("record_report", report_args(sources=[source]), REPORT_CTX)
+    assert result["answers"][0]["store"] == "quarantine"
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"extra": []}, "unknown arguments: ['extra']"),
+        ({"answers": {}}, "answers: expected a list"),
+        ({"answers": ["x"]}, "answers[0]: expected an object"),
+        ({"answers": [{}]}, "answers[0]: missing argument: question"),
+        ({"case": None}, "case: expected an object"),
+        ({"case": case_args(criterion_set_at="yesterday")}, "case: invalid argument: criterion_set_at"),
+        ({"case": case_args(raw_capture_ids="raw")}, "case: invalid argument: raw_capture_ids"),
+        ({"feedback": [{"item_id": "a", "helped": "maybe", "verification": "self"}]}, "feedback[0]: invalid argument"),
+        ({"feedback": [{"item_id": "a", "helped": "yes", "verification": "sure"}]}, "feedback[0]: invalid argument"),
+    ],
+)
+def test_malformed_reports_are_invalid_and_name_the_place(
+    tmp_path: Path, daemon: DaemonHandle, change: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(DaemonError) as e:
+        client(daemon).call("record_report", report_args(**change), REPORT_CTX)
+    assert e.value.code == "invalid" and message in e.value.message
+    assert protocol_count(tmp_path) == 0
+
+
+def test_a_report_needs_a_case_and_names_a_malformed_case_question(daemon: DaemonHandle) -> None:
+    c = client(daemon)
+    with pytest.raises(DaemonError, match="missing argument: case"):
+        c.call("record_report", {}, REPORT_CTX)
+    args = report_args()
+    args["case"]["questions"] = [{}]
+    with pytest.raises(DaemonError, match=r"case: questions\[0\]: missing argument: question"):
+        c.call("record_report", args, REPORT_CTX)
+
+
+def test_a_report_needs_the_hook_report_of_the_memory_agent_for_this_tool(tmp_path: Path, daemon: DaemonHandle) -> None:
+    c = raw_client(daemon)
+    with pytest.raises(DaemonError, match="no tool_use_id"):
+        c.call("record_report", report_args(), REPORT_CTX)
+    pre_report(c, "t1", tool="mcp__silly_questions__record_case")
+    with pytest.raises(DaemonError, match="for another tool"):
+        c.call("record_report", report_args(), {**REPORT_CTX, "tool_use_id": "t1"})
+    pre_report(c, "t2", tool="mcp__silly_questions__record_report", agent_type="reasoner")
+    with pytest.raises(DaemonError, match="from another agent"):
+        c.call("record_report", report_args(), {**REPORT_CTX, "tool_use_id": "t2"})
+    assert protocol_count(tmp_path) == 0
+
+
+def test_the_evaluation_funnel_sees_a_bundled_report(tmp_path: Path, daemon: DaemonHandle) -> None:
+    result = client(daemon).call("record_report", report_args(), {**REPORT_CTX, "session_id": "s-o"})
+    conn = funnel_module.open_readonly(tmp_path)
+    try:
+        written = funnel_module._written(conn, ["s-o"])
+    finally:
+        conn.close()
+    assert funnel_module._stored(written, ["OAUTH bearer"]) and result["hypotheses"][0] in written
