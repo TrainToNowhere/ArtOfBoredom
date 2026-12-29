@@ -74,9 +74,10 @@ make daemon-stop      # stop the service (writes a backup)
   plugins and permissions) or your MCP servers from the Claude Code configuration, so that nothing interferes with the
   memory. Your git allow and deny rules are copied into `config/reasoner-settings.json`; update that file when you
   change them.
-- **Git:** the reasoner may `git add`, `git commit` and `git push` without asking; tags, hard resets
-  and the usual spellings of a force push are denied (not all, see "Safety rules"). It follows the `## Git` section of your global `CLAUDE.md`, read at every start, so changes there
-  apply to the next session. Without that section it commits and pushes only when you ask.
+- **Git:** the reasoner may `git add`, `git commit` and `git push` without asking; tags, hard resets and the usual
+  spellings of a force push are denied (not all, see "Safety rules"). It follows the `## Git` section of your global
+  `CLAUDE.md`, read at every start, so changes there apply to the next session. Without that section it commits and
+  pushes only when you ask.
 - **Your MCP servers:** list the ones the reasoner may use in `~/.config/silly-questions/mcp.json`, in Claude Code's
   `--mcp-config` format (`{"mcpServers": {"<name>": {"command": "..."}}}`; names only with letters, digits, `_` and
   `-`). Keep the file private (`chmod 600`), entries may hold tokens. A server you add to Claude Code later must be
