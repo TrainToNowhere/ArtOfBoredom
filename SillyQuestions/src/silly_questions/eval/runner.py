@@ -91,9 +91,11 @@ SETTINGS_FILE = REPO / "config" / "reasoner-settings.json"
 DENIED_TOOLS = (
     "Bash(git commit)",
     "Bash(git commit *)",
+    "Bash(git * commit)",
     "Bash(git * commit *)",
     "Bash(git push)",
     "Bash(git push *)",
+    "Bash(git * push)",
     "Bash(git * push *)",
 )
 PYTHON = REPO / ".venv" / "bin" / "python"
