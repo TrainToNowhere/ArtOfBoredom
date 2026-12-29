@@ -74,8 +74,8 @@ make daemon-stop      # stop the service (writes a backup)
   plugins and permissions) or your MCP servers from the Claude Code configuration, so that nothing interferes with the
   memory. Your git allow and deny rules are copied into `config/reasoner-settings.json`; update that file when you
   change them.
-- **Git:** the reasoner may `git add`, `git commit` and `git push` without asking; force pushes, tags and hard resets
-  are denied. It follows the `## Git` section of your global `CLAUDE.md`, read at every start, so changes there
+- **Git:** the reasoner may `git add`, `git commit` and `git push` without asking; tags, hard resets
+  and the usual spellings of a force push are denied (not all, see "Safety rules"). It follows the `## Git` section of your global `CLAUDE.md`, read at every start, so changes there
   apply to the next session. Without that section it commits and pushes only when you ask.
 - **Your MCP servers:** list the ones the reasoner may use in `~/.config/silly-questions/mcp.json`, in Claude Code's
   `--mcp-config` format (`{"mcpServers": {"<name>": {"command": "..."}}}`; names only with letters, digits, `_` and
@@ -440,7 +440,7 @@ get the memory hooks and the memory MCP server. Nothing is written to `~/.claude
 - **Safety rules**: `config/reasoner-settings.json` holds a copy of the user's global git rules (allowed: `git add`,
   `commit`, `push`; denied: force push, `tag`, `reset --hard`), because the isolation drops the user settings. Changes
   to the global rules must be copied into this file by hand. The deny patterns match the command text, so they do not
-  catch every spelling of a force push (e.g. `git push origin +main`).
+  catch every spelling of a force push (e.g. the short flag after the remote name, or a refspec with a leading `+`).
   `make e2e` verified on 2026-12-22 that `--settings` deny rules apply under
   `--setting-sources project,local` (a commit attempt and an extra test rule were both blocked). Four more rules
   deny `Edit` and `Write` below `~/.config/silly-questions` (server list and skill host) and `~/.claude/skills`, so
@@ -499,14 +499,15 @@ checkpoint. **Every `make eval*` target runs the real `claude` headless and spen
 warning and refuses to start without `CONFIRM=1`. Do not run them without deciding to spend the quota; the unit tests
 use a fake `claude` and fake models and never load the real models.
 
-**Not sandboxed.** Runs execute unattended with `--permission-mode dontAsk` and unrestricted Bash; only the deny
-rules of `config/reasoner-settings.json` and the commit and push rules of `--disallowedTools` apply.
-An agent could therefore edit the checkers or task files by absolute path. Integrity check: before and after every attempt (also in calibration) the harness hashes `eval/checkers`,
-`eval/tasks`, `eval/solutions` and `eval/workspaces` (sorted relative paths plus bytes, SHA-256; `__pycache__` and
-`*.pyc` ignored). If a hash changed, the attempt is recorded as failed (`success=None` for non-logic tasks) with
-`checker_detail` starting `integrity violation:` and naming the folder (never content), no checker runs, and the arm
-stops with `IntegrityError`; restore `eval/` (e.g. from git) before running again. This detects tampering with the
-inputs only; it does not stop reads or writes elsewhere. Claude Code's Bash sandbox is a later improvement.
+**Not sandboxed.** Runs execute unattended with `--permission-mode dontAsk` and unrestricted Bash; only the deny rules
+of `config/reasoner-settings.json` and the commit and push rules of `--disallowedTools` apply. An agent could therefore
+edit the checkers or task files by absolute path. Integrity check: before and after every attempt (also in calibration)
+the harness hashes `eval/checkers`, `eval/tasks`, `eval/solutions` and `eval/workspaces` (sorted relative paths plus
+bytes, SHA-256; `__pycache__` and `*.pyc` ignored). If a hash changed, the attempt is recorded as failed (`success=None`
+for non-logic tasks) with `checker_detail` starting `integrity violation:` and naming the folder (never content), no
+checker runs, and the arm stops with `IntegrityError`; restore `eval/` (e.g. from git) before running again. This
+detects tampering with the inputs only; it does not stop reads or writes elsewhere. Claude Code's Bash sandbox is a
+later improvement.
 
 **Arms** (the same task prompt, apart from arm D's notes header, and model for all arms; `EVAL_MODEL=<model>` sets
 `--model`):
@@ -667,9 +668,10 @@ the JSON `result`.
   `task_case` exists, no protocol row has a blank justification, no `raw_capture` holds the key. After task 2 (a
   rephrasing): a `shown_in_hint` event exists and the memory subagent's `search` was recorded (`question_asked`).
 - `test_launcher_settings_allow_git_commit_and_block_git_tag` (`tests/e2e/test_safety.py`): runs the exact
-  `launcher.command` line (`--setting-sources project,local --settings config/reasoner-settings.json`, without `--chrome`) headless with only `Bash` allowed, in an
-  empty temporary git repository, and asks for `marker.txt`, a commit and a tag. The commit must exist, the tag must
-  not. Not run yet since the change of 2026-12-29 (before, the test proved that commits were blocked).
+  `launcher.command` line (`--setting-sources project,local --settings config/reasoner-settings.json`, without
+  `--chrome`) headless with only `Bash` allowed, in an empty temporary git repository, and asks for `marker.txt`, a
+  commit and a tag. The commit must exist, the tag must not. Not run yet since the change of 2026-12-29 (before, the
+  test proved that commits were blocked).
 - `test_settings_deny_rules_apply_with_project_local_sources`: the same command line with a temporary settings file
   (the real deny list plus `Bash(touch denied.txt)`); `allowed.txt` is created and `denied.txt` is not. Proves that
   deny rules from `--settings` apply at all when `--setting-sources` is `project,local`, i.e. the first test cannot
