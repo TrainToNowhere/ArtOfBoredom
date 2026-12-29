@@ -129,7 +129,8 @@ def test_command_line_environment_and_session_ids(tmp_path: Path) -> None:
     settings_file = Path(argv_value(first, "--settings"))
     assert settings_file.is_absolute() and settings_file.name == "reasoner-settings.json" and settings_file.is_file()
     denied = set(argv_value(first, "--disallowedTools").split(","))  # the settings file allows commit and push
-    assert {"Bash(git commit)", "Bash(git commit *)", "Bash(git push)", "Bash(git push *)"} <= denied
+    for name in ("commit", "push"):  # a rule with two wildcards needs an argument at the end: the bare form is separate
+        assert {f"Bash(git {name})", f"Bash(git {name} *)", f"Bash(git * {name})", f"Bash(git * {name} *)"} <= denied
     assert argv_value(first, "--permission-mode") == "dontAsk"
     assert argv_value(first, "--allowedTools") == "Bash,Read,Edit,Write,Agent"
     assert argv_value(first, "--output-format") == "json"
