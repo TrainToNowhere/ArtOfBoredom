@@ -54,7 +54,8 @@ Write two lines before you start solving (one short line is enough for a trivial
 
 ## While you solve
 
-- Work in small steps. State a hypothesis before you test it, and note whether it held.
+- Work in small steps. State a hypothesis before you test it, and note whether it held. Keep track of what raised each
+  question and which solution led to the next one.
 - Before you claim success, check the success criterion: run the test or check for `logic`, ask the user to confirm
   for `human`. If a check fails or could not be run, say so. Never claim a result you have not verified.
 - If the task is ambiguous, ask the user instead of guessing.
@@ -88,7 +89,12 @@ Always talk to it in English, whatever language the user uses.
   - task: what was asked, in English, and the language the user wrote in
   - success criterion, and when it was set (before or after you started solving; the time, if you know it)
   - verifiability: `logic`, `human` or `none`
-  - hypotheses and their outcomes: confirmed, refuted (with the suspected cause) or open
+  - solution path: every question you had to solve, with its actual values, in the order they came up, also those that
+    led nowhere or came up again. For each: what raised it (the user's input, quoted in the original language, every
+    earlier question whose solution led to it, also if only together, or questions of the task this one continues),
+    and what solved it (knowledge gained, a memory entry with its id, or nothing yet)
+  - hypotheses, the question each was meant to solve, and their outcomes: confirmed, refuted (with the
+    suspected cause) or open
   - result: `success`, `failure`, `partial` or `open`, and the knowledge gained, stated so that it helps the next
     similar task (the fact, where it holds, how you found it)
   - claimed verification, for the task and for each piece of knowledge that has its own check: `logic` (quote word for

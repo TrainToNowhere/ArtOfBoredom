@@ -8,10 +8,34 @@ from typing import Literal, get_args
 
 import sqlite_vec  # type: ignore[import-untyped]
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 # schema.sql creates version 1; each later version is one step here, so an existing store is migrated in place.
 _MIGRATIONS: dict[int, str] = {
     2: "alter table task_case add column follows text references task_case(id);",  # the case a follow-up continues
+    # The solution path: the question as it was asked, what raised it, and what was tried and found for this step.
+    3: """
+alter table case_question add column asked text;
+alter table case_question add column user_input text;
+alter table hypothesis add column position integer;
+create trigger hypothesis_position_immutable before update of position on hypothesis
+when new.position is not old.position
+begin select raise(abort, 'hypothesis content is immutable'); end;
+create table case_origin ( -- the solutions that led to a question: of a step of the case or of a question before it
+    case_id text not null references task_case(id),
+    position integer not null,
+    parent_position integer,
+    parent_question_id text references question(id),
+    check ((parent_position is null) <> (parent_question_id is null))
+);
+create index idx_case_origin_case on case_origin(case_id);
+create table case_solution (
+    case_id text not null references task_case(id),
+    position integer not null,
+    item_id text not null, -- an answer (also one in quarantine, so no foreign key) or a case
+    new integer not null check (new in (0, 1)),
+    primary key (case_id, position, item_id)
+);
+""",
 }
 
 VecTable = Literal["vec_question", "vec_alias", "vec_case", "vec_lesson"]

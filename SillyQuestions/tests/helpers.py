@@ -102,6 +102,7 @@ def seed_case(
     task: str,
     run_kind: str = "real",
     follows: str | None = None,
+    recorded_at: str = NOW,
 ) -> None:
     """Create the task family if missing, then a memory_item and task_case row (``follows``: the case it continues)."""
     conn.execute("insert or ignore into task_family(id, created_at) values (?,?)", (family_id, NOW))
@@ -109,10 +110,70 @@ def seed_case(
     conn.execute(
         "insert into task_case(id, task, language, success_criterion, criterion_set_at, verifiability, outcome, "
         "verification, family_id, run_kind, recorded_at) values (?,?,'en','it works',?,'human','open','none',?,?,?)",
-        (case_id, task, NOW, family_id, run_kind, NOW),
+        (case_id, task, NOW, family_id, run_kind, recorded_at),
     )
     if follows is not None:
         conn.execute("update task_case set follows = ? where id = ?", (follows, case_id))
+
+
+def seed_entry(
+    conn: sqlite3.Connection,
+    answer_id: str,
+    *,
+    case_id: str,
+    question_id: str,
+    session_id: str = "s1",
+    supersedes: str | None = None,
+    run_kind: str = "real",
+    context_json: str = "{}",
+    position: int | None = None,
+) -> None:
+    """Create the question if missing, then an answer and its protocol rows as a report for ``case_id`` writes them.
+
+    ``position`` is the step of the case that the answer solved; ``None`` as before schema version 3."""
+    conn.execute(
+        "insert or ignore into question(id, template, created_at) values (?,?,?)",
+        (question_id, f"Question {question_id}?", NOW),
+    )
+    conn.execute("insert into memory_item(id, kind, created_at) values (?,'answer',?)", (answer_id, NOW))
+    conn.execute(
+        "insert into answer(id, question_id, context_json, content, verification, recorded_at, supersedes) "
+        "values (?,?,?,'found','self',?,?)",
+        (answer_id, question_id, context_json, NOW, supersedes),
+    )
+    if position is not None:
+        conn.execute(
+            "insert into case_solution(case_id, position, item_id, new) values (?,?,?,1)",
+            (case_id, position, answer_id),
+        )
+    rows = [("create", answer_id)]
+    if supersedes is not None:
+        conn.execute("update answer set status = 'invalidated', invalidated_at = ? where id = ?", (NOW, supersedes))
+        rows.append(("invalidate", supersedes))
+    for operation, target_id in rows:
+        conn.execute(
+            "insert into protocol(id, at, actor, session_id, operation, target_id, occasion, justification, run_kind) "
+            "values (?,?,'memory',?,?,?,?,'test data',?)",
+            (new_id("proto"), NOW, session_id, operation, target_id, f"case:{case_id}", run_kind),
+        )
+
+
+def seed_step(
+    conn: sqlite3.Connection, case_id: str, question_id: str, position: int, *, parent: str | None = None
+) -> None:
+    """Add an existing question to the case as before schema version 3: without origin and solutions."""
+    conn.execute(
+        "insert into case_question(case_id, question_id, parent_question_id, position) values (?,?,?,?)",
+        (case_id, question_id, parent, position),
+    )
+
+
+def seed_use(conn: sqlite3.Connection, item_id: str, *, session_id: str, run_kind: str = "real") -> None:
+    """Record that a report of ``session_id`` named the item as used."""
+    conn.execute(
+        "insert into event(id, at, type, session_id, item_id, run_kind) values (?,?,'used',?,?,?)",
+        (new_id("event"), NOW, session_id, item_id, run_kind),
+    )
 
 
 def make_version_1_store(main_path: Path, quarantine_path: Path, *, vector_dim: int) -> None:

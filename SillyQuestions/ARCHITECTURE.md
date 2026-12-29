@@ -11,7 +11,7 @@ and the feedback to its benefit.
 
 This page describes the current system (stage 1). Reasons and decisions are in
 `2026-12-22-silly-questions-memory-design.md`, operation and details in `README.md`, the measurement in
-`HYPOTHESIS.md`.
+`HYPOTHESIS.md`. `MEMORY-GUIDE.md` explains the stored content, its reuse and the statistics in detail.
 
 ## Overview
 
@@ -103,7 +103,8 @@ erDiagram
 - **Question:** the index. Aliases hold other phrasings of it.
 - **Answer:** the knowledge, with its source and verification: `logic` (a check covered exactly this), `human` (the user
   confirmed it), `self` (own judgement) or `none`. An answer is never overwritten, only replaced by a newer one.
-- **Case:** a finished task with its outcome. Similar cases form a task family.
+- **Case:** a finished task with its outcome and solution path: every question with all that raised it (the user's
+  input, solutions of earlier questions) and what solved it. Similar cases form a task family.
 - **Hypothesis:** what was tried, including refuted attempts with their suspected cause.
 - **Evidence:** the redacted transcript of the session. Answers and hypotheses name theirs in the write protocol.
 - Also stored: glossary terms, a protocol of every write with its justification, and usage events for the ranking.

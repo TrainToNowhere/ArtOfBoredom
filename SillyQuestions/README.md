@@ -60,7 +60,7 @@ ln -s "$PWD/bin/sq-reasoner" ~/.local/bin/sq-reasoner   # optional: put the laun
 make daemon-start     # start the memory service; the first start downloads the models
 make daemon-status    # wait until it is running
 sq-reasoner           # use instead of `claude`, with the same arguments
-make stats            # how many tasks were recorded and how often they recur
+make stats            # how many subtasks were recorded and how many were needed again
 make daemon-stop      # stop the service (writes a backup)
 ```
 
@@ -103,7 +103,9 @@ interactive session. The evaluation has not been run yet.
 # Reference
 
 Everything below is the detailed reference for coding agents and maintainers: modules, protocols, rules, tests and
-evaluation. `ARCHITECTURE.md` gives an overview with diagrams. The design is in `2026-12-22-silly-questions-memory-design.md`, the hypothesis in `HYPOTHESIS.md`.
+evaluation. `ARCHITECTURE.md` gives an overview with diagrams. `MEMORY-GUIDE.md` explains what is stored, how it is
+reused and how the statistics are calculated. The design is in `2026-12-22-silly-questions-memory-design.md`, the
+hypothesis in `HYPOTHESIS.md`.
 
 ## Modules
 
@@ -113,7 +115,9 @@ All under `src/silly_questions/`:
 - `store` – SQLite schema (main store plus quarantine schema `q` in a separate file), FTS5 tables, `sqlite-vec`
   tables, migrations. Knowledge rows (answers, hypotheses, lessons) cannot be deleted or replaced; protocol and events
   are append-only. `schema.sql` creates version 1; each later version is one step in `db.py` that the daemon applies
-  in place when it opens an older store (version 2: `task_case.follows`, the case a follow-up continues).
+  in place when it opens an older store (version 2: `task_case.follows`, the case a follow-up continues;
+  version 3: the solution path in `case_question`, `case_origin`,
+  `case_solution` and `hypothesis.position`).
 - `write` – `WriteService`, the only write path. Every write needs an actor, an occasion and a justification and is
   logged in `protocol`; an answer goes to quarantine exactly when its source has trust `low` or `unknown` (verification
   does not matter); answers are invalidated, never overwritten. Source trust is bound to the source kind: only
@@ -124,7 +128,7 @@ All under `src/silly_questions/`:
   `context_values` and category names. Single MCP write tools take the occasion `case:<id>` or `session:current`
   (`record_report` sets it per entry); the daemon stamps the real session.
 - `events` – `EventRecorder` (retrieval, hint, feedback and confirmation events) and `Statistics` (per-item counts,
-  Wilson lower bound, repetition rate over tasks: a case with its follow-ups is one task).
+  Wilson lower bound, subtasks of real use and how many of them were needed again; see `MEMORY-GUIDE.md`).
 - `capture` – incremental, offset-based copy of Claude Code transcripts into `raw_capture`, with secret redaction at
   capture time; if redaction fails nothing is written. Only conversation entries are kept (`user`, `assistant`,
   `system`, `summary`); request dumps, attachments (prompt snapshots, account and organisation context) and
@@ -161,9 +165,10 @@ All under `src/silly_questions/`:
 - `mcp_adapter` – the stdio MCP server for the `memory` subagent (see "MCP adapter").
 - `hooks` – the Claude Code hook commands (see "Hooks").
 - `launcher` – starts reasoner sessions from the agent profiles in `agents/` (see "Launcher").
-- `cli` – `python -m silly_questions.cli {stats,checkpoint,quarantine ls}` (see "Checkpoint runbook"). `quarantine ls`
-  (`make quarantine-ls`) lists the answers in quarantine with question and source, read-only like `stats`; the
-  untrusted texts are printed as quoted literals with control characters escaped.
+- `cli` – `python -m silly_questions.cli {stats,path,checkpoint,quarantine ls}` (see "Checkpoint runbook").
+  `path [case]` (`make path CASE=<id>`, default: the latest real case) prints the solution path of a case.
+  `quarantine ls` (`make quarantine-ls`) lists the answers in quarantine with question and source, read-only like
+  `stats`; the untrusted texts are printed as quoted literals with control characters escaped.
 - `eval` – the evaluation task loader and checker runner, and the evaluation harness (see "Evaluation task set" and
   "Evaluation harness").
 
@@ -182,7 +187,9 @@ Run `make help` for the list. Current targets:
 - `make all` – lint, typecheck, coverage
 - `make daemon-start` / `daemon-stop` / `daemon-status` – background memory daemon (see "Memory daemon")
 - `make eval-calibrate` / `eval-probe` / `eval` – evaluation runs; **spend quota**, need `CONFIRM=1` (see "Evaluation harness")
-- `make stats` – real-use case and task counts and repetition rate (see "Checkpoint runbook")
+- `make stats` – real-use subtasks and how many of them were needed again (see "Checkpoint runbook")
+- `make path CASE=<id>` – solution path of a case (default: the latest): what raised each question, what was
+  tried, what solved it and what followed, read-only
 - `make quarantine-ls` – answers in quarantine with question and source, read-only
 - `make e2e` – end-to-end tests with the real `claude`; **spends quota** (see "Checkpoint runbook")
 
@@ -253,13 +260,21 @@ file removed); `make daemon-status` checks `daemon.pid`. Autostart is not set up
   `session_id`, `agent_type`, `tool_use_id`): writes a whole report in one transaction through the `WriteService`
   (`write/report.py`), so all its checks and protocol rows apply to every entry.
   - New questions and sources carry a `ref` `new:<name>`; the other entries name them by it, existing ones by id. A
-    malformed, duplicate, unknown or unused reference, or one of the wrong kind, is `rejected`. An alias or a `parent`
+    malformed, duplicate, unknown or unused reference, or one of the wrong kind, is `rejected`. An alias
     alone does not count as using a new question.
   - Every entry except feedback has its own `justification`. The service sets the occasion (`session:current` before
     the case, `case:<id>` after it) and, for answers and hypotheses, the evidence: the case and their own
     `raw_capture_ids`, which must be raw captures. The captures of the case do not back its answers.
   - All or nothing: a refused entry discards the report, also in the quarantine; the reason names the place, e.g.
     `answers[1]: secret in field 'content' (...)`.
+  - `case.questions` is the solution path: at least one step, numbered from 1 (`step`), each with its `question`, how it
+    was `asked` in this case and everything that raised it, at least one origin: `user_input` (the user's words),
+    `parent_steps` (all earlier steps whose solutions led to it) and `parent_questions` (questions of the case in
+    `follows`). `known_items` are existing
+    answers or cases that solved it. Every answer and hypothesis names the `step` it belongs to. Otherwise the report
+    is `rejected`. `get` on a case returns the path as `decomposition`, with the `solutions` of each step (`new` or
+    known before; one in quarantine only by id). A question found by `search` or read with `get` says in
+    `quarantined_answers` how many answers wait in quarantine, so that it does not look open.
   - `case.follows` is the id of a case of the same run kind that this one continues (a follow-up step of a recorded
     task; otherwise `rejected`); `get` returns it. A follow-up still gets its family by similarity.
   - After the commit the new questions, aliases and the case are indexed, the case is assigned to a similar task family,
@@ -638,13 +653,13 @@ Order of the stage-1 checkpoint. The steps that spend quota need the user's expl
 
 1. **Collect real use.** `make daemon-start`, then work with `bin/sq-reasoner` on real tasks (it starts `claude --agent
    reasoner` with the memory agents and the deny rules).
-2. **Watch the repetition rate.** `make stats` prints `cases`, `tasks`, `tasks in recurring families`, `rate` and
-   `threshold reached: yes|no` (real cases only; threshold 40 tasks). A task is a case with its follow-ups (`follows`
-   chains), so a task reported in several steps counts once; it recurs when one of its cases shares a family with a
-   case of another task, and `rate` = recurring tasks ÷ tasks. It opens `memory.db` read-only and never creates,
-   migrates or writes a file, so it is safe while the daemon runs; without a store, or with a store the daemon has not
-   migrated yet, it exits with code 2. Repeat until 40 real tasks. A rate below 20 % means: stop and rethink the
-   hypothesis.
+2. **Watch the repetition.** `make stats` counts real cases recorded from `COUNTING_FROM` (`cli.py`) on. A subtask is a
+   step of a case that led to a new entry; it was needed again if a later report says that its entry helped. `rate` = subtasks
+   needed again ÷ subtasks; `threshold reached: yes` from 40 cases with a new entry on (every output line:
+   `MEMORY-GUIDE.md`, section 6). It opens `memory.db` read-only and never creates, migrates or writes a file, so it is
+   safe while the daemon runs; without a store, or with a store the daemon has not migrated yet, it exits with code 2.
+   At the threshold, check the reported uses that make the difference against the transcripts. A rate below 20 % then
+   means: stop and rethink the hypothesis.
 3. **Calibrate** (on approval): `make eval-calibrate CONFIRM=1`. Replace every pair that is not `valid` (see
    "Evaluation harness").
 4. **Probe, then run.** `make eval-probe CONFIRM=1` and show the extrapolated cost to the user. Only on approval:

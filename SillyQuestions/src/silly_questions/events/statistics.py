@@ -46,13 +46,52 @@ class QuestionStats:
 
 
 @dataclass(frozen=True)
-class RepetitionRate:
-    """``cases`` recorded; ``tasks``: chains of a case and its follow-ups; ``rate``: recurring tasks ÷ tasks."""
+class SubtaskStats:
+    """A subtask is a step of a case: a question whose answer had to be found, because the memory did not have it."""
 
-    cases: int
-    tasks: int
-    recurring_tasks: int
-    rate: float
+    cases: int  # with at least one subtask
+    subtasks: int
+    needed_again: int  # an answer found was used by any later report
+    needed_elsewhere: int  # of these: used from another session than the one that found the answer
+    answered_before: int  # an earlier step or case had already found an answer to the same question
+
+    @property
+    def rate(self) -> float:
+        return self.needed_again / self.subtasks if self.subtasks else 0.0
+
+
+# found: answers that supersede nothing, with the case and step they solved (cases from before schema version 3 have no
+# steps: there the question stands for the step); version: such an answer and the
+# answers that later superseded it; found_use: their uses; subtask: one row per case and step.
+_SUBTASKS = """
+with recursive found(answer_id, question_id, session_id, case_id, recorded_at, position) as (
+    select a.id, a.question_id, p.session_id, c.id, c.recorded_at, coalesce(s.position, 0)
+    from answer a
+    join protocol p on p.target_id = a.id and p.operation = 'create'
+    join task_case c on p.occasion = 'case:' || c.id
+    left join case_solution s on s.case_id = c.id and s.item_id = a.id and s.new = 1
+    where a.supersedes is null and c.run_kind = :run_kind
+), version(found_id, answer_id) as (
+    select answer_id, answer_id from found
+    union select version.found_id, a.id from version join answer a on a.supersedes = version.answer_id
+), found_use(found_id, session_id) as (
+    select version.found_id, e.session_id
+    from version join event e on e.item_id = version.answer_id
+    where e.type = 'used' and e.run_kind = :run_kind
+), subtask(case_id, again, elsewhere, before) as (
+    select f.case_id,
+        max(exists (select 1 from found_use u where u.found_id = f.answer_id)),
+        max(exists (select 1 from found_use u where u.found_id = f.answer_id and u.session_id is not f.session_id)),
+        max(exists (select 1 from found o where o.question_id = f.question_id
+            and (o.recorded_at, o.case_id, o.position) < (f.recorded_at, f.case_id, f.position)))
+    from found f
+    where f.recorded_at >= :since
+    group by f.case_id, f.position, f.question_id
+)
+select count(distinct case_id), count(*), coalesce(sum(again), 0), coalesce(sum(elsewhere), 0),
+    coalesce(sum(before), 0)
+from subtask
+"""
 
 
 def _parse(value: str | None) -> datetime | None:
@@ -133,23 +172,10 @@ class Statistics:
             mapping_corrections=corrections,
         )
 
-    def repetition_rate(self, *, run_kind: RunKind = "real") -> RepetitionRate:
-        """Share of tasks of one run kind that recur: a task is a case with its follow-ups (``follows`` chains), and it
-        recurs when one of its cases shares a family with a case of another task. A task split into several reports
-        is thus counted once, and its steps never make it recur by themselves."""
-        row = self._conn.execute(
-            "with recursive chain(id, task) as ("
-            " select id, id from task_case where run_kind = :rk and follows is null"
-            " union select c.id, chain.task from task_case c join chain on c.follows = chain.id"
-            " where c.run_kind = :rk"
-            "), member(task, family_id) as ("
-            " select chain.task, c.family_id from chain join task_case c on c.id = chain.id"
-            ") select (select count(*) from chain), (select count(distinct task) from member),"
-            " (select count(distinct m.task) from member m where exists ("
-            "  select 1 from member o where o.family_id = m.family_id and o.task <> m.task))",
-            {"rk": run_kind},
-        ).fetchone()
-        cases, tasks, recurring = row
-        return RepetitionRate(
-            cases=cases, tasks=tasks, recurring_tasks=recurring, rate=recurring / tasks if tasks else 0.0
-        )
+    def subtasks(self, *, since: datetime, run_kind: RunKind = "real") -> SubtaskStats:
+        """Subtasks of the cases of one run kind recorded from ``since`` on, and how many of them were needed again.
+
+        Looking up an entry only shows that it was needed again, and an answer that supersedes another one updates an
+        entry; neither is a subtask."""
+        row = self._conn.execute(_SUBTASKS, {"run_kind": run_kind, "since": format_timestamp(since)}).fetchone()
+        return SubtaskStats(*row)

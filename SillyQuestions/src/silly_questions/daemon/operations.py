@@ -37,6 +37,7 @@ from silly_questions.retrieval.candidates import Candidate, find_candidates, fin
 from silly_questions.retrieval.hint import build_hint, lookup_terms
 from silly_questions.retrieval.index import Indexer
 from silly_questions.retrieval.models import Embedder, Reranker
+from silly_questions.retrieval.path import PathStep, solution_path
 from silly_questions.retrieval.ranking import DEFAULT_WEIGHTS, Scored, rank
 from silly_questions.store.db import transaction
 from silly_questions.store.text import excerpt
@@ -249,7 +250,7 @@ _REPORT_SECTIONS: dict[str, tuple[Callable[..., Any], dict[str, Validator], dict
     "answers": (
         ReportAnswer,
         {
-            "question": _str,
+            "step": _positive,
             "source": _str,
             "context_values": _obj,
             "content": _str,
@@ -262,13 +263,14 @@ _REPORT_SECTIONS: dict[str, tuple[Callable[..., Any], dict[str, Validator], dict
     "hypotheses": (
         ReportHypothesis,
         {
+            "step": _positive,
             "statement": _str,
             "context_values": _obj,
             "outcome": _str,
             "raw_capture_ids": _STR_LIST,
             "justification": _str,
         },
-        {"suspected_cause": _str, "question": _str},
+        {"suspected_cause": _str},
     ),
     "feedback": (
         dict,
@@ -297,8 +299,16 @@ def _entries(place: str, value: Any, spec: Any) -> list[Any]:
     return [_entry(f"{place}[{i}]", item, spec) for i, item in enumerate(value)]
 
 
+def _positives(value: Any) -> list[int]:
+    if not isinstance(value, list):
+        raise ValueError("expected a list")
+    return [_positive(item) for item in value]
+
+
 def _case_questions(value: Any) -> list[Any]:
-    return _entries("questions", value, (ReportCaseQuestion, {"question": _str}, {"parent": _str}))
+    required = {"step": _positive, "question": _str, "asked": _str}
+    optional = {"user_input": _str, "parent_steps": _positives, "parent_questions": _STR_LIST, "known_items": _STR_LIST}
+    return _entries("questions", value, (ReportCaseQuestion, required, optional))
 
 
 _REPORT_CASE = (
@@ -469,6 +479,15 @@ def _stats_dict(stats: ItemStats) -> dict[str, Any]:
         "last_used_at": stats.last_used_at.isoformat() if stats.last_used_at else None,
         "last_confirmed_at": stats.last_confirmed_at.isoformat() if stats.last_confirmed_at else None,
     }
+
+
+def _path_step(step: PathStep) -> dict[str, Any]:
+    """A step without its attempts, which ``get`` lists in full as the hypotheses of the case."""
+    fields = asdict(step)
+    del fields["attempts"]
+    for solution in fields["solutions"]:
+        solution["text"] = excerpt(solution["text"], SEARCH_EXCERPT_CHARS)
+    return fields
 
 
 def _item_id(candidate: Candidate) -> str | None:
@@ -697,11 +716,17 @@ class MemoryOperations:
             exploration_slots=self._settings.exploration_slots,
         )
 
-    @staticmethod
-    def _search_item(item: Scored) -> dict[str, Any]:
+    def _quarantined_answers(self, question_id: str) -> int:
+        """How many answers wait in quarantine: such a question is not open, but its answers are not confirmed."""
+        [count] = self._conn.execute(
+            "select count(*) from q.answer where question_id = ? and status = 'active'", (question_id,)
+        ).fetchone()
+        return int(count)
+
+    def _search_item(self, item: Scored) -> dict[str, Any]:
         """Enough to choose what to ``get``; the ranking itself saw the full texts, the events keep its signals."""
         c = item.candidate
-        return {
+        found: dict[str, Any] = {
             "id": _item_id(c),
             "kind": c.kind,
             "question_id": c.question_id,
@@ -710,6 +735,9 @@ class MemoryOperations:
             "verification": c.verification,
             "trust": c.trust,
         }
+        if c.kind == "question" and c.question_id is not None:
+            found["quarantined_answers"] = self._quarantined_answers(c.question_id)
+        return found
 
     # ---- reading entries -----------------------------------------------------------------------
 
@@ -744,6 +772,7 @@ class MemoryOperations:
             "merged_into": merged_into,
             "aliases": [r[0] for r in aliases],
             "active_answer_ids": [r[0] for r in answers],
+            "quarantined_answers": self._quarantined_answers(question_id),
         }
 
     def _get_answer(self, answer_id: str) -> dict[str, Any]:
@@ -780,12 +809,8 @@ class MemoryOperations:
             "family_id, recorded_at, follows from task_case where id = ?",
             (case_id,),
         ).fetchone()
-        nodes = self._conn.execute(
-            "select question_id, parent_question_id, position from case_question where case_id = ? order by position",
-            (case_id,),
-        ).fetchall()
         hypotheses = self._conn.execute(
-            "select id, question_id, statement, context_json, outcome, suspected_cause from hypothesis "
+            "select id, question_id, statement, context_json, outcome, suspected_cause, position from hypothesis "
             "where case_id = ? order by recorded_at, id",
             (case_id,),
         ).fetchall()
@@ -806,7 +831,7 @@ class MemoryOperations:
             "family_id": row[7],
             "recorded_at": row[8],
             "follows": row[9],
-            "decomposition": [{"question_id": n[0], "parent_question_id": n[1], "position": n[2]} for n in nodes],
+            "decomposition": [_path_step(step) for step in solution_path(self._conn, case_id).steps],
             "hypotheses": [
                 {
                     "id": h[0],
@@ -815,6 +840,7 @@ class MemoryOperations:
                     "context": json.loads(h[3]),
                     "outcome": h[4],
                     "suspected_cause": h[5],
+                    "step": None if h[6] is None else h[6] + 1,
                 }
                 for h in hypotheses
             ],

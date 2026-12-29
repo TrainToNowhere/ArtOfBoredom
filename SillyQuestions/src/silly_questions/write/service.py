@@ -85,8 +85,13 @@ class RecordResult:
 @dataclass(frozen=True)
 class DecompositionNode:
     question_id: str
-    parent_question_id: str | None
+    parent_question_id: str | None  # only in cases from before schema version 3
     position: int
+    asked: str | None = None  # the question with its values, as it was asked in this case
+    user_input: str | None = None  # the user's words that raised the question
+    parent_positions: Sequence[int] = ()  # the steps whose solutions led to it
+    followed_question_ids: Sequence[str] = ()  # the questions of the followed case whose solutions led to it
+    known_item_ids: Sequence[str] = ()  # existing answers or cases that solved it
 
 
 def _iso(moment: datetime) -> str:
@@ -229,7 +234,9 @@ class WriteService:
         valid_from: datetime | None = None,
         valid_to: datetime | None = None,
         supersedes: str | None = None,
+        solves: tuple[str, int] | None = None,
     ) -> RecordResult:
+        """Record an answer; ``solves`` names the case and the position of its question that the answer solved."""
         self._authorize(ctx, "record_answer")
         _nonblank(content, "content")
         _no_secret(content, "content")
@@ -277,6 +284,8 @@ class WriteService:
                     supersedes,
                 ),
             )
+            if solves is not None:
+                self._link_solution(*solves, answer_id, new=True)
             self._append_protocol(ctx, "create", answer_id)
             if supersedes is not None:
                 self.conn.execute(
@@ -285,6 +294,22 @@ class WriteService:
                 )
                 self._append_protocol(ctx, "invalidate", supersedes, "active", "invalidated")
         return RecordResult(answer_id, "quarantine" if quarantined else "main")
+
+    def _link_solution(self, case_id: str, position: int, item_id: str, *, new: bool) -> None:
+        self.conn.execute(
+            "insert into case_solution(case_id, position, item_id, new) values (?,?,?,?)",
+            (case_id, position, item_id, int(new)),
+        )
+
+    def require_case_question(self, case_id: str, question_id: str) -> None:
+        """Reject a question that is not one of the case."""
+        if (
+            self.conn.execute(
+                "select 1 from case_question where case_id = ? and question_id = ?", (case_id, question_id)
+            ).fetchone()
+            is None
+        ):
+            raise WriteRejected(f"question {question_id!r} is not part of case {case_id!r}")
 
     def record_case(
         self,
@@ -316,6 +341,11 @@ class WriteService:
             raise WriteRejected(f"verification {verification!r} requires at least one raw_capture id")
         if any(node.position < 0 for node in decomposition):
             raise WriteRejected("decomposition positions must not be negative")
+        for node in decomposition:
+            for name, text in (("asked", node.asked), ("user_input", node.user_input)):
+                if text is not None:
+                    _nonblank(text, name)
+                    _no_secret(text, name)
         case_id = self._new_id("case")
         # task_case.family_id is NOT NULL: a new case starts in its own family until assign_family moves it.
         family_id = self._new_id("fam")
@@ -325,6 +355,8 @@ class WriteService:
                 self._require("question", node.question_id)
                 if node.parent_question_id is not None:
                     self._require("question", node.parent_question_id)
+                for item_id in node.known_item_ids:
+                    self._require_answer_or_case(item_id)
             self.require_raw_captures(raw_capture_ids)
             if follows is not None:
                 self._require_followed_case(follows, ctx.run_kind)
@@ -351,9 +383,26 @@ class WriteService:
             )
             for node in decomposition:
                 self.conn.execute(
-                    "insert into case_question(case_id, question_id, parent_question_id, position) values (?,?,?,?)",
-                    (case_id, node.question_id, node.parent_question_id, node.position),
+                    "insert into case_question(case_id, question_id, parent_question_id, position, asked, "
+                    "user_input) values (?,?,?,?,?,?)",
+                    (
+                        case_id,
+                        node.question_id,
+                        node.parent_question_id,
+                        node.position,
+                        node.asked,
+                        node.user_input,
+                    ),
                 )
+                self.conn.executemany(
+                    "insert into case_origin(case_id, position, parent_position, parent_question_id) values (?,?,?,?)",
+                    [
+                        *((case_id, node.position, parent, None) for parent in dict.fromkeys(node.parent_positions)),
+                        *((case_id, node.position, None, q) for q in dict.fromkeys(node.followed_question_ids)),
+                    ],
+                )
+                for item_id in dict.fromkeys(node.known_item_ids):
+                    self._link_solution(case_id, node.position, item_id, new=False)
             for capture_id in dict.fromkeys(raw_capture_ids):
                 self.conn.execute("insert into case_raw(case_id, capture_id) values (?,?)", (case_id, capture_id))
             for category_id in self._category_ids(categories):
@@ -373,7 +422,9 @@ class WriteService:
         outcome: HypothesisOutcome,
         suspected_cause: str | None,
         question_id: str | None = None,
+        position: int | None = None,
     ) -> str:
+        """Record a hypothesis; ``position`` is the question of the case it was meant to solve."""
         self._authorize(ctx, "record_hypothesis")
         _nonblank(statement, "statement")
         _no_secret(statement, "statement")
@@ -390,8 +441,18 @@ class WriteService:
                 self._require("question", question_id)
             self.conn.execute(
                 "insert into hypothesis(id, case_id, question_id, statement, context_json, outcome, "
-                "suspected_cause, recorded_at) values (?,?,?,?,?,?,?,?)",
-                (hypothesis_id, case_id, question_id, statement, context_json, outcome, suspected_cause, self._now()),
+                "suspected_cause, recorded_at, position) values (?,?,?,?,?,?,?,?,?)",
+                (
+                    hypothesis_id,
+                    case_id,
+                    question_id,
+                    statement,
+                    context_json,
+                    outcome,
+                    suspected_cause,
+                    self._now(),
+                    position,
+                ),
             )
             self._append_protocol(ctx, "create", hypothesis_id)
         return hypothesis_id
@@ -545,6 +606,10 @@ class WriteService:
     def _require(self, table: _Table, row_id: str) -> None:
         if not self._exists(table, row_id):
             raise WriteRejected(f"unknown {table}: {row_id!r}")
+
+    def _require_answer_or_case(self, item_id: str) -> None:
+        if not self._exists("answer", item_id) and not self._exists("task_case", item_id):
+            raise WriteRejected(f"known item {item_id!r} is not an answer or a case")
 
     def _require_followed_case(self, case_id: str, run_kind: str) -> None:
         row = self.conn.execute("select run_kind from task_case where id = ?", (case_id,)).fetchone()

@@ -172,11 +172,23 @@ def exchange(path: Path, payload: bytes, replies: int = 1) -> list[dict[str, Any
             return [json.loads(reader.readline()) for _ in range(replies)]
 
 
+STEP = {"step": 1, "question": "new:q1", "asked": "What was asked?", "user_input": "Mach das"}
+QUESTION = {
+    "ref": "new:q1",
+    "template": "What was asked?",
+    "params_schema": {},
+    "categories": [],
+    "volatile": False,
+    "why_no_existing": "empty store",
+    "justification": "asked",
+}
+
+
 def case_args(task: str = "t", **changes: Any) -> dict[str, Any]:
     args = {
         "task": task,
         "language": "en",
-        "questions": [],
+        "questions": [STEP],
         "success_criterion": None,
         "criterion_set_at": None,
         "verifiability": "none",
@@ -192,7 +204,7 @@ def case_args(task: str = "t", **changes: Any) -> dict[str, Any]:
 def record_case(c: DaemonClient, task: str = "t", *, session_id: str = "hooked", **changes: Any) -> dict[str, Any]:
     """A report with only a case; returns the result."""
     ctx = {**REPORT_CTX, "session_id": session_id}
-    result: dict[str, Any] = c.call("record_report", {"case": case_args(task, **changes)}, ctx)
+    result: dict[str, Any] = c.call("record_report", {"case": case_args(task, **changes), "questions": [QUESTION]}, ctx)
     return result
 
 
@@ -734,7 +746,9 @@ def test_get_answer_case_question_and_unknown_id(tmp_path: Path, daemon: DaemonH
     assert answer["evidence"] == [ids["source"], raw[0]]
     case = case_args(
         "deploy the app",
-        questions=[{"question": ids["question"]}],
+        questions=[
+            {**STEP, "question": ids["question"], "user_input": "Bitte deployen", "known_items": [ids["answer"]]}
+        ],
         success_criterion="app is up",
         criterion_set_at="2026-01-02T00:00:00+00:00",
         verifiability="human",
@@ -746,7 +760,7 @@ def test_get_answer_case_question_and_unknown_id(tmp_path: Path, daemon: DaemonH
         "context_values": {"env": "prod"},
         "outcome": "refuted",
         "suspected_cause": "wrong scope",
-        "question": ids["question"],
+        "step": 1,
         "raw_capture_ids": [raw[0]],
         "justification": "tested",
     }
@@ -755,7 +769,12 @@ def test_get_answer_case_question_and_unknown_id(tmp_path: Path, daemon: DaemonH
     assert case["task"] == "deploy the app" and case["language"] == "en"
     assert case["criterion"] == {"text": "app is up", "set_at": "2026-01-02T00:00:00Z"}
     assert (case["verifiability"], case["outcome"], case["verification"]) == ("human", "success", "human")
-    assert case["decomposition"] == [{"question_id": ids["question"], "parent_question_id": None, "position": 0}]
+    [step] = case["decomposition"]
+    assert step["question_id"] == ids["question"] and step["question"].startswith("Which authentication")
+    assert (step["step"], step["user_input"], step["parent_steps"]) == (1, "Bitte deployen", [])
+    assert case["hypotheses"][0]["step"] == 1 and "attempts" not in step
+    [solution] = step["solutions"]
+    assert solution["id"] == ids["answer"] and solution["new"] is False and solution["status"] == "active"
     assert case["hypotheses"][0]["statement"] == "token expired" and case["hypotheses"][0]["context"] == {"env": "prod"}
     assert sorted(case["raw_capture_ids"]) == sorted(raw) and case["family_id"].startswith("fam")
     assert case["stats"]["used"] == 0
@@ -776,6 +795,25 @@ def test_get_does_not_serve_quarantined_answers(tmp_path: Path, daemon: DaemonHa
     with pytest.raises(DaemonError) as e:
         c.call("get", {"id": answer.id})
     assert e.value.code == "invalid"
+    assert c.call("get", {"id": ids["question"]})["quarantined_answers"] == 1
+
+
+def test_a_question_answered_only_in_quarantine_does_not_look_open(daemon: DaemonHandle) -> None:
+    c = client(daemon)
+    source = {"ref": "new:s1", "kind": "web_page", "location": "l", "trust": "low", "justification": "read"}
+    result = c.call("record_report", report_args(sources=[source]), REPORT_CTX)
+    items = c.call("search", {"question": "billing api login", "context": {}, "limit": 5})["items"]
+    [question] = [item for item in items if item["kind"] == "question"]
+    assert question["id"] == result["questions"]["new:q1"] and question["quarantined_answers"] == 1
+    assert "oauth" not in json.dumps(items)  # named, but its content stays out
+    [step] = c.call("get", {"id": result["case"]})["decomposition"]
+    assert [(s["id"], s["status"]) for s in step["solutions"]] == [(result["answers"][0]["id"], "quarantined")]
+
+
+@pytest.mark.parametrize("steps", ["1", [0], ["1"]])
+def test_parent_steps_must_be_a_list_of_step_numbers(daemon: DaemonHandle, steps: Any) -> None:
+    with pytest.raises(DaemonError, match="invalid argument: parent_steps"):
+        record_case(client(daemon), questions=[{**STEP, "parent_steps": steps}])
 
 
 def test_get_raw_evidence_by_ids_and_by_case_with_cap(tmp_path: Path, daemon: DaemonHandle) -> None:
@@ -1602,7 +1640,7 @@ def test_hint_without_a_deadline_is_unchanged(make_ops: Callable[..., MemoryOper
 def report_args(**changes: Any) -> dict[str, Any]:
     """A report with every section; the feedback names no item yet."""
     args: dict[str, Any] = {
-        "case": case_args("fix the billing login", questions=[{"question": "new:q1"}]),
+        "case": case_args("fix the billing login", questions=[{**STEP, "user_input": "Login geht nicht"}]),
         "questions": [
             {
                 "ref": "new:q1",
@@ -1620,7 +1658,7 @@ def report_args(**changes: Any) -> dict[str, Any]:
         "sources": [{"ref": "new:s1", "kind": "test", "location": "l", "trust": "high", "justification": "own test"}],
         "answers": [
             {
-                "question": "new:q1",
+                "step": 1,
                 "source": "new:s1",
                 "context_values": {},
                 "content": "The billing api requires an oauth bearer token",
@@ -1631,6 +1669,7 @@ def report_args(**changes: Any) -> dict[str, Any]:
         ],
         "hypotheses": [
             {
+                "step": 1,
                 "statement": "basic auth is enough",
                 "context_values": {},
                 "outcome": "refuted",
@@ -1775,7 +1814,7 @@ def test_a_report_with_an_untrusted_source_puts_the_answer_into_quarantine(daemo
         ({"extra": []}, "unknown arguments: ['extra']"),
         ({"answers": {}}, "answers: expected a list"),
         ({"answers": ["x"]}, "answers[0]: expected an object"),
-        ({"answers": [{}]}, "answers[0]: missing argument: question"),
+        ({"answers": [{}]}, "answers[0]: missing argument: step"),
         ({"case": None}, "case: expected an object"),
         ({"case": case_args(criterion_set_at="yesterday")}, "case: invalid argument: criterion_set_at"),
         ({"case": case_args(raw_capture_ids="raw")}, "case: invalid argument: raw_capture_ids"),
@@ -1798,7 +1837,7 @@ def test_a_report_needs_a_case_and_names_a_malformed_case_question(daemon: Daemo
         c.call("record_report", {}, REPORT_CTX)
     args = report_args()
     args["case"]["questions"] = [{}]
-    with pytest.raises(DaemonError, match=r"case: questions\[0\]: missing argument: question"):
+    with pytest.raises(DaemonError, match=r"case: questions\[0\]: missing argument: (step|question|asked)"):
         c.call("record_report", args, REPORT_CTX)
 
 
