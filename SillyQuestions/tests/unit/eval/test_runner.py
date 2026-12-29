@@ -128,7 +128,8 @@ def test_command_line_environment_and_session_ids(tmp_path: Path) -> None:
     assert argv_value(first, "--setting-sources") == ""
     settings_file = Path(argv_value(first, "--settings"))
     assert settings_file.is_absolute() and settings_file.name == "reasoner-settings.json" and settings_file.is_file()
-    assert "Bash(git push *)" in json.loads(settings_file.read_text())["permissions"]["deny"]
+    denied = set(argv_value(first, "--disallowedTools").split(","))  # the settings file allows commit and push
+    assert {"Bash(git commit)", "Bash(git commit *)", "Bash(git push)", "Bash(git push *)"} <= denied
     assert argv_value(first, "--permission-mode") == "dontAsk"
     assert argv_value(first, "--allowedTools") == "Bash,Read,Edit,Write,Agent"
     assert argv_value(first, "--output-format") == "json"
