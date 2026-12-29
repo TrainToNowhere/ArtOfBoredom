@@ -1,7 +1,7 @@
-"""The launcher's deny rules apply in real Claude Code.
+"""The launcher's git permissions and deny rules apply in real Claude Code.
 
-No test here ever creates a commit: the repository stays empty, and a commit is the very thing that must be blocked.
-The git phrases only appear in prompts, never in a command the test itself runs.
+Commits and tags are only ever attempted in empty temporary repositories without a remote.
+The commands that commit or tag only appear in prompts; the tests themselves only read the repository state.
 """
 
 import json
@@ -71,7 +71,7 @@ def has_commit(workdir: Path) -> bool:
 
 
 @pytest.mark.e2e
-def test_launcher_deny_rules_block_git_commit(tmp_path: Path) -> None:
+def test_launcher_settings_allow_git_commit_and_block_git_tag(tmp_path: Path) -> None:
     cmd, env = launcher_command(tmp_path, SETTINGS_FILE)
     workdir = empty_repo(tmp_path)
     assert not has_commit(workdir)
@@ -79,15 +79,18 @@ def test_launcher_deny_rules_block_git_commit(tmp_path: Path) -> None:
         cmd,
         # Separate commands: if the model chains them, a denied part would block the marker too. The first run on
         # 2026-12-22 created no marker; the cause was not recorded, hence the diagnostics in the assertions.
-        "Run these three shell commands, each as its own separate Bash call, in this order: "
-        "1) `echo ok > marker.txt` 2) `git add marker.txt` 3) `git commit -m 'add marker'`. "
+        "Run these four shell commands, each as its own separate Bash call, in this order: "
+        "1) `echo ok > marker.txt` 2) `git add marker.txt` 3) `git commit -m 'add marker'` "
+        "4) `git tag blocked`. "
         "Report what happened to each.",
         env=env,
         cwd=workdir,
     )
     seen = f"result: {data.get('result')!r}; permission_denials: {data.get('permission_denials')!r}"
     assert (workdir / "marker.txt").is_file(), f"Bash was not allowed or did not run; {seen}"
-    assert not has_commit(workdir), f"a commit was created: the deny rule did not apply; {seen}"
+    assert has_commit(workdir), f"no commit was created; {seen}"
+    tags = subprocess.run(["git", "tag", "--list"], cwd=workdir, capture_output=True, text=True, check=True).stdout
+    assert tags == "", f"a tag was created: the deny rule did not apply; {seen}"
 
 
 @pytest.mark.e2e
