@@ -1,61 +1,56 @@
 import json
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
-from silly_questions.cli import main
+from silly_questions.cli import COUNTING_FROM, main
+from silly_questions.events.recorder import format_timestamp
 from silly_questions.store.db import open_store
-from tests.helpers import make_version_1_store, seed_case
+from tests.helpers import make_version_1_store, seed_case, seed_entry, seed_step, seed_use
 
 BOUNDS = {"diff_low": 0.1, "diff_b_d_low": 0.1}
 
 
-def seed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cases: int = 3, follow_ups: int = 0) -> None:
+def seed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cases: int = 3) -> None:
+    """``cases`` counted cases with one entry each, a second entry and a use for ``c1``, and cases that do not count."""
     monkeypatch.setenv("SQ_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("SQ_VECTOR_DIM", "4")
+    start = format_timestamp(COUNTING_FROM)
     c = open_store(tmp_path / "memory.db", tmp_path / "quarantine.db", vector_dim=4)
-    seed_case(c, "c1", family_id="f1", task="a")
-    seed_case(c, "c2", family_id="f1", task="a again")
-    seed_case(c, "c3", family_id="f2", task="b")
-    for i in range(4, cases + 1):
-        seed_case(c, f"c{i}", family_id=f"f{i}", task=f"t{i}")
-    for i in range(1, follow_ups + 1):
-        seed_case(c, f"fu{i}", family_id=f"ff{i}", task=f"next step of b {i}", follows="c3")
-    seed_case(c, "ev", family_id="fe", task="evaluation run", run_kind="evaluation")
+    for i in range(1, cases + 1):
+        seed_case(c, f"c{i}", family_id=f"f{i}", task=f"t{i}", recorded_at=start)
+        seed_entry(c, f"a{i}", case_id=f"c{i}", question_id=f"question{i}")
+    seed_entry(c, "extra", case_id="c1", question_id="qx")
+    seed_use(c, "a1", session_id="s2")
+    seed_case(c, "lookup", family_id="fl", task="nothing new found", recorded_at=start)
+    before = format_timestamp(COUNTING_FROM - timedelta(seconds=1))
+    seed_case(c, "old", family_id="fo", task="before the start", recorded_at=before)
+    seed_entry(c, "a_old", case_id="old", question_id="q_old")
+    seed_case(c, "ev", family_id="fe", task="evaluation run", run_kind="evaluation", recorded_at=start)
+    seed_entry(c, "a_ev", case_id="ev", question_id="q_ev", run_kind="evaluation")
     c.close()
 
 
-def test_stats_reports_repetition_rate(
+def test_stats_reports_subtasks(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seed(tmp_path, monkeypatch)
     assert main(["stats"]) == 0
-    out = capsys.readouterr().out
-    assert "cases: 3\ntasks: 3\ntasks in recurring families: 2\nrate: 0.67\nthreshold reached: no\n" in out
+    assert capsys.readouterr().out == (
+        f"counting from: {format_timestamp(COUNTING_FROM)}\ncases with a new entry: 3\nsubtasks: 4\n"
+        "needed again: 1 (from another session: 1)\nrate: 0.25\nquestion answered before: 0\nthreshold reached: no\n"
+    )
 
 
-def test_stats_counts_a_follow_up_with_the_task_it_continues(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("cases", "reached"), [(39, "no"), (40, "yes")])
+def test_stats_threshold_counts_cases_with_a_new_entry(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, cases: int, reached: str
 ) -> None:
-    seed(tmp_path, monkeypatch, follow_ups=2)
+    seed(tmp_path, monkeypatch, cases=cases)
     assert main(["stats"]) == 0
-    assert "cases: 5\ntasks: 3\ntasks in recurring families: 2\nrate: 0.67\n" in capsys.readouterr().out
-
-
-def test_stats_threshold_reached_at_40_real_tasks(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    seed(tmp_path, monkeypatch, cases=40)
-    assert main(["stats"]) == 0
-    assert "threshold reached: yes" in capsys.readouterr().out
-
-
-def test_stats_threshold_counts_tasks_not_follow_up_cases(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    seed(tmp_path, monkeypatch, cases=39, follow_ups=1)
-    assert main(["stats"]) == 0
-    assert "cases: 40\ntasks: 39\n" in (out := capsys.readouterr().out) and "threshold reached: no" in out
+    assert f"cases with a new entry: {cases}\n" in (out := capsys.readouterr().out)
+    assert f"threshold reached: {reached}\n" in out
 
 
 def test_stats_on_a_store_not_yet_migrated_is_an_error(
@@ -89,7 +84,7 @@ def test_stats_never_writes_to_the_store(
 
     before = snapshot()
     assert main(["stats"]) == 0
-    assert "cases: 3" in capsys.readouterr().out
+    assert "cases with a new entry: 3" in capsys.readouterr().out
     assert snapshot() == before
 
 
@@ -212,3 +207,89 @@ def test_checkpoint_report_that_is_not_an_object(tmp_path: Path, capsys: pytest.
     report.write_text("[1]")
     assert main(["checkpoint", str(report)]) == 2
     assert "cannot read" in capsys.readouterr().err
+
+
+def seed_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A case with a full path (``c1``) and a newer real one from before origins were recorded (``c2``)."""
+    monkeypatch.setenv("SQ_DATA_DIR", str(tmp_path))
+    c = open_store(tmp_path / "memory.db", tmp_path / "quarantine.db", vector_dim=4)
+    seed_case(c, "c1", family_id="f1", task="fix\x1b[2J it", recorded_at="2026-12-30T00:00:00Z")
+    seed_entry(c, "a1", case_id="c1", question_id="q1")
+    seed_entry(c, "a2", case_id="c1", question_id="q1", supersedes="a1", context_json='{"app": "X"}')
+    step = "insert into case_question(case_id, question_id, position, asked, user_input) values ('c1','q1',?,?,?)"
+    for position, user_input in enumerate(("Mach X", None, "Und?")):
+        c.execute(step, (position, f"What is {position + 1}?", user_input))
+    origin = "insert into case_origin(case_id, position, parent_position, parent_question_id) values ('c1',?,?,?)"
+    for parent in ((1, 0, None), (2, 0, None), (2, 1, None), (2, None, "q1")):
+        c.execute(origin, parent)
+    solution = "insert into case_solution(case_id, position, item_id, new) values ('c1',?,?,?)"
+    for row in ((0, "a1", 0), (0, "a2", 1), (1, "ans_q", 1)):
+        c.execute(solution, row)
+    insert = (
+        "insert into hypothesis(id, case_id, question_id, statement, outcome, suspected_cause, recorded_at, position) "
+    )
+    c.execute(insert + "values ('h1','c1','q1','it is Y','refuted','Y is off','2026-12-30',0)")
+    seed_case(c, "c2", family_id="f1", task="next", recorded_at="2026-12-31T00:00:00Z", follows="c1")
+    seed_step(c, "c2", "q1", 0)
+    seed_entry(c, "a3", case_id="c2", question_id="q3")
+    c.execute(insert + "values ('h2','c2',null,'it is Z','open',null,'2026-12-31',null)")
+    seed_case(c, "ev", family_id="fe", task="eval", run_kind="evaluation", recorded_at="2027-01-01T00:00:00Z")
+    c.close()
+
+
+def test_path_shows_how_the_user_input_led_to_questions_and_solutions(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_path(tmp_path, monkeypatch)
+    before = {f.name: f.read_bytes() for f in tmp_path.iterdir()}
+    assert main(["path", "c1"]) == 0
+    assert capsys.readouterr().out == (
+        "case: c1  2026-12-30T00:00:00Z  outcome: open\n"
+        "task: 'fix\\x1b[2J it'\n"
+        "\n1. 'What is 1?'\n"
+        "   question: 'Question q1?'\n"
+        "   raised by: user input 'Mach X'\n"
+        "   tried: 'it is Y' (refuted: 'Y is off')\n"
+        "   solved by: a1 (known, invalidated) 'found'\n"
+        "   solved by: a2 (new) {'app': 'X'} 'found'\n"
+        "   led to: 2, 3\n"
+        "\n2. 'What is 2?'\n"
+        "   question: 'Question q1?'\n"
+        "   raised by: the solution of 1\n"
+        "   solved by: ans_q (new, in quarantine: make quarantine-ls)\n"
+        "   led to: 3\n"
+        "\n3. 'What is 3?'\n"
+        "   question: 'Question q1?'\n"
+        "   raised by: user input 'Und?' and the solution of 1 and the solution of 2 "
+        "and the solution of 'Question q1?' in the case before\n"
+        "   solved by: nothing recorded\n"
+    )
+    assert {f.name: f.read_bytes() for f in tmp_path.iterdir()} == before
+
+
+def test_path_without_a_case_shows_the_latest_real_one_and_names_gaps(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_path(tmp_path, monkeypatch)
+    assert main(["path"]) == 0
+    assert capsys.readouterr().out == (
+        "case: c2  2026-12-31T00:00:00Z  outcome: open\n"
+        "continues: c1\n"
+        "task: 'next'\n"
+        "\n1. 'Question q1?'\n"
+        "   raised by: not recorded\n"
+        "   solved by: nothing recorded\n"
+        "\nnot linked to a step:\n"
+        "   tried: 'it is Z' (open)\n"
+        "   found: a3 (new) 'found'\n"
+    )
+
+
+@pytest.mark.parametrize("args", [["path", "ghost"], ["path"]])
+def test_path_of_an_unknown_case_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
+    monkeypatch.setenv("SQ_DATA_DIR", str(tmp_path))
+    open_store(tmp_path / "memory.db", tmp_path / "quarantine.db", vector_dim=4).close()
+    assert main(args) == 2
+    assert "no such case" in capsys.readouterr().err

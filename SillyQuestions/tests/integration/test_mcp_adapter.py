@@ -191,7 +191,7 @@ async def test_invalid_enum_is_rejected_by_the_schema(session: HookedSession, se
 async def test_every_tool_round_trips(session: HookedSession) -> None:
     source = {"ref": "new:s1", "kind": "test", "location": "l", "trust": "high", "justification": "own test"}
     answer = {
-        "question": "new:q1",
+        "step": 1,
         "source": "new:s1",
         "context_values": {},
         "content": "Use the reset link.",
@@ -376,7 +376,7 @@ def report_case(**changes: Any) -> dict[str, Any]:
     case = {
         "task": "Find out how to reset the password",
         "language": "de",
-        "questions": [{"question": "new:q1"}],
+        "questions": [{"step": 1, "question": "new:q1", "asked": "How do I reset it?", "user_input": "Bitte lösen"}],
         "success_criterion": None,
         "verifiability": "logic",
         "outcome": "success",
@@ -404,7 +404,7 @@ def report_question(ref: str = "new:q1", **changes: Any) -> dict[str, Any]:
 async def test_record_report_writes_all_sections_in_one_call(session: HookedSession, settings: Settings) -> None:
     source = {"ref": "new:s1", "kind": "test", "location": "l", "trust": "high", "justification": "own test"}
     answer = {
-        "question": "new:q1",
+        "step": 1,
         "source": "new:s1",
         "context_values": {},
         "content": "Ask the admin.",
@@ -426,7 +426,10 @@ async def test_record_report_writes_all_sections_in_one_call(session: HookedSess
             "record_report",
             {
                 "report": {
-                    "case": report_case(questions=[{"question": first["questions"]["new:q1"]}], follows=first["case"]),
+                    "case": report_case(
+                        questions=[{**report_case()["questions"][0], "question": first["questions"]["new:q1"]}],
+                        follows=first["case"],
+                    ),
                     "aliases": [
                         {
                             "phrasing": "forgot password",
@@ -438,7 +441,6 @@ async def test_record_report_writes_all_sections_in_one_call(session: HookedSess
                     "answers": [
                         {
                             **answer,
-                            "question": first["questions"]["new:q1"],
                             "source": first["sources"]["new:s1"],
                             "content": "Use the reset link.",
                             "supersedes": first["answers"][0]["id"],
@@ -446,6 +448,7 @@ async def test_record_report_writes_all_sections_in_one_call(session: HookedSess
                     ],
                     "hypotheses": [
                         {
+                            "step": 1,
                             "statement": "The reset link works",
                             "context_values": {},
                             "outcome": "confirmed",

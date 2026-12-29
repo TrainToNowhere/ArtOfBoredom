@@ -203,7 +203,7 @@ def test_reasoner_keeps_default_safety_guidance() -> None:
     _, body = load("reasoner")
     for clause in (
         "git reset --hard",
-        "do not commit, push or tag",
+        "do not commit, push or tag unless the user asks or the user's git rules",
         "read a file before you change it",
         "never bypass",
     ):
@@ -331,3 +331,31 @@ def test_agents_json_maps_nojudge_to_its_own_profile_under_the_memory_key() -> N
     assert set(agents) == {"reasoner", "memory"}
     assert agents["memory"]["mcpServers"][0]["silly_questions"]["env"]["SQ_PROFILE"] == "memory-nojudge"
     assert agents["memory"]["mcpServers"][0]["silly_questions"]["env"]["SQ_DATA_DIR"] == "/data"
+
+
+def test_reasoner_reports_the_solution_path() -> None:
+    _, body = load("reasoner")
+    text = " ".join(body.split())
+    assert (
+        "solution path" in text
+        and "the user's input" in text
+        and "every earlier question whose solution led to it" in text
+    )
+
+
+@pytest.mark.parametrize("name", ["memory", "memory-nojudge"])
+def test_memory_records_the_solution_path_and_keeps_refuted_causes(name: str) -> None:
+    _, body = load(name)
+    text = " ".join(body.split())
+    for clause in (
+        "`asked`",
+        "`user_input`",
+        "`parent_steps`",
+        "`parent_questions`",
+        "`known_items`",
+        "never invent a link",
+    ):
+        assert clause in text, clause
+    assert "all earlier steps whose solutions led to it" in text and "`quarantined_answers`" in text
+    assert "in english, except `user_input`" in text  # a translated quote could not be found in the transcript
+    assert "if the cause can matter in another task and no answer states it, put it into an answer as well" in text

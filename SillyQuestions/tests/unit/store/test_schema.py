@@ -61,9 +61,11 @@ def test_a_case_can_name_the_case_it_follows(conn: sqlite3.Connection) -> None:
 def test_a_version_1_store_is_migrated_and_keeps_its_cases(tmp_path: Path) -> None:
     make_version_1_store(tmp_path / "m.db", tmp_path / "q.db", vector_dim=4)
     conn = open_store(tmp_path / "m.db", tmp_path / "q.db", vector_dim=4)
-    assert conn.execute("pragma user_version").fetchone()[0] == SCHEMA_VERSION == 2
+    assert conn.execute("pragma user_version").fetchone()[0] == SCHEMA_VERSION == 3
     assert conn.execute("select id, follows from task_case").fetchall() == [("c1", None)]
     seed_case(conn, "c2", family_id="f1", task="continued", follows="c1")
+    assert conn.execute("select asked, user_input from case_question").fetchall() == []
+    assert conn.execute("select count(*) from case_solution").fetchone() == (0,)
     conn.close()
 
 
@@ -154,6 +156,8 @@ def test_hypothesis_and_lesson_are_immutable(conn: sqlite3.Connection) -> None:
     )
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("update hypothesis set outcome='refuted'")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("update hypothesis set position = 1")
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("update lesson set content='changed'")
 

@@ -1,6 +1,6 @@
 # Working Hypothesis
 
-Status: **untested** (stage 1 builds the measurement). Last updated: 2026-12-28.
+Status: **untested** (stage 1 builds the measurement). Last updated: 2026-12-29.
 
 ## Underlying insight
 
@@ -19,7 +19,7 @@ similar questions when a similar task comes up — instead of starting from scra
 
 | # | Sub-hypothesis | Test | Threshold / signal |
 |---|---|---|---|
-| H1 | **Repetition:** in real use, task families recur often enough for a memory to pay off. | `make stats` after 40 real `reasoner` tasks: share of cases in a task family with ≥ 2 cases. | ≥ 20 %; below → stop and rethink. |
+| H1 | **Repetition:** in real use, subtasks recur often enough for a memory to pay off. | `make stats` after 40 real cases with a new entry: share of subtasks whose entry helped again later (see "How H1 is counted"). | ≥ 20 %; below → stop and rethink. |
 | H2 | **Questions as the index:** similar tasks produce similar questions; canonical questions plus aliases are a more stable key than the task text, also across German and English. | Evaluation funnel step "retrieved"; duplicate question rate; hit quality per prompt language. | Reported; failures show up as low "retrieved" rates. |
 | H3 | **Generating and storing:** while solving, the reasoner notices new knowledge and reports it with a justification; the memory stores it with its verification level (logic > human > self > none). | Evaluation funnel step "stored" (a write in the original's session that states the pair's fact). | Reported per arm. |
 | H4 | **Targeted recall without flooding:** a short hint (≤ 5 items, ids/titles only) plus targeted questions to the `memory` subagent suffice; reranking, verification and proven usefulness pick the right entries. | Funnel step "retrieved"; hint follow-up rate. | Reported. |
@@ -27,6 +27,22 @@ similar questions when a similar task comes up — instead of starting from scra
 | H6 | **Acceptable cost:** subagent, hooks and hints cost at most 1.5× the tokens per success. | Tokens per success B ÷ A (logic class). | ≤ 1.5. |
 | H7 | **The LLM judgement step pays off:** stage-3 judgement by the `memory` subagent beats plain ranking. | Arm B vs arm C (`memory-nojudge`). | Reported only; not part of the go decision. |
 | H8 | **The complexity pays off:** arm B beats arm D (same reasoner, one notes file as memory) on the variants. | Evaluation, arm B vs arm D, on the 8 variant tasks. | Go needs B − D ≥ 10 pp; B − D ≤ 0 → no-go; D inactive → grey. |
+
+## How H1 is counted
+
+A **subtask** is a step of a case: a question whose answer the memory did not have, so that a new entry was created. The
+same question for another ticket is another step. Looking up an entry or updating it is no subtask. A subtask was
+**needed again** if a later report says that its entry, or a later version of it, helped. `MEMORY-GUIDE.md` describes
+the calculation in detail.
+
+**This rule was changed on 2026-12-29, after looking at the data.** Before, a case with all its follow-ups was one task,
+and it recurred if another task had a very similar text. That measured the wrong thing: a ticket consists of many
+subtasks that recur within it and in other tickets, and text similarity found only continuations of the same work. The
+20 % stayed.
+
+The 44 cases recorded until then shaped the new rule and do not count for it: 122 subtasks, 27 needed again (0.22), 18
+of them from another session (0.15). The count starts anew on 2026-12-30. These cases have no steps yet, so there each
+question of a case counts once.
 
 ## Decision rule
 
@@ -80,6 +96,10 @@ without the fact (at most 1 of 3 runs solved) and succeed when the fact is given
   same task). The lower bound over tasks takes that correlation into account and makes a false go less likely
   (simulated without any effect, B − A conditions only: about 8 to 10 % without the bound, 5 to 6 % with it). Its 95 %
   are nominal: with only 8 tasks it is above zero in about 7 % of such cases, not 5 %.
+- H1 is cautious and self-reported: entries of the latest cases had no time to be used, and the reasoner itself says
+  which entries helped. An existing entry that is not found, or a new entry instead of an update, counts as a new
+  subtask. Before H1 is decided, the uses that make the difference are checked by hand against the transcripts. A rate
+  just below 20 % is no clear result.
 - `human` and `none` tasks are only spot-checked by hand; they inform cost and harm, not learning.
 - The 4 rediscoverable variants are all tool/config tasks and the 4 others all data/calculation tasks. Results per
   class therefore cannot separate "rediscoverable" from "task type"; they are reported descriptively only.

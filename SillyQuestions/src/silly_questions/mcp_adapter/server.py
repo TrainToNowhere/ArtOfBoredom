@@ -92,14 +92,36 @@ class ReportSource(_ReportEntry):
 
 
 class ReportCaseQuestion(_ReportEntry):
-    question: str = Field(description="Id of a question asked while solving the task, or a new question's ref.")
-    parent: str | None = Field(default=None, description="Question (id or ref) this one was asked because of.")
+    """One step of the solution path; user_input, parent_steps and parent_questions name all its origins, at
+    least one."""
+
+    step: int = Field(ge=1, description="Number of the step: 1, 2, 3, ... in the order of the list.")
+    question: str = Field(description="Id of the question of this step, or a new question's ref.")
+    asked: str = Field(description="The question as it was asked in this task, in English, with its actual values.")
+    user_input: str | None = Field(
+        default=None,
+        description="Origin: the user's words that raised the question, quoted in the original language and cut to "
+        "the deciding part.",
+    )
+    parent_steps: list[Annotated[int, Field(ge=1)]] = Field(
+        default_factory=list,
+        description="Origin: numbers of all earlier steps whose solutions led to this question, also if only together.",
+    )
+    parent_questions: list[str] = Field(
+        default_factory=list,
+        description="Origin: ids of the questions of the case named in follows whose solutions led to this question.",
+    )
+    known_items: list[str] = Field(
+        default_factory=list, description="Ids of existing answers or cases that solved it; [] if none."
+    )
 
 
 class ReportCase(_ReportEntry):
     task: str = Field(description="The task that was worked on.")
     language: Language = Field(description="Language of the task: de, en or und (undetermined).")
-    questions: list[ReportCaseQuestion] = Field(description="Questions of the task in the order they were asked.")
+    questions: list[ReportCaseQuestion] = Field(
+        description="The solution path: every question in the order it came up, also those that led nowhere."
+    )
     success_criterion: str | None = Field(description="How success was judged; null if none was set.")
     criterion_set_at: str | None = Field(default=None, description="ISO 8601 time with zone when it was set; or null.")
     verifiability: Verifiability = Field(description="How the outcome can be verified.")
@@ -117,7 +139,7 @@ class ReportCase(_ReportEntry):
 
 
 class ReportAnswer(_ReportEntry):
-    question: str = Field(description="The question this answers: id or ref.")
+    step: int = Field(ge=1, description="Number of the step in case.questions that this solves.")
     source: str = Field(description="The source that backs the answer: id or ref.")
     context_values: ContextValues
     content: str = Field(description="The answer.")
@@ -137,7 +159,7 @@ class ReportHypothesis(_ReportEntry):
     context_values: ContextValues
     outcome: HypothesisOutcome = Field(description="confirmed, refuted or open.")
     suspected_cause: str | None = Field(default=None, description="Required when refuted: the suspected real cause.")
-    question: str | None = Field(default=None, description="The question (id or ref) this hypothesis answers.")
+    step: int = Field(ge=1, description="Number of the step in case.questions that this was meant to solve.")
     raw_capture_ids: list[str] = Field(description="Raw capture ids that back the outcome; [] if none.")
     justification: Justification
 
@@ -235,7 +257,8 @@ def build_server(client_factory: Callable[[], DaemonClient], actor: str | None) 
         ] = None,
     ) -> dict[str, Any]:
         """Search the memory for answers, cases and questions matching a question. Use before creating anything new.
-        Results are short excerpts, best first (… marks a cut); read the promising ones in full with get."""
+        Results are short excerpts, best first (… marks a cut); read the promising ones in full with get.
+        A question with quarantined_answers has been answered, but only from sources that are not trusted."""
         args: dict[str, Any] = {"question": question, "context": context, "limit": limit}
         if categories is not None:
             args["categories"] = categories

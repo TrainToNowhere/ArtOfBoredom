@@ -57,8 +57,16 @@ class ReportSource:
 
 @dataclass(frozen=True)
 class ReportCaseQuestion:
+    """A step of the solution path, raised by the user, by earlier steps, by questions of the followed case or by
+    several of them together."""
+
+    step: int
     question: str
-    parent: str | None
+    asked: str
+    user_input: str | None = None
+    parent_steps: Sequence[int] | None = None
+    parent_questions: Sequence[str] | None = None
+    known_items: Sequence[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -79,7 +87,7 @@ class ReportCase:
 
 @dataclass(frozen=True)
 class ReportAnswer:
-    question: str
+    step: int
     source: str
     context_values: Mapping[str, Any]
     content: str
@@ -97,7 +105,7 @@ class ReportHypothesis:
     context_values: Mapping[str, Any]
     outcome: HypothesisOutcome
     suspected_cause: str | None
-    question: str | None
+    step: int
     raw_capture_ids: Sequence[str]
     justification: str
 
@@ -127,6 +135,7 @@ class ReportResult:
 def record_report(service: WriteService, identity: WriteIdentity, report: Report) -> ReportResult:
     """Write the whole report or nothing; ``WriteRejected`` names the entry that was refused."""
     _check_references(report)
+    _check_path(report)
     with transaction(service.conn):
         return _ReportWriter(service, identity).write(report)
 
@@ -156,8 +165,36 @@ def _check_references(report: Report) -> None:
     used = {use.value for use in uses if use.needs_entry}
     for ref, (place, kind) in declared.items():
         if ref not in used:
-            users = "the case, an answer or a hypothesis" if kind == "question" else "an answer"
+            users = "the case" if kind == "question" else "an answer"
             raise WriteRejected(f"{place}: new {kind} {ref!r} is not used by {users}")
+
+
+def _check_path(report: Report) -> None:
+    """Every question leads back to an input of the user, and everything found or tried belongs to a question."""
+    questions = report.case.questions
+    if not questions:
+        raise WriteRejected("case.questions: name at least the question that the user's input raised")
+    for number, node in enumerate(questions, start=1):
+        place = f"case.questions[{number - 1}]"
+        if node.step != number:
+            raise WriteRejected(f"{place}: step must be {number}, steps are numbered from 1 in the order of the list")
+        if node.user_input is None and not node.parent_steps and not node.parent_questions:
+            raise WriteRejected(
+                f"{place}: name what raised it: user_input (the user's words), parent_steps (every earlier step whose "
+                "solution led to it) or parent_questions (questions of the case named in follows)"
+            )
+        for parent in node.parent_steps or ():
+            if not 1 <= parent < number:
+                raise WriteRejected(f"{place}: parent step {parent} is not an earlier step")
+        if node.parent_questions and report.case.follows is None:
+            raise WriteRejected(f"{place}: parent_questions need the case they belong to in follows")
+    for name, steps in (
+        ("answers", [answer.step for answer in report.answers]),
+        ("hypotheses", [hypothesis.step for hypothesis in report.hypotheses]),
+    ):
+        for i, step in enumerate(steps):
+            if not 1 <= step <= len(questions):
+                raise WriteRejected(f"{name}[{i}]: step {step} is not in case.questions")
 
 
 def _declared(report: Report) -> dict[str, tuple[str, _Kind]]:
@@ -181,14 +218,8 @@ def _uses(report: Report) -> Iterator[_Use]:
         yield _Use(f"aliases[{i}]", alias.question, "question", needs_entry=False)
     for i, node in enumerate(report.case.questions):
         yield _Use(f"case.questions[{i}]", node.question, "question")
-        if node.parent is not None:
-            yield _Use(f"case.questions[{i}]", node.parent, "question", needs_entry=False)
     for i, answer in enumerate(report.answers):
-        yield _Use(f"answers[{i}]", answer.question, "question")
         yield _Use(f"answers[{i}]", answer.source, "source")
-    for i, hypothesis in enumerate(report.hypotheses):
-        if hypothesis.question is not None:
-            yield _Use(f"hypotheses[{i}]", hypothesis.question, "question")
 
 
 # ---- writing -----------------------------------------------------------------------------------
@@ -210,6 +241,7 @@ class _ReportWriter:
         self._service = service
         self._identity = identity
         self._ids: dict[str, str] = {}  # reference -> id
+        self._questions: list[str] = []  # question id of each step
 
     def write(self, report: Report) -> ReportResult:
         sources = {source.ref: self._source(i, source) for i, source in enumerate(report.sources)}
@@ -266,10 +298,8 @@ class _ReportWriter:
             )
 
     def _case(self, case: ReportCase) -> str:
-        nodes = [
-            DecompositionNode(self._id(node.question), None if node.parent is None else self._id(node.parent), position)
-            for position, node in enumerate(case.questions)
-        ]
+        self._questions = [self._id(node.question) for node in case.questions]
+        nodes = [self._node(node, case.follows) for node in case.questions]
         with _at("case"):
             return self._service.record_case(
                 self._before_case(case.justification),
@@ -286,12 +316,28 @@ class _ReportWriter:
                 follows=case.follows,
             )
 
+    def _node(self, node: ReportCaseQuestion, follows: str | None) -> DecompositionNode:
+        if follows is not None:
+            for parent in node.parent_questions or ():
+                with _at(f"case.questions[{node.step - 1}]"):
+                    self._service.require_case_question(follows, parent)
+        return DecompositionNode(
+            self._id(node.question),
+            None,
+            node.step - 1,
+            asked=node.asked,
+            user_input=node.user_input,
+            parent_positions=[parent - 1 for parent in node.parent_steps or ()],
+            followed_question_ids=node.parent_questions or (),
+            known_item_ids=node.known_items or (),
+        )
+
     def _answer(self, index: int, answer: ReportAnswer, case_id: str) -> RecordResult:
         with _at(f"answers[{index}]"):
             self._service.require_raw_captures(answer.raw_capture_ids)
             return self._service.record_answer(
                 self._after_case(case_id, answer.justification, answer.raw_capture_ids),
-                question_id=self._id(answer.question),
+                question_id=self._questions[answer.step - 1],
                 context_values=answer.context_values,
                 content=answer.content,
                 verification=answer.verification,
@@ -299,6 +345,7 @@ class _ReportWriter:
                 valid_from=answer.valid_from,
                 valid_to=answer.valid_to,
                 supersedes=answer.supersedes,
+                solves=(case_id, answer.step - 1),
             )
 
     def _hypothesis(self, index: int, hypothesis: ReportHypothesis, case_id: str) -> str:
@@ -311,5 +358,6 @@ class _ReportWriter:
                 context_values=hypothesis.context_values,
                 outcome=hypothesis.outcome,
                 suspected_cause=hypothesis.suspected_cause,
-                question_id=None if hypothesis.question is None else self._id(hypothesis.question),
+                question_id=self._questions[hypothesis.step - 1],
+                position=hypothesis.step - 1,
             )

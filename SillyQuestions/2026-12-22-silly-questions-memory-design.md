@@ -493,9 +493,9 @@ Local Unix domain socket. Operations: `hint(prompt, session)`, `capture(session,
 
 ### 13.2 Go/no-go checkpoint after stage 1
 
-After a fixed number of real tasks, evaluate the repetition rate of task families (a case with its follow-ups counts
-as one task) and arms A/B/C/D. If no benefit is shown, stop and rethink. The numbers (task count, benefit criterion)
-are fixed in the implementation plan before stage 1 starts.
+After 40 real cases with a new entry, evaluate how many subtasks were needed again (D26) and arms A/B/C/D. If no
+benefit is shown, stop and rethink. The numbers (case count, benefit criterion) are fixed before the data they judge is
+collected.
 
 The rule, over the variant tasks (D16, D20, D21):
 
@@ -603,6 +603,10 @@ These are deliberately decided during planning, with measurements, before the re
 | D22 | Search results are short excerpts with `limit` 10 (was 20, full texts); ranking by log-odds of the reranker score plus a small quality bonus instead of one weighted sum, because verified but unrelated entries displaced relevant ones (target set by the user: the matching entry is within the limit for > 80 % of the questions. Measured on the real store: 90–95 % at limit 10, against 58–78 % with the old ranking at limit 10 and 94–97 % at the old limit 20; with 102 more entries the old limit 20 falls to 55–77 %, the new limit 10 stays at 90–96 %) | user, 2026-12-28 (limit 10 and ranking on recommendation) |
 | D23 | A report is written with one bundled tool `record_report`, all or nothing, because the dependent write steps were a median 4 of 9 model calls and 38 % of the tokens of a report; the single write tools were removed after the probe of 2026-12-28 (a report took 4–5 instead of 9–10 model calls and 78 % fewer tokens); only the operation `create_question` stays, for the curator | user, 2026-12-28, on recommendation |
 | D24 | `logic` and `human` hold only for what the check covered. In the probe a wrong result (503 instead of 474 hours) was stored as `logic`, because the check had only reproduced another month | user, 2026-12-28, on recommendation |
+| D25 | The reasoner may commit and push (no force push, tag or hard reset); this replaces the commit and push deny rules of D15. The launcher appends the `## Git` section of the user `CLAUDE.md` to its prompt at every start, so that no second copy of the rules goes stale. Evaluation runs keep commit and push denied, because they are unattended | user, 2026-12-29 |
+| D26 | Repetition (H1) is counted by subtask: a step of a case (D28) that led to a new entry; it recurs if its entry helped again later. Lookups and updates are no subtasks. Replaces counting by follow-up chains and task families, which merged different subtasks of a ticket and found only continuations. The 20 % stay; only cases from 2026-12-30 on count, because the earlier ones shaped the rule | user, 2026-12-29 |
+| D27 | Hypotheses stay unsearchable; a refuted cause that can matter again also goes into an answer. Measured on 36 refuted hypotheses: about 3 to 4 causes were missing in the answers, and the search reached the answer or the case for 35 | user, 2026-12-29, on recommendation |
+| D28 | Every case records its solution path as numbered steps: each question with its actual values, all its origins (the user's words, every earlier step or question of the followed case whose solution led to it), what was tried and what solved it; reports with gaps are rejected (schema version 3). Before, only 21 of 174 questions named their origin and the user's words were only in the transcript | user, 2026-12-29 |
 
 ## 18. References
 

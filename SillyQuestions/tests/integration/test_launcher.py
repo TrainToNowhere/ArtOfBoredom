@@ -15,22 +15,27 @@ import pytest
 from silly_questions import launcher
 from silly_questions.config import load_settings
 from silly_questions.daemon.server import start_daemon
-from silly_questions.launcher import agents_json, command, scrubbed_env, skill_host, user_mcp_servers
+from silly_questions.launcher import (
+    agents_json,
+    command,
+    scrubbed_env,
+    skill_host,
+    user_git_rules,
+    user_mcp_servers,
+)
 from silly_questions.retrieval.fakes import FakeEmbedder, FakeReranker
 
 PROFILES = {"reasoner": Path("agents/reasoner.md"), "memory": Path("agents/memory.md")}
 PY = Path(".venv/bin/python")
 REPO = Path(__file__).resolve().parents[2]
 DENY = [
-    "Bash(git commit)",
-    "Bash(git commit *)",
-    "Bash(git * commit *)",
-    "Bash(git push)",
-    "Bash(git push *)",
-    "Bash(git * push *)",
+    "Bash(git push -f *)",
+    "Bash(git push *--force*)",
+    "Bash(git * push *--force*)",
     "Bash(git tag *)",
     "Bash(git reset --hard *)",
 ]
+GIT_ALLOW = ["Bash(git add *)", "Bash(git commit *)", "Bash(git push)", "Bash(git push *)"]
 KNOWN_PLACEHOLDER = re.compile(r"\{(python|data_dir|profile)\}")
 
 
@@ -89,12 +94,37 @@ def test_command_isolates_user_settings_but_keeps_safety_rules() -> None:
     assert "--strict-mcp-config" in cmd
     assert cmd[cmd.index("--settings") + 1] == str(settings) and cmd[-2:] == ["--model", "opus"]
     deny = set(json.loads(settings.read_text())["permissions"]["deny"])
-    assert {"Bash(git commit *)", "Bash(git push *)", "Bash(git tag *)"} <= deny
+    assert {"Bash(git push -f *)", "Bash(git push *--force*)", "Bash(git tag *)"} <= deny
 
 
 def test_settings_file_sets_the_default_model() -> None:
     # user settings are not loaded, so without this the CLI default model applies (user decision 2026-12-22: opus)
     assert json.loads(Path("config/reasoner-settings.json").read_text())["model"] == "opus"
+
+
+# ---- the user's git rules ----------------------------------------------------------------------------
+
+
+def test_git_rules_are_the_git_section_of_the_user_claude_md(tmp_path: Path) -> None:
+    path = tmp_path / "CLAUDE.md"
+    path.write_text("# Me\n\n## Git\n\n- Commit often.\n\n### Branches\n\n- Short names.\n\n## Github\n\n- Other.\n")
+    assert user_git_rules(path) == "- Commit often.\n\n### Branches\n\n- Short names."
+
+
+@pytest.mark.parametrize("text", [None, "# Me\n\n## Github\n\n- Other.\n", "## Git\n\n## Next\n\n- Other.\n"])
+def test_no_git_rules_without_a_filled_git_section(tmp_path: Path, text: str | None) -> None:
+    path = tmp_path / "CLAUDE.md"
+    if text is not None:
+        path.write_text(text)
+    assert user_git_rules(path) == ""
+
+
+def test_git_rules_reach_only_the_reasoner_prompt(tmp_path: Path) -> None:
+    plain = json.loads(agents_json(PROFILES, python=PY, data_dir=tmp_path))
+    agents = json.loads(agents_json(PROFILES, python=PY, data_dir=tmp_path, git_rules="- Commit {often}."))
+    added = "\n## The user's git rules\n\n- Commit {often}.\n"
+    assert agents["reasoner"]["prompt"] == plain["reasoner"]["prompt"] + added
+    assert agents["memory"] == plain["memory"]
 
 
 # ---- agents JSON ------------------------------------------------------------------------------------
@@ -411,9 +441,9 @@ ALLOW = [
 ]
 
 
-def test_settings_file_allows_read_only_mcp_tools_and_holds_the_deny_rules() -> None:
+def test_settings_file_allows_git_and_read_only_mcp_tools_and_holds_the_deny_rules() -> None:
     settings = json.loads((REPO / "config/reasoner-settings.json").read_text())
-    assert settings == {"model": "opus", "permissions": {"allow": ALLOW, "deny": DENY + PROTECTED}}
+    assert settings == {"model": "opus", "permissions": {"allow": GIT_ALLOW + ALLOW, "deny": DENY + PROTECTED}}
 
 
 # ---- main ---------------------------------------------------------------------------------------------
@@ -471,6 +501,23 @@ def test_main_execs_claude_with_scrubbed_env_and_creates_nothing_in_home(
     assert env["SQ_DATA_DIR"] == str(data_dir) and env["HOME"] == str(home)
     assert "daemon does not answer" in capsys.readouterr().err
     assert list(home.iterdir()) == []
+
+
+@pytest.mark.usefixtures("execs")
+@pytest.mark.parametrize("config_dir", [None, "custom"])
+def test_main_passes_the_git_rules_of_the_user_claude_md(
+    home: Path, monkeypatch: pytest.MonkeyPatch, config_dir: str | None
+) -> None:
+    folder = home / (config_dir or ".claude")
+    folder.mkdir()
+    (folder / "CLAUDE.md").write_text("## Language\n\n- German.\n\n## Git\n\n- One file per commit.\n")
+    if config_dir is not None:
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(folder))
+    with pytest.raises(Exec) as exc:
+        launcher.main([])
+    prompt = json.loads(exc.value.args_[2])["reasoner"]["prompt"]
+    assert prompt.endswith("\n## The user's git rules\n\n- One file per commit.\n")
+    assert "- German." not in prompt
 
 
 @pytest.fixture

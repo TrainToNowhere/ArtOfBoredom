@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 
+from silly_questions.retrieval.path import PathQuestion, solution_path
 from silly_questions.write.report import (
     Report,
     ReportAlias,
@@ -31,10 +32,11 @@ SOURCE = ReportSource(
     ref="new:s1", kind="own_execution", location="session:s", trust="high", justification="why source"
 )
 ALIAS = ReportAlias(phrasing="x?", question="new:q1", confidence=0.9, justification="why alias")
+STEP = ReportCaseQuestion(1, "new:q1", "What is x?", user_input="Was ist x?")
 CASE = ReportCase(
     task="t",
     language="de",
-    questions=[ReportCaseQuestion("new:q1", None)],
+    questions=[STEP],
     success_criterion="c",
     criterion_set_at=None,
     verifiability="logic",
@@ -46,7 +48,7 @@ CASE = ReportCase(
     justification="why case",
 )
 ANSWER = ReportAnswer(
-    question="new:q1",
+    step=1,
     source="new:s1",
     context_values={},
     content="x is 1",
@@ -62,7 +64,7 @@ HYPOTHESIS = ReportHypothesis(
     context_values={},
     outcome="refuted",
     suspected_cause="off by one",
-    question="new:q1",
+    step=1,
     raw_capture_ids=[],
     justification="why hypothesis",
 )
@@ -78,7 +80,13 @@ def stored(svc: WriteService) -> int:
 
 def test_a_full_report_resolves_every_reference(svc: WriteService) -> None:
     second = replace(QUESTION, ref="new:q2", template="Why {x}?")
-    case = replace(CASE, questions=[ReportCaseQuestion("new:q1", None), ReportCaseQuestion("new:q2", "new:q1")])
+    case = replace(
+        CASE,
+        questions=[
+            STEP,
+            ReportCaseQuestion(2, "new:q2", "Why 1?", parent_steps=[1]),
+        ],
+    )
     result = record_report(svc, IDENTITY, replace(FULL, case=case, questions=[QUESTION, second]))
     q1, q2, src = result.questions["new:q1"], result.questions["new:q2"], result.sources["new:s1"]
 
@@ -86,9 +94,13 @@ def test_a_full_report_resolves_every_reference(svc: WriteService) -> None:
         return svc.conn.execute(sql).fetchall()
 
     assert select("select id, question_id, mapped_by from alias") == [(result.aliases[0], q1, "memory")]
-    assert select("select case_id, question_id, parent_question_id, position from case_question order by position") == [
-        (result.case, q1, None, 0),
-        (result.case, q2, q1, 1),
+    assert select(
+        "select c.case_id, question_id, o.parent_question_id, o.parent_position, c.position, asked, user_input "
+        "from case_question c left join case_origin o on o.case_id = c.case_id and o.position = c.position "
+        "order by c.position"
+    ) == [
+        (result.case, q1, None, None, 0, "What is x?", "Was ist x?"),
+        (result.case, q2, None, 0, 1, "Why 1?", None),
     ]
     assert select("select id, question_id, source_id from answer") == [(result.answers[0].id, q1, src)]
     assert select("select id, case_id, question_id from hypothesis") == [(result.hypotheses[0], result.case, q1)]
@@ -113,9 +125,9 @@ def test_every_entry_has_its_own_justification_occasion_and_evidence(svc: WriteS
 
 
 def test_a_report_with_only_a_case(svc: WriteService) -> None:
-    result = record_report(svc, IDENTITY, Report(case=replace(CASE, questions=[])))
-    assert rows(svc, "task_case") == 1 and rows(svc, "protocol") == 1
-    assert (result.questions, result.sources, result.aliases, result.answers, result.hypotheses) == ({}, {}, [], [], [])
+    result = record_report(svc, IDENTITY, Report(case=CASE, questions=[QUESTION]))
+    assert rows(svc, "task_case") == 1 and rows(svc, "protocol") == 2
+    assert (result.sources, result.aliases, result.answers, result.hypotheses) == ({}, [], [], [])
 
 
 def test_existing_ids_are_used_as_they_are(svc: WriteService) -> None:
@@ -125,9 +137,9 @@ def test_existing_ids_are_used_as_they_are(svc: WriteService) -> None:
         svc,
         IDENTITY,
         Report(
-            case=replace(CASE, questions=[ReportCaseQuestion(question, None)], follows=first.case),
-            answers=[replace(ANSWER, question=question, source=src, supersedes=first.answers[0].id)],
-            hypotheses=[replace(HYPOTHESIS, question=None)],
+            case=replace(CASE, questions=[replace(STEP, question=question)], follows=first.case),
+            answers=[replace(ANSWER, source=src, supersedes=first.answers[0].id)],
+            hypotheses=[HYPOTHESIS],
         ),
     )
     assert rows(svc, "question") == rows(svc, "source") == 1
@@ -161,22 +173,21 @@ def test_raw_capture_ids_must_be_raw_captures(svc: WriteService, section: str) -
         (replace(FULL, sources=[replace(SOURCE, ref="new:q1")]), "sources[0]: duplicate reference 'new:q1'"),
         (replace(FULL, aliases=[replace(ALIAS, question="new:q9")]), "aliases[0]: unknown reference 'new:q9'"),
         (
-            replace(FULL, case=replace(CASE, questions=[ReportCaseQuestion("new:q1", "new:q9")])),
+            replace(FULL, case=replace(CASE, questions=[replace(STEP, question="new:q9")])),
             "case.questions[0]: unknown reference 'new:q9'",
         ),
         (replace(FULL, answers=[replace(ANSWER, source="new:q1")]), "answers[0]: 'new:q1' is a question, not a source"),
         (
-            replace(FULL, hypotheses=[replace(HYPOTHESIS, question="new:s1")]),
-            "hypotheses[0]: 'new:s1' is a source, not a question",
+            replace(FULL, case=replace(CASE, questions=[replace(STEP, question="new:s1")])),
+            "case.questions[0]: 'new:s1' is a source, not a question",
         ),
         (replace(FULL, answers=[]), "sources[0]: new source 'new:s1' is not used by an answer"),
         (
-            # an alias and a parent alone do not justify a new question
+            # an alias alone does not justify a new question
             replace(
                 FULL,
                 questions=[QUESTION, replace(QUESTION, ref="new:q2")],
                 aliases=[replace(ALIAS, question="new:q2")],
-                case=replace(CASE, questions=[ReportCaseQuestion("new:q1", "new:q2")]),
             ),
             "questions[1]: new question 'new:q2' is not used by the case",
         ),
@@ -217,3 +228,110 @@ def test_a_rejection_also_rolls_back_the_quarantine(svc: WriteService) -> None:
     assert rows(svc, "answer", "q") == rows(svc, "memory_item", "q") == 0
     result = record_report(svc, IDENTITY, replace(FULL, sources=[untrusted]))
     assert result.answers[0].store == "quarantine" and rows(svc, "answer", "q") == 1
+
+
+# ---- solution path -------------------------------------------------------------------------------
+
+NEXT = ReportCaseQuestion(2, "new:q1", "What is y?", parent_steps=[1])
+NO_ORIGIN = "name what raised it"
+
+
+@pytest.mark.parametrize(
+    ("steps", "reason"),
+    [
+        ([], "case.questions: name at least the question"),
+        ([replace(STEP, step=2)], "case.questions[0]: step must be 1"),
+        ([STEP, replace(NEXT, step=1)], "case.questions[1]: step must be 2"),
+        ([replace(STEP, user_input=None)], f"case.questions[0]: {NO_ORIGIN}"),
+        ([STEP, replace(NEXT, parent_steps=[])], f"case.questions[1]: {NO_ORIGIN}"),
+        ([STEP, replace(NEXT, parent_steps=[1, 2])], "case.questions[1]: parent step 2 is not an earlier step"),
+        ([STEP, replace(NEXT, parent_steps=[0])], "case.questions[1]: parent step 0 is not an earlier step"),
+        (
+            [replace(STEP, user_input=None, parent_questions=["q_1"])],
+            "case.questions[0]: parent_questions need the case they belong to in follows",
+        ),
+        ([replace(STEP, asked=" ")], "case: asked must not be blank"),
+        ([replace(STEP, known_items=["ans_9"])], "case: known item 'ans_9' is not an answer or a case"),
+    ],
+)
+def test_a_path_with_a_gap_is_rejected(svc: WriteService, steps: list[ReportCaseQuestion], reason: str) -> None:
+    report = Report(case=replace(CASE, questions=steps), questions=[QUESTION] if steps else [])
+    with pytest.raises(WriteRejected) as e:
+        record_report(svc, IDENTITY, report)
+    assert e.value.reason.startswith(reason)
+    assert rows(svc, "protocol") == stored(svc) == 0
+
+
+@pytest.mark.parametrize("section", ["answers", "hypotheses"])
+@pytest.mark.parametrize("step", [0, 2])
+def test_everything_found_or_tried_belongs_to_a_step(svc: WriteService, section: str, step: int) -> None:
+    [entry] = getattr(FULL, section)
+    changed = {section: [entry, replace(entry, step=step)]}
+    with pytest.raises(WriteRejected, match=rf"{section}\[1\]: step {step} is not in case.questions"):
+        record_report(svc, IDENTITY, replace(FULL, **changed))
+    assert rows(svc, "protocol") == stored(svc) == 0
+
+
+def test_the_same_question_can_be_asked_again_for_another_value(svc: WriteService) -> None:
+    report = replace(
+        FULL,
+        case=replace(CASE, questions=[STEP, NEXT]),
+        answers=[ANSWER, replace(ANSWER, step=2, content="y is 2")],
+        hypotheses=[replace(HYPOTHESIS, step=2)],
+    )
+    result = record_report(svc, IDENTITY, report)
+    first, second = solution_path(svc.conn, result.case).steps
+    assert first.question_id == second.question_id and (first.asked, second.asked) == ("What is x?", "What is y?")
+    assert ([s.text for s in first.solutions], [s.text for s in second.solutions]) == (["x is 1"], ["y is 2"])
+    assert first.attempts == () and [a.statement for a in second.attempts] == ["x is 2"]
+    assert (first.parent_steps, second.parent_steps) == ((), (1,))
+
+
+def test_a_question_is_linked_with_every_solution_that_led_to_it(svc: WriteService) -> None:
+    first = record_report(svc, IDENTITY, FULL)
+    question = first.questions["new:q1"]
+    steps = [
+        replace(STEP, question=question),
+        replace(NEXT, question=question),
+        ReportCaseQuestion(
+            3, question, "x + y?", user_input="Und zusammen?", parent_steps=[1, 2, 1], parent_questions=[question]
+        ),
+    ]
+    result = record_report(svc, IDENTITY, Report(case=replace(CASE, questions=steps, follows=first.case)))
+    third = solution_path(svc.conn, result.case).steps[2]
+    assert (third.user_input, third.parent_steps) == ("Und zusammen?", (1, 2))
+    assert [parent.question_id for parent in third.parent_questions] == [question]
+
+
+def test_known_answers_and_cases_can_solve_a_question(svc: WriteService) -> None:
+    first = record_report(svc, IDENTITY, FULL)
+    known = [first.answers[0].id, first.case]
+    step = replace(STEP, question=first.questions["new:q1"], known_items=[*known, first.case])
+    result = record_report(svc, IDENTITY, Report(case=replace(CASE, questions=[step])))
+    [path_step] = solution_path(svc.conn, result.case).steps
+    assert [(s.id, s.new, s.status, s.text) for s in path_step.solutions] == [
+        (known[0], False, "active", "x is 1"),
+        (known[1], False, "case", "t"),
+    ]
+
+
+def test_a_solution_in_quarantine_is_named_but_not_shown(svc: WriteService) -> None:
+    result = record_report(svc, IDENTITY, replace(FULL, sources=[replace(SOURCE, kind="web_page", trust="low")]))
+    [step] = solution_path(svc.conn, result.case).steps
+    assert [(s.id, s.new, s.status, s.text) for s in step.solutions] == [
+        (result.answers[0].id, True, "quarantined", "")
+    ]
+
+
+def test_a_follow_up_question_can_come_from_the_case_before(svc: WriteService) -> None:
+    first = record_report(svc, IDENTITY, FULL)
+    question = first.questions["new:q1"]
+    step = replace(STEP, question=question, user_input=None, parent_questions=[question])
+    case = replace(CASE, questions=[step], follows=first.case)
+    result = record_report(svc, IDENTITY, Report(case=case))
+    [path_step] = solution_path(svc.conn, result.case).steps
+    assert path_step.parent_steps == ()  # not this case's own step with the same question
+    assert path_step.parent_questions == (PathQuestion(question, "What is {x}?"),)
+    broken = replace(case, questions=[replace(step, parent_questions=["q_9"])])
+    with pytest.raises(WriteRejected, match=r"case.questions\[0\]: question 'q_9' is not part of case"):
+        record_report(svc, IDENTITY, Report(case=broken))

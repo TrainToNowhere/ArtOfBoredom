@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup lint beautify typecheck test test-slow coverage all benchmark daemon-start daemon-stop daemon-status eval-calibrate eval-probe eval e2e stats quarantine-ls
+.PHONY: help setup lint beautify typecheck test test-slow coverage all benchmark daemon-start daemon-stop daemon-status eval-calibrate eval-probe eval e2e stats path quarantine-ls
 
 SQ_DATA_DIR ?= $(HOME)/.local/share/silly-questions
 export SQ_DATA_DIR
@@ -85,8 +85,11 @@ e2e: ## End-to-end tests with the real claude and real models (spends quota)
 	@echo "WARNING: this runs the real claude headless (4 tests, several sessions) and spends subscription quota."
 	SQ_E2E_MODEL=$(E2E_MODEL) uv run pytest -m e2e -v --tb=short
 
-stats: ## Real-use case and task counts and repetition rate of the memory store
+stats: ## Real-use subtasks of the memory store and how many of them were needed again
 	uv run python -m silly_questions.cli stats
+
+path: ## Show the solution path of a case (CASE=<id>, default: the latest one)
+	uv run python -m silly_questions.cli path $(CASE)
 
 quarantine-ls: ## List the answers in quarantine (unconfirmed outside content; read-only)
 	uv run python -m silly_questions.cli quarantine ls

@@ -9,9 +9,10 @@ import pytest
 from silly_questions.events.recorder import EventRecorder
 from silly_questions.events.statistics import Statistics, wilson_lower_bound
 from silly_questions.store.db import open_store
-from tests.helpers import seed_basic, seed_case
+from tests.helpers import seed_basic, seed_case, seed_entry, seed_use
 
 NOW = datetime(2026, 12, 22, tzinfo=UTC)
+START = datetime(2026, 12, 1, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -152,41 +153,84 @@ def test_question_stats_empty(conn: sqlite3.Connection) -> None:
     assert (s.asked_total, s.asked_30d, s.distinct_phrasings, s.mapping_corrections) == (0, 0, 0, 0)
 
 
-def test_repetition_rate(conn: sqlite3.Connection) -> None:
-    seed_case(conn, "c1", family_id="f1", task="t1")
-    seed_case(conn, "c2", family_id="f1", task="t1 again")
-    seed_case(conn, "c3", family_id="f2", task="other")
-    seed_case(conn, "c4", family_id="f3", task="eval", run_kind="evaluation")
-    r = stats(conn).repetition_rate()
-    assert (r.cases, r.tasks, r.recurring_tasks) == (3, 3, 2) and abs(r.rate - 2 / 3) < 1e-9
-    e = stats(conn).repetition_rate(run_kind="evaluation")
-    assert (e.cases, e.tasks, e.recurring_tasks, e.rate) == (1, 1, 0, 0.0)
+def subtasks(conn: sqlite3.Connection, since: datetime = START) -> tuple[int, int, int, int, int]:
+    s = stats(conn).subtasks(since=since)
+    return s.cases, s.subtasks, s.needed_again, s.needed_elsewhere, s.answered_before
 
 
-def test_a_chain_of_follow_ups_is_one_task_that_does_not_recur_with_itself(conn: sqlite3.Connection) -> None:
-    seed_case(conn, "c1", family_id="f1", task="step 1")
-    seed_case(conn, "c2", family_id="f1", task="step 2", follows="c1")
-    seed_case(conn, "c3", family_id="f2", task="step 3", follows="c2")
-    seed_case(conn, "c4", family_id="f2", task="another branch of step 1", follows="c1")
-    r = stats(conn).repetition_rate()
-    assert (r.cases, r.tasks, r.recurring_tasks, r.rate) == (4, 1, 0, 0.0)
+def two_cases(conn: sqlite3.Connection) -> None:
+    seed_case(conn, "c1", family_id="f1", task="t1", recorded_at="2026-12-02T00:00:00Z")
+    seed_case(conn, "c2", family_id="f2", task="t2", recorded_at="2026-12-03T00:00:00Z", follows="c1")
 
 
-def test_a_chain_recurs_when_another_task_shares_a_family_with_any_of_its_cases(conn: sqlite3.Connection) -> None:
-    seed_case(conn, "c1", family_id="f1", task="step 1")
-    seed_case(conn, "c2", family_id="f2", task="step 2", follows="c1")
-    seed_case(conn, "c3", family_id="f2", task="a later, similar task")
-    seed_case(conn, "c4", family_id="f3", task="unrelated")
-    r = stats(conn).repetition_rate()
-    assert (r.cases, r.tasks, r.recurring_tasks) == (4, 3, 2) and abs(r.rate - 2 / 3) < 1e-9
+def test_a_question_with_a_new_entry_is_a_subtask(conn: sqlite3.Connection) -> None:
+    two_cases(conn)
+    seed_entry(conn, "a1", case_id="c1", question_id="q1")
+    seed_entry(conn, "a2", case_id="c1", question_id="q1")  # two answers to one question: one subtask
+    seed_entry(conn, "a3", case_id="c1", question_id="q2")
+    assert subtasks(conn) == (1, 2, 0, 0, 0)  # c2 found nothing new and does not count
 
 
-def test_family_mixing_run_kinds_does_not_recur(conn: sqlite3.Connection) -> None:
-    seed_case(conn, "c1", family_id="f1", task="t1")
-    seed_case(conn, "c2", family_id="f1", task="t1 eval", run_kind="evaluation")
-    assert stats(conn).repetition_rate().recurring_tasks == 0
+@pytest.mark.parametrize("used", ["a1", "a2"])
+def test_a_subtask_is_needed_again_when_any_of_its_answers_is_used(conn: sqlite3.Connection, used: str) -> None:
+    two_cases(conn)
+    seed_entry(conn, "a1", case_id="c1", question_id="q1")
+    seed_entry(conn, "a2", case_id="c1", question_id="q1")
+    seed_use(conn, used, session_id="s2")
+    assert subtasks(conn) == (1, 1, 1, 1, 0)
 
 
-def test_repetition_rate_empty(conn: sqlite3.Connection) -> None:
-    r = stats(conn).repetition_rate()
-    assert (r.cases, r.tasks, r.recurring_tasks, r.rate) == (0, 0, 0, 0.0)
+def test_every_step_with_a_new_entry_is_a_subtask_of_its_own(conn: sqlite3.Connection) -> None:
+    two_cases(conn)
+    for answer, position in (("x1", 0), ("x2", 0), ("y", 1)):  # the same question for ticket X and for ticket Y
+        seed_entry(conn, answer, case_id="c1", question_id="q1", position=position)
+    seed_use(conn, "y", session_id="s2")
+    assert subtasks(conn) == (1, 2, 1, 1, 1)
+
+
+def test_a_known_answer_of_a_step_is_no_subtask(conn: sqlite3.Connection) -> None:
+    two_cases(conn)
+    seed_entry(conn, "a1", case_id="c1", question_id="q1", position=0)
+    conn.execute("insert into case_solution(case_id, position, item_id, new) values ('c1', 1, 'a1', 0)")
+    assert subtasks(conn) == (1, 1, 0, 0, 0)
+
+
+def test_looking_up_an_entry_is_no_subtask_but_shows_that_it_was_needed_again(conn: sqlite3.Connection) -> None:
+    two_cases(conn)
+    seed_entry(conn, "a1", case_id="c1", question_id="q1", session_id="s1")
+    seed_entry(conn, "a2", case_id="c1", question_id="q2", session_id="s1")
+    seed_use(conn, "a1", session_id="s1")
+    assert subtasks(conn) == (1, 2, 1, 0, 0)
+    seed_use(conn, "a1", session_id="s2")
+    assert subtasks(conn) == (1, 2, 1, 1, 0)
+    assert stats(conn).subtasks(since=START).rate == 0.5
+
+
+def test_updating_an_entry_is_no_subtask_and_its_use_counts_for_the_first_entry(conn: sqlite3.Connection) -> None:
+    two_cases(conn)
+    seed_entry(conn, "a1", case_id="c1", question_id="q1")
+    seed_entry(conn, "a2", case_id="c2", question_id="q1", supersedes="a1")
+    seed_entry(conn, "a3", case_id="c2", question_id="q1", supersedes="a2")
+    seed_use(conn, "a3", session_id="s2")
+    assert subtasks(conn) == (1, 1, 1, 1, 0)
+
+
+def test_a_new_entry_for_a_known_question_is_a_subtask_of_its_own(conn: sqlite3.Connection) -> None:
+    two_cases(conn)
+    seed_entry(conn, "a1", case_id="c1", question_id="q1")  # "Is ticket X implemented?"
+    seed_entry(conn, "a2", case_id="c2", question_id="q1")  # the same for ticket Y
+    assert subtasks(conn) == (2, 2, 0, 0, 1)
+    assert subtasks(conn, since=datetime(2026, 12, 3, tzinfo=UTC)) == (1, 1, 0, 0, 1)  # c1 is before the start
+
+
+def test_evaluation_runs_do_not_count(conn: sqlite3.Connection) -> None:
+    two_cases(conn)
+    seed_case(conn, "ev", family_id="f3", task="t3", run_kind="evaluation")
+    seed_entry(conn, "a1", case_id="c1", question_id="q1")
+    seed_entry(conn, "a2", case_id="ev", question_id="q2", run_kind="evaluation")
+    seed_use(conn, "a1", session_id="s2", run_kind="evaluation")
+    assert subtasks(conn) == (1, 1, 0, 0, 0)
+
+
+def test_no_subtasks(conn: sqlite3.Connection) -> None:
+    assert subtasks(conn) == (0, 0, 0, 0, 0) and stats(conn).subtasks(since=START).rate == 0.0
