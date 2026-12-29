@@ -5,11 +5,12 @@ Command line per run (finding S8, "Integration decision"); the cwd is the prepar
 
     claude -p [--model M] --session-id <uuid4> --agents <inline json> --agent reasoner --strict-mcp-config
         --setting-sources "" --settings <repo>/config/reasoner-settings.json --permission-mode dontAsk
-        --allowedTools <tools> [--add-dir <dir>] --output-format json <prompt>
+        --allowedTools <tools> --disallowedTools <git commit and push> [--add-dir <dir>] --output-format json
+        <prompt>
 
-The settings file carries the git deny rules, so an evaluation run can never commit or push. The environment comes
-from ``scrubbed_env`` (no inherited ``CLAUDE*`` variables, ``SQ_DATA_DIR`` = the run's private data directory,
-foreground subagents).
+The settings file allows ``git commit`` and ``git push`` for real use; ``--disallowedTools`` denies both here, because
+evaluation runs are unattended (deny rules win over allow rules). The environment comes from ``scrubbed_env``
+(no inherited ``CLAUDE*`` variables, ``SQ_DATA_DIR`` = the run's private data directory, foreground subagents).
 
 Agents per arm: A = ``reasoner`` without hooks and memory section; B = ``reasoner`` + ``memory``
 (``agents/memory.md``); C = ``reasoner`` + ``memory`` carrying ``agents/memory-nojudge.md`` (``SQ_PROFILE`` =
@@ -87,6 +88,14 @@ ModelFactory = Callable[[Settings], tuple[Embedder, Reranker]]
 
 EVAL_ROOT = REPO / "eval"
 SETTINGS_FILE = REPO / "config" / "reasoner-settings.json"
+DENIED_TOOLS = (
+    "Bash(git commit)",
+    "Bash(git commit *)",
+    "Bash(git * commit *)",
+    "Bash(git push)",
+    "Bash(git push *)",
+    "Bash(git * push *)",
+)
 PYTHON = REPO / ".venv" / "bin" / "python"
 ARM_PROFILES: Mapping[Arm, Mapping[str, Path]] = {
     "A": {"reasoner": REPO / "agents" / "reasoner.md"},
@@ -207,6 +216,8 @@ def execute(
         "dontAsk",
         "--allowedTools",
         ",".join(allowed_tools),
+        "--disallowedTools",
+        ",".join(DENIED_TOOLS),
     ]
     for directory in add_dirs:  # --add-dir is variadic: another flag must follow, never the prompt
         command += ["--add-dir", str(directory)]
