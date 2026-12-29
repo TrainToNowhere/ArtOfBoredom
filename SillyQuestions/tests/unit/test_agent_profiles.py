@@ -203,7 +203,7 @@ def test_reasoner_keeps_default_safety_guidance() -> None:
     _, body = load("reasoner")
     for clause in (
         "git reset --hard",
-        "do not commit, push or tag",
+        "do not commit, push or tag unless the user asks or the user's git rules",
         "read a file before you change it",
         "never bypass",
     ):
