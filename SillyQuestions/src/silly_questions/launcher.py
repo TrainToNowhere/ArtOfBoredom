@@ -32,6 +32,8 @@ Security:
   the server list and the skills.
 - ``config/reasoner-settings.json`` is always passed, and arguments that would replace it are refused, because
   ``--setting-sources project,local`` drops the user's settings and with them the user's deny rules.
+- The settings file allows ``git commit`` and ``git push`` (no force push). How to use them is the user's
+  decision: ``main`` appends the ``## Git`` section of the user ``CLAUDE.md`` to the reasoner's prompt.
 """
 
 import json
@@ -77,6 +79,7 @@ MemoryMode = Literal["subagent", "notes", "none"]  # memory subagent, one notes 
 _FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n(.*)\Z", re.DOTALL)
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_]\w*)\}")
 _SERVER_NAME = re.compile(r"[A-Za-z0-9_-]+")
+_GIT_SECTION = re.compile(r"^## Git[ \t]*\n(.*?)(?=^##? |\Z)", re.MULTILINE | re.DOTALL)
 _MARKERS = ("<!-- memory:start -->", "<!-- memory:end -->")
 _NOTES_MARKERS = ("<!-- notes:start -->", "<!-- notes:end -->")
 
@@ -97,14 +100,15 @@ def agents_json(
     data_dir: Path,
     memory: MemoryMode = "subagent",
     extra_tools: Sequence[str] = (),
+    git_rules: str = "",
 ) -> str:
     """The inline ``--agents`` JSON: one definition per agent name, the profile file's stem as ``{profile}``.
 
     ``memory="subagent"`` keeps all agents and hooks and the memory section of the reasoner's prompt. The other modes
     keep only the reasoner, without hooks and without ``mcp__`` tool entries: ``"notes"`` with the notes section of its
     prompt, ``"none"`` (evaluation arm A) with neither section. ``extra_tools`` are appended to the reasoner's tool list
-    (a reasoner without one inherits all tools anyway). Raises ``ValueError`` for a malformed or unsafe profile and
-    above 120 KiB.
+    (a reasoner without one inherits all tools anyway). ``git_rules`` are appended to the reasoner's prompt as a section
+    of their own. Raises ``ValueError`` for a malformed or unsafe profile and above 120 KiB.
     """
     if memory != "subagent":
         if MAIN_AGENT not in profiles:
@@ -115,6 +119,8 @@ def agents_json(
     reasoner = agents.get(MAIN_AGENT, {})
     if "tools" in reasoner:  # no tool list means all tools; appending would restrict it
         reasoner["tools"] = [*reasoner["tools"], *extra_tools]
+    if git_rules:
+        reasoner["prompt"] += f"\n## The user's git rules\n\n{git_rules}\n"
     _check(agents, memory)
     try:
         text = json.dumps(agents, separators=(",", ":"))
@@ -139,11 +145,22 @@ def config_dir(env: Mapping[str, str]) -> Path:
     return Path(env["HOME"]) / ".config" / "silly-questions"
 
 
-def skills_dir(env: Mapping[str, str]) -> Path:
-    """The user skills folder of Claude Code: ``$CLAUDE_CONFIG_DIR/skills``, else ``~/.claude/skills``."""
+def claude_dir(env: Mapping[str, str]) -> Path:
+    """The user configuration folder of Claude Code: ``$CLAUDE_CONFIG_DIR``, else ``~/.claude``."""
     if "CLAUDE_CONFIG_DIR" in env:
-        return Path(env["CLAUDE_CONFIG_DIR"]) / "skills"
-    return Path(env["HOME"]) / ".claude" / "skills"
+        return Path(env["CLAUDE_CONFIG_DIR"])
+    return Path(env["HOME"]) / ".claude"
+
+
+def user_git_rules(path: Path) -> str:
+    """The content of the ``## Git`` section of the user ``CLAUDE.md``, empty if there is none.
+
+    ``OSError`` and ``ValueError`` (not UTF-8) pass through.
+    """
+    if not path.exists():
+        return ""
+    match = _GIT_SECTION.search(path.read_text(encoding="utf-8"))
+    return match.group(1).strip() if match is not None else ""
 
 
 def user_mcp_servers(path: Path) -> list[str] | None:
@@ -248,13 +265,14 @@ def main(argv: Sequence[str]) -> int:
         data_dir = load_settings(os.environ).data_dir.absolute()
         mcp_config = config_dir(os.environ) / "mcp.json"
         servers = user_mcp_servers(mcp_config)
-        host = skill_host(config_dir(os.environ) / "skillhost", skills_dir(os.environ))
+        host = skill_host(config_dir(os.environ) / "skillhost", claude_dir(os.environ) / "skills")
         profiles = {name: REPO / "agents" / f"{name}.md" for name in (MAIN_AGENT, "memory")}
         agents = agents_json(
             profiles,
             python=REPO / ".venv" / "bin" / "python",
             data_dir=data_dir,
             extra_tools=[f"mcp__{name}" for name in [CHROME_SERVER, *(servers or [])]],
+            git_rules=user_git_rules(claude_dir(os.environ) / "CLAUDE.md"),
         )
         cmd = command(
             argv,
