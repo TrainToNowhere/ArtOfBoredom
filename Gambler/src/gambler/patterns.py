@@ -15,9 +15,11 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
+from silly_questions.daemon.client import DaemonUnavailable
 from silly_questions.events.statistics import wilson_lower_bound
 
 from gambler.book import stamp
+from gambler.experiments import require_open
 from gambler.forecasts import (
     MAX_PROBABILITY,
     MIN_PROBABILITY,
@@ -154,7 +156,7 @@ def examine(pattern: Pattern, series: Mapping[str, Series]) -> Finding | None:
         hits=len(hits),
         windows=len(windows),
         share=_mean([share for _, share, _ in votes]),
-        base_rate=_mean([usual for _, _, usual in votes]),
+        base_rate=min(max(_mean([usual for _, _, usual in votes]), MIN_PROBABILITY), MAX_PROBABILITY),
         halves=(halves[0], halves[1]),
         mean_move=_mean([_mean([h[3] for h in w]) for w in windows]),
         since=begin,
@@ -189,16 +191,19 @@ def watch(
 ) -> None:
     if conn.execute("select 1 from pattern where id = ?", (pattern_id,)).fetchone() is None:
         raise PatternRejected(f"unknown pattern {pattern_id!r}")
-    if conn.execute("select 1 from experiment where id = ?", (experiment_id,)).fetchone() is None:
-        raise PatternRejected(f"unknown experiment {experiment_id!r}")
+    require_open(conn, experiment_id)
     if standing is None:
         raise PatternRejected(f"the memory does not know the lesson {lesson_id!r}; report it first")
-    if conn.execute("select 1 from watch where pattern_id = ? or lesson_id = ?", (pattern_id, lesson_id)).fetchone():
+    if conn.execute(
+        "select 1 from watch w join pattern p on p.id = w.pattern_id where (w.ended is null or w.ended = 'refuted') "
+        "and (w.lesson_id = ? or p.spec = (select spec from pattern where id = ?))",
+        (lesson_id, pattern_id),
+    ).fetchone():
         raise PatternRejected("this pattern or lesson is watched already, or was refuted")
     if conn.execute("select count(*) from watch where ended is null").fetchone()[0] >= MAX_WATCHED:
         raise PatternRejected(f"no more than {MAX_WATCHED} rules can be watched")
     conn.execute(
-        "insert into watch(pattern_id, experiment_id, lesson_id, made_at) values (?, ?, ?, ?)",
+        "insert or replace into watch(pattern_id, experiment_id, lesson_id, made_at) values (?, ?, ?, ?)",
         (pattern_id, experiment_id, lesson_id, stamp(now)),
     )
 
@@ -219,14 +224,17 @@ def try_watched(
     for row in conn.execute(
         "select w.*, p.spec, p.share from watch w join pattern p on p.id = w.pattern_id where w.ended is null"
     ).fetchall():
-        state = standing(row["lesson_id"])
+        try:
+            state = standing(row["lesson_id"])
+        except DaemonUnavailable:
+            return  # the next run tries again
         if state in (None, "refuted"):
-            ended = state or "unknown to the memory"
+            ended = state or "replaced or unknown"
             conn.execute("update watch set ended = ? where pattern_id = ?", (ended, row["pattern_id"]))
             continue
         waiting = conn.execute(
             "select 1 from forecast f join forecast_lesson l on l.forecast_id = f.id "
-            "where l.lesson_id = ? and f.due_at > ?",
+            "where l.lesson_id = ? and f.by_rule and f.due_at > ?",
             (row["lesson_id"], stamp(now)),
         ).fetchone()
         if waiting is None:
