@@ -49,14 +49,15 @@ flowchart LR
 1. **Script:** it stores the prices, settles what is due, plays stops and targets, and makes a forecast for every watched
    rule whose condition is met.
 2. **Market:** the agent calls `briefing`, `markets` and `derivatives` in one message. The briefing names the mode, the
-   limits, the account, the quality of the forecasts, what chance has drawn, and what needs an action: experiments to conclude, evidence to report, confirmed rules that are met. It does
-   not show what was tried before, because that would steer the questions.
+   limits, the account, the quality of the forecasts, what chance has drawn, and what needs an action: experiments to
+   conclude, evidence to report, confirmed rules that are met. It does not show what was tried before, because that
+   would steer the questions.
 3. **Questions:** most come from the market. At least three come from kinds of ideas and coins that chance has drawn.
 4. **Check:** `known` shows the closest earlier experiments for all questions in one call. Without it no
    experiment is accepted.
 5. **Test:** `what_if` sorts out bad ideas with past prices. In the same message as the first of these checks the agent
-   asks the memory which lessons fit, but only for the questions that are still open, at most five. One call of `experiment` stores a question with its
-   forecasts and positions.
+   asks the memory which lessons fit, but only for the questions that are still open, at most five. One call of
+   `experiment` stores a question with its forecasts and positions.
 6. **Report:** if there is something new, the agent reports it to the memory. A new lesson can become a watched rule.
 
 Steps that do not depend on each other share a message, because every call of the model reads the whole conversation
