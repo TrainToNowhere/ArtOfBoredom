@@ -6,11 +6,11 @@ from gambler.modes import DEFAULT, MODES, parse_modes, whose_turn
 from tests.conftest import T0
 
 
-def test_several_modes_take_turns_every_half_hour() -> None:
-    modes = parse_modes("explorative, proven")
-    turns = [whose_turn(modes, T0 + timedelta(minutes=30 * i, seconds=5)).name for i in range(4)]
-    assert sorted(turns[:2]) == ["explorative", "proven"]
-    assert turns[:2] == turns[2:]
+@pytest.mark.parametrize("names", ["explorative", "explorative, proven", "explorative,balanced,defensive,proven"])
+def test_modes_take_turns_and_each_sees_full_and_half_hours(names: str) -> None:
+    modes = parse_modes(names)
+    turns = [(whose_turn(modes, T0 + timedelta(minutes=30 * i, seconds=5)).name, i % 2) for i in range(24 * len(modes))]
+    assert {turn: turns.count(turn) for turn in turns} == {(mode.name, half): 12 for mode in modes for half in (0, 1)}
 
 
 @pytest.mark.parametrize("text", ["", "brave", "proven,proven", "proven,"])
