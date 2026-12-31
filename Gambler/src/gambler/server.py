@@ -18,19 +18,29 @@ import anyio.to_thread
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
-from silly_questions.daemon.client import DaemonClient, DaemonUnavailable
+from silly_questions.daemon.client import DaemonClient
 
 from gambler import briefing as text
 from gambler.book import open_book
-from gambler.forecasts import ForecastRejected, Reported, base_rate, check_forecast, history_interval, make_forecast
+from gambler.forecasts import (
+    ForecastRejected,
+    Reported,
+    base_rate,
+    check_forecast,
+    check_new,
+    check_price,
+    history_interval,
+    make_forecast,
+)
 from gambler.kraken import Interval, Kraken, KrakenError, Pair, Side, Ticker
 from gambler.markets import allowed, load_excluded, order_limits
 from gambler.memory import TIMEOUT_S, reported_in
 from gambler.settings import Settings, load_settings
-from gambler.trading import AGENT, OrderRejected, place_order
+from gambler.trading import AGENT, OrderRejected, place_order, traded_usd
 
 SERVER_NAME = "gambler"
 RUN_ENV = "GAMBLER_RUN"
+ALL = "all"
 _INTERVALS: dict[str, Interval] = {"1m": 1, "1h": 60, "1d": 1440}
 _SORTS = {"volume": "volume_usd desc", "gain": "change_pct desc", "loss": "change_pct asc"}
 
@@ -65,8 +75,6 @@ class Desk:
                 return action(conn)
             except (KrakenError, OrderRejected, ForecastRejected) as exc:
                 raise ToolError(str(exc)) from exc
-            except DaemonUnavailable as exc:
-                raise ToolError("the memory service is unavailable") from exc
 
     def briefing(self, conn: sqlite3.Connection) -> str:
         return text.briefing(conn, self._run_id, self._clock(), self._kraken.balance(AGENT), self._reported)
@@ -126,9 +134,11 @@ class Desk:
     ) -> str:
         move = _decimal(move_pct)
         check_forecast(move, hours, probability, reasoning, lessons)
+        ticker = self._ticker(market)
+        check_price(ticker)
+        price, now = ticker.last, self._clock()
+        check_new(conn, self._run_id, market, move, hours, price, now)
         rate = self._base_rate(market, move, hours)
-        price = self._ticker(market).last
-        now = self._clock()
         forecast_id = make_forecast(
             conn,
             self._run_id,
@@ -170,8 +180,15 @@ class Desk:
         )
 
     def limits(self, conn: sqlite3.Connection, market: str) -> str:
-        smallest, largest = order_limits(self._pair(market), self._ticker(market))
-        return f"{market}: smallest order {smallest:.2f} USD, largest {largest:.2f} USD (1 % of the daily volume)"
+        traded = traded_usd(conn, market, self._clock())
+        smallest, largest = order_limits(self._pair(market), self._ticker(market), traded)
+        return (
+            f"{market}: smallest order {smallest:.2f} USD, largest {largest:.2f} USD (1 % of the daily volume, "
+            f"minus {traded:.2f} USD that you traded within 24 hours)"
+        )
+
+    def open_forecasts(self, conn: sqlite3.Connection, market: str, limit: int) -> str:
+        return text.open_forecasts(conn, None if market == ALL else market, limit)
 
     def history(self, conn: sqlite3.Connection, limit: int) -> str:
         return f"SETTLED FORECASTS\n{text.forecasts(conn, limit)}\n\nTRADES\n{text.trades(conn, limit)}"
@@ -241,7 +258,7 @@ def build_server(desk: Desk) -> MCPServer:
         move_pct: MovePct,
         hours: Hours,
         probability: Annotated[float, Field(description="How likely you think it is, 0.01 to 0.99.")],
-        reasoning: Annotated[str, Field(description="Why you expect this.")],
+        reasoning: Annotated[str, Field(description="Why you expect this, at most 500 characters.")],
         lessons: Annotated[
             list[str],
             Field(
@@ -250,7 +267,8 @@ def build_server(desk: Desk) -> MCPServer:
             ),
         ],
     ) -> str:
-        """Make a forecast. It cannot be changed; it is settled with the price at its due time."""
+        """Make a forecast. It cannot be changed; it is settled with the price at its due time. At most 5 in one run.
+        One that says nearly the same as an open one is refused; look at open_forecasts first."""
         return await run(lambda conn: desk.forecast(conn, market, move_pct, hours, probability, reasoning, lessons))
 
     @server.tool()
@@ -260,11 +278,19 @@ def build_server(desk: Desk) -> MCPServer:
         usd: Annotated[
             float, Field(description="buy: what you spend including costs; sell: the value of the coins to sell.")
         ],
-        forecast_id: Annotated[str, Field(description="The forecast of this run for this market that it rests on.")],
-        reasoning: Annotated[str, Field(description="Why this order, and why this size.")],
+        forecast_id: Annotated[str, Field(description="The open forecast for this market that it rests on.")],
+        reasoning: Annotated[str, Field(description="Why this order and this size, at most 500 characters.")],
     ) -> str:
-        """Buy or sell at the market price with simulated money. Needs a forecast of this run for this market."""
+        """Buy or sell at the market price with simulated money. Needs an open forecast for this market."""
         return await run(lambda conn: desk.order(conn, market, side, usd, forecast_id, reasoning))
+
+    @server.tool()
+    async def open_forecasts(
+        market: Annotated[str, Field(description="A market such as BTC/USD, or 'all'.")],
+        limit: Annotated[int, Field(ge=1, le=50, description="How many, the next due first.")],
+    ) -> str:
+        """Your forecasts that are not settled yet, also of earlier runs."""
+        return await run(lambda conn: desk.open_forecasts(conn, market, limit))
 
     @server.tool()
     async def history(limit: Annotated[int, Field(ge=1, le=100, description="How many of each.")]) -> str:
