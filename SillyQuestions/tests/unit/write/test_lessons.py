@@ -1,12 +1,12 @@
 import math
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from itertools import count
 from typing import Any
 
 import pytest
 
-from silly_questions.retrieval.lessons import lesson_record
+from silly_questions.retrieval.lessons import lesson_record, previous_versions
 from silly_questions.write.service import DecompositionNode, WriteRejected, WriteService
 from tests.unit.write.test_service import NOW, case, ctx, question, raw, rows
 
@@ -104,14 +104,15 @@ def test_real_and_evaluation_cases_are_never_mixed(svc: WriteService) -> None:
     lesson, evaluation, q = record_lesson(svc), case(svc), question(svc)
     svc.conn.execute("update task_case set run_kind = 'evaluation' where id = ?", (evaluation,))
     refused(svc, lambda: record_lesson(svc, question_id=q, derived_from=[evaluation]), "run kind")
-    later, capture = at(svc, NOW + HOUR), (raw(svc),)
+    later = at(svc, NOW + HOUR)
+    capture = (raw(later),)
     refused(svc, lambda: record_evidence(later, lesson, case_id=evaluation, evidence=capture), "run kind")
 
 
 def test_evidence_of_an_evaluation_run_never_tests_a_real_lesson(svc: WriteService) -> None:
     lesson, evaluation = record_lesson(svc), case(svc)
     svc.conn.execute("update task_case set run_kind = 'evaluation' where id = ?", (evaluation,))
-    context = ctx(evidence=(raw(svc),), run_kind="evaluation")
+    context = ctx(evidence=(raw(at(svc, NOW + HOUR)),), run_kind="evaluation")
     refused(
         svc,
         lambda: at(svc, NOW + HOUR).record_lesson_evidence(
@@ -127,8 +128,8 @@ def test_evidence_of_an_evaluation_run_never_tests_a_real_lesson(svc: WriteServi
 
 
 def test_only_a_situation_that_began_after_the_lesson_can_test_it(svc: WriteService) -> None:
-    lesson, tested, capture = record_lesson(svc), case(svc), (raw(svc),)
-    later = at(svc, NOW + 2 * HOUR)
+    lesson, tested, later = record_lesson(svc), case(svc), at(svc, NOW + 2 * HOUR)
+    capture = (raw(later),)
 
     def record(began_at: datetime) -> None:
         record_evidence(later, lesson, case_id=tested, evidence=capture, began_at=began_at)
@@ -143,8 +144,8 @@ def test_only_a_situation_that_began_after_the_lesson_can_test_it(svc: WriteServ
 
 
 def test_a_case_tests_a_lesson_once_and_never_the_lesson_it_shaped(svc: WriteService) -> None:
-    origin, tested, capture = case(svc), case(svc), (raw(svc),)
-    lesson, later = record_lesson(svc, derived_from=[origin]), at(svc, NOW + HOUR)
+    origin, tested, later = case(svc), case(svc), at(svc, NOW + HOUR)
+    lesson, capture = record_lesson(svc, derived_from=[origin]), (raw(later),)
     refused(
         svc,
         lambda: record_evidence(later, lesson, case_id=origin, evidence=capture),
@@ -184,7 +185,7 @@ def test_a_new_version_starts_without_evidence(svc: WriteService) -> None:
     q, later = question(svc), at(svc, NOW + HOUR)
     old = record_lesson(svc, question_id=q)
     record_evidence(later, old)
-    new = record_lesson(svc, question_id=q, supersedes=old)
+    new = record_lesson(svc, question_id=q, supersedes=old, content="take a coat")
     assert lesson_record(svc.conn, old).supports == 1
     assert lesson_record(svc.conn, new).standing == "untested"
     assert svc.conn.execute("select id, version, status from lesson order by version").fetchall() == [
@@ -196,7 +197,7 @@ def test_a_new_version_starts_without_evidence(svc: WriteService) -> None:
 def test_only_the_active_version_can_be_tested_or_replaced(svc: WriteService) -> None:
     q, other, origin, tested, capture = question(svc), question(svc), [case(svc)], case(svc), (raw(svc),)
     old = record_lesson(svc, question_id=q)
-    new = record_lesson(svc, question_id=q, supersedes=old)
+    new = record_lesson(svc, question_id=q, supersedes=old, content="take a coat")
     later = at(svc, NOW + HOUR)
     refused(svc, lambda: record_evidence(later, old, case_id=tested, evidence=capture), "is not an active lesson")
     for question_id, replaced in ((q, old), (other, new)):
@@ -210,3 +211,78 @@ def test_a_known_lesson_can_solve_a_step(svc: WriteService) -> None:
     assert svc.conn.execute("select item_id, new from case_solution where case_id = ?", (solved,)).fetchall() == [
         (lesson, 0)
     ]
+
+
+def test_a_check_from_before_the_situation_proves_nothing(svc: WriteService) -> None:
+    lesson, tested, later = record_lesson(svc), case(svc), at(svc, NOW + HOUR)
+    early, late = raw(svc), raw(later, byte_start=5, byte_end=9)
+    for verification in ("logic", "human"):
+        refused(
+            svc,
+            lambda verification=verification: record_evidence(  # type: ignore[misc]
+                later, lesson, case_id=tested, evidence=(early,), verification=verification
+            ),
+            "needs a raw_capture from after the situation began",
+        )
+    record_evidence(later, lesson, case_id=tested, evidence=(early, late))
+    assert lesson_record(svc.conn, lesson).supports == 1
+
+
+def test_the_same_situation_counts_once(svc: WriteService) -> None:
+    lesson, later = record_lesson(svc), at(svc, NOW + HOUR)
+    other, tested, capture = record_lesson(svc), case(svc), (raw(later),)
+    record_evidence(later, lesson, verification="self", evidence=())  # a claim does not block its later check
+    record_evidence(later, lesson, evidence=capture)
+    refused(
+        svc,
+        lambda: record_evidence(later, lesson, case_id=tested, evidence=capture, stance="contradicts"),
+        "already has checked evidence of the situation that began at 2026-12-22T00:01:00Z",
+    )
+    record_evidence(later, lesson, verification="self", evidence=())
+    record_evidence(later, lesson, evidence=capture, began_at=NOW + timedelta(minutes=2))
+    record_evidence(later, other, evidence=capture)  # one situation can test several lessons
+    record = lesson_record(svc.conn, lesson)
+    assert (record.supports, record.contradicts, record.uncounted) == (2, 0, 2)
+
+
+def test_began_at_is_compared_as_a_moment_whatever_its_offset(svc: WriteService) -> None:
+    lesson, tested, later = record_lesson(svc), case(svc), at(svc, NOW + 2 * HOUR)
+    capture, east = (raw(later),), timezone(3 * HOUR)
+    before = (NOW - timedelta(minutes=1)).astimezone(east)  # its clock shows a later time than the lesson
+    assert before.replace(tzinfo=None) > NOW.replace(tzinfo=None)
+    refused(
+        svc,
+        lambda: record_evidence(later, lesson, case_id=tested, evidence=capture, began_at=before),
+        "must be later than the lesson",
+    )
+    refused(
+        svc,
+        lambda: record_evidence(later, lesson, case_id=tested, evidence=capture, began_at=datetime(2026, 12, 23)),
+        "timezone-aware",
+    )
+    extreme = datetime(9999, 12, 31, 23, 59, tzinfo=timezone(-3 * HOUR))
+    refused(
+        svc,
+        lambda: record_evidence(later, lesson, case_id=tested, evidence=capture, began_at=extreme),
+        "timestamp out of range",
+    )
+    record_evidence(later, lesson, case_id=tested, evidence=capture, began_at=(NOW + HOUR).astimezone(east))
+    assert svc.conn.execute("select began_at from lesson_evidence").fetchall() == [("2026-12-22T01:00:00Z",)]
+
+
+def test_a_lesson_cannot_be_repeated_to_forget_its_evidence(svc: WriteService) -> None:
+    q, origin = question(svc), [case(svc)]
+    first = record_lesson(svc, question_id=q, derived_from=origin)
+    same = {"question_id": q, "derived_from": origin}
+    refused(svc, lambda: record_lesson(svc, **same), f"repeats lesson '{first}'")
+    refused(svc, lambda: record_lesson(svc, **same, condition="It  rains."), "repeats lesson")
+    refused(svc, lambda: record_lesson(svc, **same, base_rate=0.4), "repeats lesson")  # would split the evidence
+    refused(svc, lambda: record_lesson(svc, **same, supersedes=first), "repeats lesson")
+    second = record_lesson(svc, **same, base_rate=0.4, supersedes=first)  # a corrected base rate is a new version
+    refused(svc, lambda: record_lesson(svc, **same, supersedes=second), f"repeats lesson '{first}'")
+    third = record_lesson(svc, **same, base_rate=0.3, supersedes=second)
+    record_lesson(svc, **same, context_values={"city": "Rome"})
+    record_lesson(svc, **same, content="take a coat")
+    record_lesson(svc)  # another question
+    assert [version.id for version in previous_versions(svc.conn, third)] == [second, first]
+    assert previous_versions(svc.conn, first) == []
