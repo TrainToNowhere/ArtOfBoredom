@@ -85,8 +85,8 @@ e2e: ## End-to-end tests with the real claude and real models (spends quota)
 	@echo "WARNING: this runs the real claude headless (4 tests, several sessions) and spends subscription quota."
 	SQ_E2E_MODEL=$(E2E_MODEL) uv run pytest -m e2e -v --tb=short
 
-stats: ## Real-use subtasks of the memory store and how many of them were needed again
-	uv run python -m silly_questions.cli stats
+stats: ## Real-use subtasks and how many were needed again (CATEGORY=<name>: also separately for this category)
+	uv run python -m silly_questions.cli stats $(if $(CATEGORY),--category "$(CATEGORY)")
 
 path: ## Show the solution path of a case (CASE=<id>, default: the latest one)
 	uv run python -m silly_questions.cli path $(CASE)
