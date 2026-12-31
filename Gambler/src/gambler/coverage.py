@@ -7,9 +7,9 @@ the gaps, and the human can check that it fills them.
 import sqlite3
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from datetime import datetime, timedelta
+from datetime import timedelta
 
-from gambler.book import stamp
+from gambler.book import parse, stamp
 from gambler.positions import CAPITAL
 
 SWING_DAYS = timedelta(days=7)
@@ -18,25 +18,34 @@ THIN = "hardly traded"
 COINS = ("calm", "medium", "wild", THIN)
 
 
-def swings(conn: sqlite3.Connection, now: datetime) -> dict[str, str]:
+def swings(conn: sqlite3.Connection) -> dict[str, str]:
     """Every coin that is traded enough as calm, medium or wild: a third each, the calmest first.
 
-    What counts is how far the coins were from the price at midnight, on average over all runs of the last days. All
-    coins are compared at the same moments, so it does not matter that some days have only begun.
+    What counts is how far the coins were from the price at midnight, on average over the last days with runs. All
+    coins are compared at the same moments, so it does not matter that some days have only begun. Enough is the volume
+    of the latest run or the average: a coin that everybody buys since today is wild, not hardly traded.
     """
+    latest = conn.execute(
+        "select id, started_at from run where id = (select max(run_id) from price)",
+    ).fetchone()
+    if latest is None:
+        return {}
     moves = conn.execute(
-        "select market, avg(abs(change_pct)) swing from price join run on run.id = run_id where started_at >= ? "
-        "group by market having avg(volume_usd) >= ? order by swing, market",
-        (stamp(now - SWING_DAYS), SWING_MIN_VOLUME),
+        "select market, avg(abs(change_pct)) swing "
+        "from run cross join price on run_id = run.id "  # `cross`: from the few runs to their prices, not all prices
+        "where started_at >= ?1 group by market "
+        "having avg(volume_usd) >= ?2 or max(case when run_id = ?3 then volume_usd end) >= ?2 order by swing, market",
+        (stamp(parse(latest["started_at"]) - SWING_DAYS), SWING_MIN_VOLUME, latest["id"]),
     ).fetchall()
     return {row["market"]: COINS[3 * i // len(moves)] for i, row in enumerate(moves)}
 
 
-def coverage(conn: sqlite3.Connection, now: datetime) -> str:
-    kinds = swings(conn, now)
+def coverage(conn: sqlite3.Connection) -> str:
+    kinds = swings(conn)
     forecasts = conn.execute("select market, hours, cast(move_pct as real) move from forecast where not by_rule")
     asked = forecasts.fetchall()
-    traded = conn.execute("select * from position").fetchall()
+    orders = conn.execute("select * from position").fetchall()
+    traded = [row for row in orders if row["status"] != "cancelled"]
     return "\n".join(
         [
             f"COVERED SO FAR (calm, medium, wild: a third of the coins each, by their moves of {SWING_DAYS.days} days)",
@@ -49,7 +58,7 @@ def coverage(conn: sqlite3.Connection, now: datetime) -> str:
             _line("direction", ("long", "short"), (row["direction"] for row in traded)),
             _line("size", _SIZES, (_step(row["usd"] / CAPITAL, (0.02, 0.1), _SIZES) for row in traded)),
             _line("leverage", _LEVERAGE, (_step(row["leverage"], (1, 3), _LEVERAGE) for row in traded)),
-            _line("entry", ("market", "limit", "stop"), (row["entry"] for row in traded)),
+            _line("entry", ("market", "limit", "stop"), (row["entry"] for row in orders)),
             _line("exits", _EXITS, (name for row in traded for name in _exits(row))),
         ]
     )
