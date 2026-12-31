@@ -7,7 +7,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -1802,6 +1802,144 @@ def test_failed_steps_after_a_report_name_their_entries_and_keep_the_writes(
     assert [json.loads(row[0])["op"] for row in rows] == ["create_question", "record_usage_feedback"]
 
 
+LESSON = {
+    "step": 1,
+    "condition": "the api changes",
+    "content": "old logins fail",
+    "context_values": {"api": "billing"},
+    "base_rate": 0.4,
+    "verification": "self",
+    "raw_capture_ids": [],
+    "justification": "seen in this case",
+}
+
+
+def test_a_lesson_is_tested_by_a_later_report_and_read_with_its_evidence(
+    make_ops: Callable[..., MemoryOperations],
+) -> None:
+    ops, start = make_ops([0.0]), datetime(2026, 1, 1, tzinfo=UTC)
+    first = ops_write(ops, "record_report", report_args(lessons=[LESSON]), REPORT_CTX)
+    assert "warning" not in first
+    [lesson_id] = first["lessons"]
+    assert ops._conn.execute("select key from vec_lesson").fetchall() == [(lesson_id,)]
+    ops._write._clock = lambda: start + timedelta(hours=2)
+    evidence = {
+        "lesson": lesson_id,
+        "stance": "contradicts",
+        "began_at": "2026-01-01T01:00:00Z",
+        "verification": "self",
+        "raw_capture_ids": [],
+        "justification": "tested in this case",
+    }
+    used = {"item_id": lesson_id, "helped": "yes", "verification": "self"}
+    second = ops_write(ops, "record_report", report_args(lesson_evidence=[evidence], feedback=[used]), REPORT_CTX)
+    assert "warning" not in second
+    lesson = ops.handle("get", {"id": lesson_id}, None)
+    assert lesson.pop("stats")["used"] == 1
+    items = ops.handle("search", {"question": "the api changes", "context": {}, "limit": 10}, None)["items"]
+    [found] = [item for item in items if item["id"] == lesson_id]
+    assert (found["kind"], found["standing"]) == ("lesson", "untested")
+    assert (found["supports"], found["contradicts"], found["base_rate"]) == (0, 0, 0.4)
+    assert found["refuted_versions"] == 0
+    assert ops.handle("get", {"id": lesson["question_id"]}, None)["active_lesson_ids"] == [lesson_id]
+    assert all("standing" not in item for item in items if item["kind"] != "lesson")
+    prompt = {"session_id": "s", "prompt": "the api changes, old logins fail"}
+    ops._settings = replace(ops._settings, hint_threshold=0.0)
+    assert f"- lesson {lesson_id}: the api changes (standing: untested)" in ops.handle("hint", prompt, None)["text"]
+    assert event_count(ops, f"type = 'shown_in_hint' and item_id = '{lesson_id}'") == 1
+    assert lesson == {
+        "id": lesson_id,
+        "kind": "lesson",
+        "question_id": first["questions"]["new:q1"],
+        "condition": "the api changes",
+        "content": "old logins fail",
+        "context": {"api": "billing"},
+        "verification": "self",
+        "standing": "untested",
+        "supports": 0,
+        "contradicts": 0,
+        "uncounted": 1,
+        "base_rate": 0.4,
+        "status": "active",
+        "version": 1,
+        "supersedes": None,
+        "recorded_at": "2026-01-01T00:00:00Z",
+        "invalidated_at": None,
+        "origin_case_ids": [first["case"]],
+        "evidence_cases": [
+            {
+                "case_id": second["case"],
+                "stance": "contradicts",
+                "began_at": "2026-01-01T01:00:00Z",
+                "verification": "self",
+                "raw_capture_ids": [],
+            }
+        ],
+        "previous_versions": [],
+        "evidence": [first["case"]],
+    }
+
+
+def test_a_replaced_lesson_keeps_its_refutation_visible(make_ops: Callable[..., MemoryOperations]) -> None:
+    ops, start = make_ops([0.0]), datetime(2026, 1, 1, tzinfo=UTC)
+    first = ops_write(ops, "record_report", report_args(lessons=[LESSON]), REPORT_CTX)
+    [old] = first["lessons"]
+    ops._write._clock = lambda: start + timedelta(hours=2)
+    capture = ops._write.append_raw_capture(
+        WriteContext("hook", "s1", None, "session:s1", "automatic raw capture"),
+        session_id="s1",
+        kind="transcript",
+        byte_start=0,
+        byte_end=5,
+        content="old logins work",
+        language="en",
+        redactions=[],
+    )
+    for minute in range(20):
+        evidence = {
+            "lesson": old,
+            "stance": "contradicts",
+            "began_at": f"2026-01-01T01:{minute:02}:00Z",
+            "verification": "logic",
+            "raw_capture_ids": [capture],
+            "justification": "tested in this case",
+        }
+        ops_write(ops, "record_report", report_args(lesson_evidence=[evidence]), REPORT_CTX)
+    assert ops.handle("get", {"id": old}, None)["evidence_cases"][0]["raw_capture_ids"] == [capture]
+    question = first["questions"]["new:q1"]
+    step = {**STEP, "question": question}
+    args = report_args(lessons=[{**LESSON, "content": "tokens fail", "supersedes": old}], questions=[], answers=[])
+    args |= {"sources": [], "aliases": [], "hypotheses": [], "case": {**args["case"], "questions": [step]}}
+    second = ops_write(ops, "record_report", args, REPORT_CTX)
+    [new] = second["lessons"]
+    lesson = ops.handle("get", {"id": new}, None)
+    assert (lesson["version"], lesson["standing"], lesson["supersedes"]) == (2, "untested", old)
+    assert lesson["previous_versions"] == [
+        {
+            "id": old,
+            "condition": "the api changes",
+            "content": "old logins fail",
+            "standing": "refuted",
+            "supports": 0,
+            "contradicts": 20,
+            "base_rate": 0.4,
+        }
+    ]
+    items = ops.handle("search", {"question": "the api changes", "context": {}, "limit": 50}, None)["items"]
+    assert [(i["id"], i["refuted_versions"]) for i in items if i["kind"] == "lesson"] == [(new, 1)]
+    assert ops.handle("get", {"id": question}, None)["active_lesson_ids"] == [new]
+    [solved] = ops.handle("get", {"id": second["case"]}, None)["decomposition"]
+    assert [(s["id"], s["status"]) for s in solved["solutions"]] == [(new, "active")]
+
+
+def test_a_lesson_stays_stored_when_it_cannot_be_indexed(make_daemon: Callable[..., DaemonHandle]) -> None:
+    c = client(make_daemon(embedder=ExplodingEmbedder(dim=8)))
+    lesson = {**LESSON, "condition": "things explode"}
+    result = c.call("record_report", report_args(lessons=[lesson]), REPORT_CTX)
+    assert result["warning"] == "post_write_failed: lessons[0] indexing"
+    assert c.call("get", {"id": result["lessons"][0]})["condition"] == "things explode"
+
+
 def test_a_report_with_an_untrusted_source_puts_the_answer_into_quarantine(daemon: DaemonHandle) -> None:
     source = {"ref": "new:s1", "kind": "web_page", "location": "l", "trust": "low", "justification": "read"}
     result = client(daemon).call("record_report", report_args(sources=[source]), REPORT_CTX)
@@ -1815,6 +1953,8 @@ def test_a_report_with_an_untrusted_source_puts_the_answer_into_quarantine(daemo
         ({"answers": {}}, "answers: expected a list"),
         ({"answers": ["x"]}, "answers[0]: expected an object"),
         ({"answers": [{}]}, "answers[0]: missing argument: step"),
+        ({"lessons": [{}]}, "lessons[0]: missing argument: step"),
+        ({"lesson_evidence": [{}]}, "lesson_evidence[0]: missing argument: lesson"),
         ({"case": None}, "case: expected an object"),
         ({"case": case_args(criterion_set_at="yesterday")}, "case: invalid argument: criterion_set_at"),
         ({"case": case_args(raw_capture_ids="raw")}, "case: invalid argument: raw_capture_ids"),
@@ -1855,10 +1995,11 @@ def test_a_report_needs_the_hook_report_of_the_memory_agent_for_this_tool(tmp_pa
 
 
 def test_the_evaluation_funnel_sees_a_bundled_report(tmp_path: Path, daemon: DaemonHandle) -> None:
-    result = client(daemon).call("record_report", report_args(), {**REPORT_CTX, "session_id": "s-o"})
+    result = client(daemon).call("record_report", report_args(lessons=[LESSON]), {**REPORT_CTX, "session_id": "s-o"})
     conn = funnel_module.open_readonly(tmp_path)
     try:
         written = funnel_module._written(conn, ["s-o"])
     finally:
         conn.close()
+    assert funnel_module._stored(written, ["old logins"])
     assert funnel_module._stored(written, ["OAUTH bearer"]) and result["hypotheses"][0] in written

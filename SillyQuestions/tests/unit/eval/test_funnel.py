@@ -94,6 +94,19 @@ def test_text_of_cases_hypotheses_and_quarantined_answers_is_searched(tmp_path: 
     assert quarantined.stored
 
 
+def test_the_condition_of_a_lesson_is_searched(tmp_path: Path) -> None:
+    def seed(conn: sqlite3.Connection) -> None:
+        conn.execute("insert into memory_item(id, kind, created_at) values ('l1','lesson','2026-01-01T00:00:00Z')")
+        conn.execute(
+            "insert into lesson(id, kind, condition, content, verification, recorded_at) "
+            "values ('l1','rule','the beta setting is on','it fails','self','2026-01-01T00:00:00Z')"
+        )
+        protocol(conn, "s-o", "l1")
+
+    [row] = run(tmp_path, seed)
+    assert row.stored
+
+
 def test_marker_matching_is_case_insensitive_and_any_marker_is_enough(tmp_path: Path) -> None:
     [row] = run(tmp_path, lambda conn: answer(conn, "s-o", "a1", "mentions BeTa only"))
     assert row.stored

@@ -190,7 +190,7 @@ links reference one table and the database enforces referential integrity.
 | 3 | **Answer** | "What do I already know?" | question, concrete context values, content, valid_from / valid_to, recorded_at / invalidated_at, verification status, source, evidence links, contradicts | [R18] |
 | 4 | **Case** (incl. raw capture, similarity links, task family) | "Have I solved this before?" | task, decomposition as question tree, success criterion with timestamp, verifiability, outcome, verification type, raw evidence span; raw capture per session (immutable, redacted at capture, language tag); similarity links; task family; follow-up link (the case it continues) | [R1][R8] |
 | 5 | **Hypothesis** | "What did I try?" | statement, context, outcome (confirmed / refuted / open), suspected cause, re-testable | [R20][R21] |
-| 6 | **Lesson** | "How do I approach this? What do I ask?" | kind (strategy / question catalogue / insight), applies_to, derived_from cases, verification status, version (incremental, never rewritten) | [R4][R6][R16] |
+| 6 | **Lesson** | "What can I expect here?" | condition, content (the expectation), base rate, question, context, origin cases, evidence (later cases for and against it), version (never rewritten); the standing is calculated (D29) | [R4][R6][R16] |
 | 7 | **Source** | "Where do I know this from?" | kind (own execution, test, human, web page, file, mail), location, trust level, retrieved_at | [R24][R25] |
 | 8 | **Category** | "Which topic does this belong to?" | name, emerged_from, merged / split, version. Categories emerge bottom-up; they are soft labels, never partitions. | (assessment) |
 | 9 | **Term** (glossary) | "What is the fixed English term?" | source term (German), target term (English), definition, context, evidence | (assessment) |
@@ -411,7 +411,7 @@ Write tools — every single write requires `occasion` and `justification`; deri
 
 | Tool | Holder |
 |---|---|
-| `record_report` (case, new questions, aliases, sources, answers, hypotheses and feedback in one transaction) | memory |
+| `record_report` (case, new questions, aliases, sources, answers, hypotheses, lessons, evidence for lessons and feedback in one transaction) | memory |
 | `map_alias` | memory |
 | `create_source`, `create_question` (additionally: why no existing question fits) | curator (stage 2); the operation `create_question` exists in the daemon, without an MCP tool. The memory subagent creates both with `record_report` |
 | `propose_term` | memory |
@@ -489,7 +489,7 @@ Local Unix domain socket. Operations: `hint(prompt, session)`, `capture(session,
 |---|---|
 | **1 Thin loop** | daemon with storage, raw capture with redaction, protocol and events; retrieval stages 1–3; MCP adapter and hooks; agent profiles `reasoner` and `memory`; evaluation harness with baselines A and D. Makes the core thesis testable early. |
 | **2 Curation** | `curator` with merge/split, quarantine promotion, cases from raw captures, glossary maintenance. |
-| **3 Learning and ranking** | lessons and strategies from several cases; statistics-based ranking calibrated by the evaluation. |
+| **3 Learning and ranking** | lessons and strategies found across cases by the curator (lessons from reports exist since D29); statistics-based ranking calibrated by the evaluation. |
 
 ### 13.2 Go/no-go checkpoint after stage 1
 
@@ -607,6 +607,7 @@ These are deliberately decided during planning, with measurements, before the re
 | D26 | Repetition (H1) is counted by subtask: a step of a case (D28) that led to a new entry; it recurs if its entry helped again later. Lookups and updates are no subtasks. Replaces counting by follow-up chains and task families, which merged different subtasks of a ticket and found only continuations. The 20 % stay; only cases from 2026-12-30 on count, because the earlier ones shaped the rule | user, 2026-12-29 |
 | D27 | Hypotheses stay unsearchable; a refuted cause that can matter again also goes into an answer. Measured on 36 refuted hypotheses: about 3 to 4 causes were missing in the answers, and the search reached the answer or the case for 35 | user, 2026-12-29, on recommendation |
 | D28 | Every case records its solution path as numbered steps: each question with its actual values, all its origins (the user's words, every earlier step or question of the followed case whose solution led to it), what was tried and what solved it; reports with gaps are rejected (schema version 3). Before, only 21 of 174 questions named their origin and the user's words were only in the transcript | user, 2026-12-29 |
+| D29 | Lessons come before the curator: rules written with a report and tested only by cases that began later. The origin cases never count, a new version starts at zero, and confirmed or refuted needs at least 20 cases and a Wilson bound (z = 2.58) beyond the base rate, because the standing is looked at after every case (schema version 4). A new lesson counts as a new entry for H1 (D26); a category can be shown separately, the total decides. A rule cannot be repeated to lose its evidence, counted evidence needs a capture stored after the situation began and counts once per situation, and a question answered from an untrusted source takes a lesson only from the user. Needed for the trading project, which shares this store | user, 2026-12-31, on recommendation |
 
 ## 18. References
 

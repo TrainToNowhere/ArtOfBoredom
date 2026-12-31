@@ -8,7 +8,7 @@ from typing import Literal, get_args
 
 import sqlite_vec  # type: ignore[import-untyped]
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 # schema.sql creates version 1; each later version is one step here, so an existing store is migrated in place.
 _MIGRATIONS: dict[int, str] = {
     2: "alter table task_case add column follows text references task_case(id);",  # the case a follow-up continues
@@ -35,6 +35,49 @@ create table case_solution (
     new integer not null check (new in (0, 1)),
     primary key (case_id, position, item_id)
 );
+""",
+    # Lessons: a rule "when condition, then content", the cases that shaped it and the later cases that tested it.
+    # Nothing wrote the table before; the first statements stop the migration if it holds rows nevertheless.
+    4: """
+create temp table no_lessons (n integer check (n = 0));
+insert into no_lessons select count(*) from lesson;
+drop table no_lessons;
+alter table lesson add column question_id text references question(id);
+alter table lesson add column condition text not null default '';
+alter table lesson add column base_rate real not null default 0.5 check (base_rate > 0 and base_rate < 1);
+alter table lesson add column status text not null default 'active' check (status in ('active','invalidated'));
+alter table lesson add column invalidated_at text;
+alter table lesson add column supersedes text references lesson(id);
+create index idx_lesson_question on lesson(question_id);
+create trigger lesson_rule_immutable before update on lesson
+when new.question_id is not old.question_id or new.condition is not old.condition
+    or new.base_rate is not old.base_rate or new.supersedes is not old.supersedes
+begin select raise(abort, 'lesson content is immutable'); end;
+create table lesson_origin ( -- the cases that shaped the lesson: they are no evidence for it
+    lesson_id text not null references lesson(id),
+    case_id text not null references task_case(id),
+    primary key (lesson_id, case_id)
+);
+create table lesson_evidence (
+    lesson_id text not null references lesson(id),
+    case_id text not null references task_case(id),
+    stance text not null check (stance in ('supports','contradicts')),
+    began_at text not null, -- when the situation began that tested the lesson
+    verification text not null check (verification in ('logic','human','self','none')),
+    recorded_at text not null,
+    primary key (lesson_id, case_id)
+);
+create trigger lesson_origin_no_update before update on lesson_origin
+begin select raise(abort, 'lesson_origin is append-only'); end;
+create trigger lesson_origin_no_delete before delete on lesson_origin
+begin select raise(abort, 'lesson_origin is append-only'); end;
+create trigger lesson_evidence_no_update before update on lesson_evidence
+begin select raise(abort, 'lesson_evidence is append-only'); end;
+create trigger lesson_evidence_no_delete before delete on lesson_evidence
+begin select raise(abort, 'lesson_evidence is append-only'); end;
+create virtual table fts_lesson using fts5(id unindexed, text);
+create trigger lesson_fts after insert on lesson begin
+    insert into fts_lesson(id, text) values (new.id, new.condition || ' ' || new.content); end;
 """,
 }
 

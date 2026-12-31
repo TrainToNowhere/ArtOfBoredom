@@ -15,6 +15,8 @@ HypothesisOutcome = Literal["confirmed", "refuted", "open"]
 Language = Literal["de", "en", "und"]
 MappedBy = Literal["exact", "memory", "human"]
 RawKind = Literal["transcript", "stop_snapshot"]
+Stance = Literal["supports", "contradicts"]  # what a case showed about a lesson
+Standing = Literal["untested", "open", "confirmed", "refuted"]  # of a lesson, calculated from its evidence
 ItemKind = Literal["answer", "case", "lesson"]
 
 

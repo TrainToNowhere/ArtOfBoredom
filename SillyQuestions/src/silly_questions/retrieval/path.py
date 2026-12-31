@@ -20,16 +20,18 @@ select a.id, a.question_id from answer a
 join protocol p on p.target_id = a.id and p.operation = 'create' and p.occasion = 'case:' || ? order by a.rowid
 """
 _ITEM = """
-select coalesce(a.status, 'case'), coalesce(a.context_json, '{}'), coalesce(a.content, c.task)
-from memory_item m left join answer a on a.id = m.id left join task_case c on c.id = m.id where m.id = ?
+select coalesce(a.status, l.status, 'case'), coalesce(a.context_json, l.applies_to_json, '{}'),
+    coalesce(a.content, 'when ' || l.condition || ': ' || l.content, c.task)
+from memory_item m left join answer a on a.id = m.id left join lesson l on l.id = m.id
+left join task_case c on c.id = m.id where m.id = ?
 """
 
 
 @dataclass(frozen=True)
 class PathSolution:
-    """An answer the case recorded (``new``) or an item known before.
+    """An answer or lesson the case recorded (``new``) or an item known before.
 
-    ``status`` is that of the answer, ``case`` for a case, or ``quarantined`` (then without context and text).
+    ``status`` is that of the answer or lesson, ``case`` for a case, or ``quarantined`` (then without context and text).
     """
 
     id: str

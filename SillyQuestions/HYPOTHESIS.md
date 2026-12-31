@@ -44,11 +44,21 @@ The 44 cases recorded until then shaped the new rule and do not count for it: 12
 of them from another session (0.15). The count starts anew on 2026-12-30. These cases have no steps yet, so there each
 question of a case counts once.
 
+**Extended on 2026-12-31:** a new lesson (a rule that later cases test) counts as a new entry like a new answer. No
+lesson existed then, so no number counted so far changed. `make stats CATEGORY=<name>` also shows one area separately,
+because many similar cases of one area could lift the rate alone.
+
+**Limited on 2026-12-31:** cases with the category `gambler` do not count for H1, and neither does their use of other
+entries; `make stats` shows them separately. The sibling project Gambler runs by itself every 30 minutes and shares this
+memory. It could deliver the 40 cases within a
+few days, and H1 would then be decided by one kind of task that nobody gave. This was fixed before its first run: no
+case had this category, so no number counted so far changed. Cases in which a user researched trading count as before.
+
 ## Decision rule
 
-- **Go** (continue with stage 2: curator, lessons, ranking calibration from statistics): B − A ≥ 20 pp on the variants
-  **and** B − D ≥ 10 pp on the variants **and** the 95 % lower bounds of both > 0 **and** cost ratio ≤ 1.5 **and**
-  harm rate ≤ 5 % **and** D active.
+- **Go** (continue with stage 2: curator, lessons found across cases, ranking calibration from statistics): B − A ≥ 20
+  pp on the variants **and** B − D ≥ 10 pp on the variants **and** the 95 % lower bounds of both > 0 **and** cost ratio
+  ≤ 1.5 **and** harm rate ≤ 5 % **and** D active.
 - **No-go** (hypothesis refuted or not worth it): B − A ≤ 0 on the variants, or D active and B − D ≤ 0 on the variants,
   or H1 fails in real use.
 - **Grey:** anything else → double the evaluation runs.
@@ -109,4 +119,5 @@ without the fact (at most 1 of 3 runs solved) and succeed when the fact is given
 
 ## Out of scope for stage 1
 
-Curator and memory maintenance, lessons, calibrated ranking weights (stage 2/3 of the design).
+Curator and memory maintenance, lessons, calibrated ranking weights (stage 2/3 of the design). Lessons written with a
+report were added on 2026-12-31, ahead of the curator.

@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 
 from silly_questions.events.recorder import EventRecorder
-from silly_questions.events.statistics import Statistics, wilson_lower_bound
+from silly_questions.events.statistics import Statistics, wilson_lower_bound, wilson_upper_bound
 from silly_questions.store.db import open_store
-from tests.helpers import seed_basic, seed_case, seed_entry, seed_use
+from tests.helpers import seed_basic, seed_case, seed_entry, seed_lesson, seed_use
 
 NOW = datetime(2026, 12, 22, tzinfo=UTC)
 START = datetime(2026, 12, 1, tzinfo=UTC)
@@ -36,6 +36,12 @@ def stats(conn: sqlite3.Connection) -> Statistics:
 def test_wilson_lower_bound_penalises_small_samples() -> None:
     assert wilson_lower_bound(0, 0) == 0.0
     assert wilson_lower_bound(1, 1) < wilson_lower_bound(45, 50)
+
+
+def test_wilson_upper_bound_mirrors_the_lower_bound() -> None:
+    assert wilson_upper_bound(0, 0) == 1.0
+    assert wilson_upper_bound(3, 10) == pytest.approx(1 - wilson_lower_bound(7, 10))
+    assert wilson_upper_bound(3, 10, z=2.58) > wilson_upper_bound(3, 10)
 
 
 def test_evaluation_events_are_kept_apart(conn: sqlite3.Connection) -> None:
@@ -234,3 +240,45 @@ def test_evaluation_runs_do_not_count(conn: sqlite3.Connection) -> None:
 
 def test_no_subtasks(conn: sqlite3.Connection) -> None:
     assert subtasks(conn) == (0, 0, 0, 0, 0) and stats(conn).subtasks(since=START).rate == 0.0
+
+
+def test_a_lesson_counts_like_an_answer(conn: sqlite3.Connection) -> None:
+    seed_case(conn, "c1", family_id="f1", task="t")
+    seed_entry(conn, "a1", case_id="c1", question_id="q1", position=0)
+    seed_lesson(conn, "l1", case_id="c1", question_id="q1", position=0)  # same step: one subtask
+    seed_lesson(conn, "l2", case_id="c1", question_id="q2", position=1)
+    seed_case(conn, "c2", family_id="f2", task="u")
+    seed_lesson(conn, "l3", case_id="c2", question_id="q2", supersedes="l2")  # an update, no subtask
+    seed_use(conn, "l3", session_id="s2")
+    s = stats(conn).subtasks(since=datetime(2025, 1, 1, tzinfo=UTC))
+    assert (s.cases, s.subtasks, s.needed_again, s.needed_elsewhere, s.answered_before) == (1, 2, 1, 1, 0)
+
+
+def test_a_category_name_ignores_case_in_every_alphabet(conn: sqlite3.Connection) -> None:
+    conn.execute("insert into category(id, name, created_at) values ('k1','Börse','2026-01-01T00:00:00Z')")
+    seed_case(conn, "c1", family_id="f1", task="t")
+    seed_lesson(conn, "l1", case_id="c1", question_id="q1")
+    conn.execute("insert into item_category(item_id, category_id) values ('c1','k1')")
+    since = datetime(2025, 1, 1, tzinfo=UTC)
+    assert stats(conn).subtasks(since=since, category="BÖRSE").subtasks == 1
+    assert stats(conn).subtasks(since=since, category="BÖRSE", exclude=True).subtasks == 0
+    assert stats(conn).subtasks(since=since, category="unknown").subtasks == 0
+    assert stats(conn).subtasks(since=since, category="unknown", exclude=True).subtasks == 1
+
+
+def test_a_category_and_the_rest_add_up_to_the_total(conn: sqlite3.Connection) -> None:
+    conn.execute("insert into category(id, name, created_at) values ('k1','Trading','2026-01-01T00:00:00Z')")
+    conn.execute("insert into category(id, name, created_at) values ('k2','other','2026-01-01T00:00:00Z')")
+    for number, categories in ((1, ("k1", "k2")), (2, ("k1",)), (3, ("k2",)), (4, ())):
+        seed_case(conn, f"c{number}", family_id=f"f{number}", task="t")
+        seed_lesson(conn, f"l{number}", case_id=f"c{number}", question_id=f"q{number}")
+        for category in categories:
+            conn.execute("insert into item_category(item_id, category_id) values (?,?)", (f"c{number}", category))
+    seed_use(conn, "l1", session_id="s2")
+    since = datetime(2025, 1, 1, tzinfo=UTC)
+    total = stats(conn).subtasks(since=since)
+    trading = stats(conn).subtasks(since=since, category="trading")
+    rest = stats(conn).subtasks(since=since, category="trading", exclude=True)
+    assert (total.subtasks, trading.subtasks, rest.subtasks) == (4, 2, 2)
+    assert (total.cases, trading.cases, rest.cases) == (4, 2, 2)
+    assert (total.needed_again, trading.needed_again, rest.needed_again) == (1, 1, 0)

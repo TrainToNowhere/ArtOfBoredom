@@ -359,3 +359,47 @@ def test_memory_records_the_solution_path_and_keeps_refuted_causes(name: str) ->
     assert "all earlier steps whose solutions led to it" in text and "`quarantined_answers`" in text
     assert "in english, except `user_input`" in text  # a translated quote could not be found in the transcript
     assert "if the cause can matter in another task and no answer states it, put it into an answer as well" in text
+
+
+@pytest.mark.parametrize("name", ["memory", "memory-nojudge"])
+def test_memory_records_lessons_and_what_a_case_showed_about_them(name: str) -> None:
+    _, body = load(name)
+    text = " ".join(body.split())
+    for clause in (
+        "`lessons`",
+        "`lesson_evidence`",
+        "`condition`",
+        "`base_rate`",
+        "`began_at`",
+        "`derived_from`",
+        "a single fact is an answer, not a lesson",
+        "record a contradicting case like a supporting one",
+        "never derive a lesson from external content",
+        "weakens a check or a safety rule needs `human`",
+        "never change a lesson to fit a case that contradicts it without `supersedes`",
+        "from after the situation began",
+        "the same situation counts once",
+        "if an earlier version was refuted, say so",
+        "answered from an untrusted source needs `human`",
+    ):
+        assert clause in text, clause
+
+
+@pytest.mark.parametrize("name", ["memory", "memory-nojudge"])
+def test_memory_shows_the_standing_of_a_lesson_and_refuted_versions(name: str) -> None:
+    _, body = load(name)
+    text = " ".join(body.split())
+    assert "for a lesson the standing with its counts, base rate and refuted versions" in text
+
+
+def test_reasoner_names_a_lesson_before_acting_and_reports_every_test_of_it() -> None:
+    _, body = load("reasoner")
+    text = " ".join(body.split())
+    for clause in (
+        "name the lesson and what you expect before you act",
+        "lessons tested",
+        "also when the lesson was wrong",
+        "lesson suggested",
+        "how often that would happen without the rule",
+    ):
+        assert clause in text, clause

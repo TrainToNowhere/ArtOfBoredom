@@ -36,6 +36,7 @@ from silly_questions.events.statistics import ItemStats, Statistics
 from silly_questions.retrieval.candidates import Candidate, find_candidates, find_family
 from silly_questions.retrieval.hint import build_hint, lookup_terms
 from silly_questions.retrieval.index import Indexer
+from silly_questions.retrieval.lessons import LessonRecord, lesson_record, previous_versions
 from silly_questions.retrieval.models import Embedder, Reranker
 from silly_questions.retrieval.path import PathStep, solution_path
 from silly_questions.retrieval.ranking import DEFAULT_WEIGHTS, Scored, rank
@@ -49,6 +50,8 @@ from silly_questions.write.report import (
     ReportCase,
     ReportCaseQuestion,
     ReportHypothesis,
+    ReportLesson,
+    ReportLessonEvidence,
     ReportQuestion,
     ReportResult,
     ReportSource,
@@ -272,6 +275,32 @@ _REPORT_SECTIONS: dict[str, tuple[Callable[..., Any], dict[str, Validator], dict
         },
         {"suspected_cause": _str},
     ),
+    "lessons": (
+        ReportLesson,
+        {
+            "step": _positive,
+            "condition": _str,
+            "content": _str,
+            "context_values": _obj,
+            "base_rate": _number,
+            "verification": _str,
+            "raw_capture_ids": _STR_LIST,
+            "justification": _str,
+        },
+        {"derived_from": _STR_LIST, "supersedes": _str},
+    ),
+    "lesson_evidence": (
+        ReportLessonEvidence,
+        {
+            "lesson": _str,
+            "stance": _str,
+            "began_at": _datetime,
+            "verification": _str,
+            "raw_capture_ids": _STR_LIST,
+            "justification": _str,
+        },
+        {},
+    ),
     "feedback": (
         dict,
         {"item_id": _str, "helped": _one_of(_HELPED), "verification": _one_of(_VERIFICATIONS)},
@@ -464,6 +493,15 @@ def _remember(store: dict[str, Any], key: str, value: Any) -> None:
     store[key] = value
     while len(store) > MAX_SESSIONS:
         del store[next(iter(store))]
+
+
+def _record_dict(record: LessonRecord) -> dict[str, Any]:
+    return {
+        "standing": record.standing,
+        "supports": record.supports,
+        "contradicts": record.contradicts,
+        "base_rate": record.base_rate,
+    }
 
 
 def _stats_dict(stats: ItemStats) -> dict[str, Any]:
@@ -735,6 +773,10 @@ class MemoryOperations:
             "verification": c.verification,
             "trust": c.trust,
         }
+        if c.record is not None and c.item_id is not None:
+            found |= _record_dict(c.record)
+            previous = previous_versions(self._conn, c.item_id)
+            found["refuted_versions"] = sum(version.record.standing == "refuted" for version in previous)
         if c.kind == "question" and c.question_id is not None:
             found["quarantined_answers"] = self._quarantined_answers(c.question_id)
         return found
@@ -750,6 +792,8 @@ class MemoryOperations:
             return self._get_answer(entry_id)
         if row is not None and row[0] == "case":
             return self._get_case(entry_id)
+        if row is not None:
+            return self._get_lesson(entry_id)
         raise InvalidRequest("unknown id")
 
     def _get_question(self, question_id: str) -> dict[str, Any]:
@@ -763,6 +807,10 @@ class MemoryOperations:
             "select id from answer where question_id = ? and status = 'active' order by recorded_at, id",
             (question_id,),
         ).fetchall()
+        lessons = self._conn.execute(
+            "select id from lesson where question_id = ? and status = 'active' order by recorded_at, id",
+            (question_id,),
+        ).fetchall()
         return {
             "id": question_id,
             "kind": "question",
@@ -772,6 +820,7 @@ class MemoryOperations:
             "merged_into": merged_into,
             "aliases": [r[0] for r in aliases],
             "active_answer_ids": [r[0] for r in answers],
+            "active_lesson_ids": [r[0] for r in lessons],
             "quarantined_answers": self._quarantined_answers(question_id),
         }
 
@@ -780,10 +829,6 @@ class MemoryOperations:
             "select a.question_id, a.content, a.context_json, a.verification, a.status, a.valid_from, a.valid_to, "
             "a.recorded_at, a.invalidated_at, a.supersedes, s.kind, s.location, s.trust "
             "from answer a left join source s on s.id = a.source_id where a.id = ?",
-            (answer_id,),
-        ).fetchone()
-        evidence = self._conn.execute(
-            "select evidence_json from protocol where target_id = ? and operation = 'create' order by at, id limit 1",
             (answer_id,),
         ).fetchone()
         return {
@@ -799,8 +844,72 @@ class MemoryOperations:
             "invalidated_at": row[8],
             "supersedes": row[9],
             "source": {"kind": row[10], "location": row[11], "trust": row[12]},
-            "evidence": json.loads(evidence[0]) if evidence else [],
+            "evidence": self._evidence_of(answer_id),
             "stats": _stats_dict(self._statistics.item_stats(answer_id, run_kind=self._run_kind)),
+        }
+
+    def _evidence_of(self, item_id: str) -> list[str]:
+        """The evidence ids that the write of the item named."""
+        row = self._conn.execute(
+            "select evidence_json from protocol where target_id = ? and operation = 'create' order by at, id limit 1",
+            (item_id,),
+        ).fetchone()
+        return json.loads(row[0]) if row else []
+
+    def _get_lesson(self, lesson_id: str) -> dict[str, Any]:
+        row = self._conn.execute(
+            "select question_id, condition, content, applies_to_json, verification, status, version, supersedes, "
+            "recorded_at, invalidated_at from lesson where id = ?",
+            (lesson_id,),
+        ).fetchone()
+        record = lesson_record(self._conn, lesson_id)
+        origins = self._conn.execute(
+            "select case_id from lesson_origin where lesson_id = ? order by rowid", (lesson_id,)
+        ).fetchall()
+        cases = self._conn.execute(
+            "select case_id, stance, began_at, verification, (select json_group_array(named.value) "
+            "from protocol p, json_each(p.evidence_json) named where p.target_id = e.lesson_id "
+            "and p.operation = 'change' and p.occasion = 'case:' || e.case_id and named.value <> e.case_id) "
+            "from lesson_evidence e where lesson_id = ? order by began_at, rowid",
+            (lesson_id,),
+        ).fetchall()
+        return {
+            "id": lesson_id,
+            "kind": "lesson",
+            "question_id": row[0],
+            "condition": row[1],
+            "content": row[2],
+            "context": json.loads(row[3]),
+            "verification": row[4],
+            **_record_dict(record),
+            "uncounted": record.uncounted,
+            "status": row[5],
+            "version": row[6],
+            "supersedes": row[7],
+            "recorded_at": row[8],
+            "invalidated_at": row[9],
+            "origin_case_ids": [case_id for (case_id,) in origins],
+            "evidence_cases": [
+                {
+                    "case_id": case_id,
+                    "stance": stance,
+                    "began_at": began_at,
+                    "verification": verification,
+                    "raw_capture_ids": json.loads(captures),
+                }
+                for case_id, stance, began_at, verification, captures in cases
+            ],
+            "previous_versions": [
+                {
+                    "id": version.id,
+                    "condition": version.condition,
+                    "content": version.content,
+                    **_record_dict(version.record),
+                }
+                for version in previous_versions(self._conn, lesson_id)
+            ],
+            "evidence": self._evidence_of(lesson_id),
+            "stats": _stats_dict(self._statistics.item_stats(lesson_id, run_kind=self._run_kind)),
         }
 
     def _get_case(self, case_id: str) -> dict[str, Any]:
@@ -989,6 +1098,7 @@ class MemoryOperations:
                 (f"answers[{i}]", "record_answer", {"verification": answer.verification}, written.id)
                 for i, (answer, written) in enumerate(zip(report.answers, result.answers, strict=True))
             ),
+            *((f"lessons[{i}]", "record_lesson", {}, id_) for i, id_ in enumerate(result.lessons)),
         ]
         return [
             f"{place} {step}"
@@ -1047,6 +1157,8 @@ class MemoryOperations:
                 ("family", lambda: self._assign_family(context, target_id)),
                 ("capture", lambda: self._capture_up_to_now(context.session_id)),  # earlier work must not count later
             ]
+        if op == "record_lesson":
+            return [("indexing", lambda: self._indexer.index_lesson(target_id))]
         if op == "record_answer" and params["verification"] in ("logic", "human"):
             return [("event", lambda: self._record_confirmed(context, target_id, params["verification"]))]
         return []

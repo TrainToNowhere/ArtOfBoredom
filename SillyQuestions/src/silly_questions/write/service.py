@@ -21,6 +21,7 @@ from silly_questions.store.types import (
     RawKind,
     Redaction,
     RunKind,
+    Stance,
     Trust,
     Verifiability,
     Verification,
@@ -33,7 +34,7 @@ _LOW_TRUST: frozenset[str] = frozenset({"low", "unknown"})
 _HIGH_TRUST_KINDS: frozenset[str] = frozenset({"own_execution", "test", "human"})
 _RAW_REQUIRED: frozenset[str] = frozenset({"logic", "human"})
 _Schema = Literal["main", "q"]
-_Table = Literal["source", "question", "raw_capture", "memory_item", "task_case", "task_family", "answer"]
+_Table = Literal["source", "question", "raw_capture", "memory_item", "task_case", "task_family", "answer", "lesson"]
 
 
 class WriteRejected(Exception):
@@ -91,13 +92,16 @@ class DecompositionNode:
     user_input: str | None = None  # the user's words that raised the question
     parent_positions: Sequence[int] = ()  # the steps whose solutions led to it
     followed_question_ids: Sequence[str] = ()  # the questions of the followed case whose solutions led to it
-    known_item_ids: Sequence[str] = ()  # existing answers or cases that solved it
+    known_item_ids: Sequence[str] = ()  # existing answers, cases or lessons that solved it
 
 
 def _iso(moment: datetime) -> str:
     if moment.tzinfo is None:
         raise WriteRejected("timestamps must be timezone-aware")
-    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except OverflowError as exc:  # at the ends of the calendar the offset leads out of it
+        raise WriteRejected("timestamp out of range") from exc
 
 
 def _iso_or_none(moment: datetime | None) -> str | None:
@@ -122,6 +126,11 @@ def _no_secret(value: str | None, name: str) -> None:
     if found:
         kinds = ", ".join(dict.fromkeys(red.kind for red in found))
         raise WriteRejected(f"secret in field {name!r} ({kinds}); rephrase without it")
+
+
+def _normalize_rule(text: str) -> str:
+    """Unlike for a phrasing, signs count: "<2 %" and ">2 %" are opposite expectations."""
+    return " ".join(text.casefold().split()).rstrip(" .;!")
 
 
 def _dump(value: object, name: str) -> str:
@@ -248,8 +257,7 @@ class WriteService:
         answer_id = self._new_id("ans")
         with self._write():
             self._require_evidence(ctx.evidence, minimum=1, what="answer")
-            if verification in _RAW_REQUIRED and not self._any_raw(ctx.evidence):
-                raise WriteRejected(f"verification {verification!r} requires a raw_capture id in evidence")
+            self._require_raw_for(verification, ctx)
             self._require("question", question_id)
             trust_row = self.conn.execute("select trust from source where id = ?", (source_id,)).fetchone()
             if trust_row is None:
@@ -294,6 +302,184 @@ class WriteService:
                 )
                 self._append_protocol(ctx, "invalidate", supersedes, "active", "invalidated")
         return RecordResult(answer_id, "quarantine" if quarantined else "main")
+
+    def record_lesson(
+        self,
+        ctx: WriteContext,
+        *,
+        question_id: str,
+        condition: str,
+        content: str,
+        context_values: Mapping[str, Any],
+        base_rate: float,
+        derived_from: Sequence[str],
+        verification: Verification,
+        supersedes: str | None = None,
+        solves: tuple[str, int] | None = None,
+    ) -> str:
+        """Record the rule "when ``condition``, then ``content``"; the cases it is ``derived_from`` never test it.
+
+        ``base_rate`` is how often ``content`` comes true without the rule. ``verification`` says who vouches for the
+        wording; whether the rule holds is calculated from later cases only. A rule that is already stored is refused,
+        because a second copy would start without the evidence against the first."""
+        self._authorize(ctx, "record_lesson")
+        context_json = _dump(context_values, "context_values")
+        for name, text in (("condition", condition), ("content", content)):
+            _nonblank(text, name)
+            _no_secret(text, name)
+        _no_secret(context_json, "context_values")
+        if not 0 < base_rate < 1:
+            raise WriteRejected(f"base_rate must lie between 0 and 1, not {base_rate}")
+        if verification not in ("self", "human"):
+            raise WriteRejected("the verification of a lesson must be self or human: only later cases can test it")
+        if not derived_from:
+            raise WriteRejected("a lesson needs at least one case it was derived from")
+        lesson_id = self._new_id("lesson")
+        with self._write():
+            self._require_evidence(ctx.evidence, minimum=0, what="lesson")
+            self._require_raw_for(verification, ctx)
+            self._require("question", question_id)
+            for case_id in derived_from:
+                self._require_case_of_run(case_id, ctx.run_kind)
+            version = 1
+            if supersedes is not None:
+                old = self.conn.execute(
+                    "select version from lesson where id = ? and question_id = ? and status = 'active'",
+                    (supersedes, question_id),
+                ).fetchone()
+                if old is None:
+                    raise WriteRejected(f"supersedes {supersedes!r} is not an active lesson of this question")
+                version = old[0] + 1
+            self._refuse_repeated_lesson(question_id, condition, content, context_json, base_rate, supersedes)
+            now = self._now()
+            self.conn.execute("insert into memory_item(id, kind, created_at) values (?, 'lesson', ?)", (lesson_id, now))
+            self.conn.execute(
+                "insert into lesson(id, kind, question_id, condition, content, applies_to_json, base_rate, "
+                "verification, version, recorded_at, supersedes) values (?,'rule',?,?,?,?,?,?,?,?,?)",
+                (
+                    lesson_id,
+                    question_id,
+                    condition,
+                    content,
+                    context_json,
+                    base_rate,
+                    verification,
+                    version,
+                    now,
+                    supersedes,
+                ),
+            )
+            self.conn.executemany(
+                "insert into lesson_origin(lesson_id, case_id) values (?,?)",
+                [(lesson_id, case_id) for case_id in dict.fromkeys(derived_from)],
+            )
+            if solves is not None:
+                self._link_solution(*solves, lesson_id, new=True)
+            self._append_protocol(ctx, "create", lesson_id)
+            if supersedes is not None:
+                self.conn.execute(
+                    "update lesson set status = 'invalidated', invalidated_at = ? where id = ?", (now, supersedes)
+                )
+                self._append_protocol(ctx, "invalidate", supersedes, "active", "invalidated")
+        return lesson_id
+
+    def _refuse_repeated_lesson(
+        self,
+        question_id: str,
+        condition: str,
+        content: str,
+        context_json: str,
+        base_rate: float,
+        supersedes: str | None,
+    ) -> None:
+        """A known rule may come back only as a successor with another base rate: then its history stays visible."""
+        history = {
+            id_
+            for (id_,) in self.conn.execute(
+                "with recursive history(id) as (select ? union all select l.supersedes from history h "
+                "join lesson l on l.id = h.id) select id from history",
+                (supersedes,),
+            )
+        }
+        rule = (_normalize_rule(condition), _normalize_rule(content))
+        for lesson_id, old_condition, old_content, old_rate, status in self.conn.execute(
+            "select id, condition, content, base_rate, status from lesson "
+            "where question_id = ? and applies_to_json = ? order by recorded_at, rowid",
+            (question_id, context_json),
+        ).fetchall():
+            same_text = (_normalize_rule(old_condition), _normalize_rule(old_content)) == rule
+            if same_text and (old_rate == base_rate or lesson_id not in history):
+                raise WriteRejected(f"repeats lesson {lesson_id!r} ({status}): its evidence stays with it")
+
+    def record_lesson_evidence(
+        self,
+        ctx: WriteContext,
+        *,
+        lesson_id: str,
+        case_id: str,
+        stance: Stance,
+        began_at: datetime,
+        verification: Verification,
+    ) -> None:
+        """Record what a case showed about a lesson that was already stored when the situation began (``began_at``)."""
+        self._authorize(ctx, "record_lesson_evidence")
+        _enum(stance, Stance, "stance")
+        _enum(verification, Verification, "verification")
+        began_at_s = _iso(began_at)
+        with self._write():
+            self._require_evidence(ctx.evidence, minimum=0, what="piece of lesson evidence")
+            self._require_raw_for(verification, ctx)
+            lesson = self.conn.execute(
+                "select recorded_at from lesson where id = ? and status = 'active'", (lesson_id,)
+            ).fetchone()
+            if lesson is None:
+                raise WriteRejected(f"{lesson_id!r} is not an active lesson")
+            now = self._now()
+            if began_at_s <= lesson[0]:
+                raise WriteRejected(f"began_at must be later than the lesson ({lesson[0]})")
+            if began_at_s > now:
+                raise WriteRejected(f"began_at must not be in the future (now: {now})")
+            self._require_case_of_run(case_id, ctx.run_kind)
+            origins = self.conn.execute(
+                "select case_id from lesson_origin where lesson_id = ?", (lesson_id,)
+            ).fetchall()
+            for (origin,) in origins:
+                self._require_case_of_run(origin, ctx.run_kind)
+            if (case_id,) in origins:
+                raise WriteRejected(f"case {case_id!r} shaped the lesson and cannot be evidence for it")
+            key = (lesson_id, case_id)
+            if self.conn.execute("select 1 from lesson_evidence where lesson_id = ? and case_id = ?", key).fetchone():
+                raise WriteRejected(f"lesson {lesson_id!r} already has evidence of case {case_id!r}")
+            if verification in _RAW_REQUIRED:
+                self._require_new_checked_situation(lesson_id, began_at_s, ctx.evidence)
+            self.conn.execute(
+                "insert into lesson_evidence(lesson_id, case_id, stance, began_at, verification, recorded_at) "
+                "values (?,?,?,?,?,?)",
+                (lesson_id, case_id, stance, began_at_s, verification, now),
+            )
+            self._append_protocol(ctx, "change", lesson_id)
+
+    def _require_new_checked_situation(self, lesson_id: str, began_at: str, evidence: Sequence[str]) -> None:
+        """Counted evidence needs a capture that can show the outcome, and one situation has one vote."""
+        captured = [
+            self.conn.execute(
+                "select 1 from raw_capture where id = ? and captured_at >= ?", (item, began_at)
+            ).fetchone()
+            for item in evidence
+        ]
+        if not any(captured):
+            raise WriteRejected(f"checked evidence needs a raw_capture from after the situation began ({began_at})")
+        if self.conn.execute(
+            "select 1 from lesson_evidence where lesson_id = ? and began_at = ? and verification in ('logic', 'human')",
+            (lesson_id, began_at),
+        ).fetchone():
+            raise WriteRejected(
+                f"lesson {lesson_id!r} already has checked evidence of the situation that began at {began_at}"
+            )
+
+    def _require_raw_for(self, verification: Verification, ctx: WriteContext) -> None:
+        if verification in _RAW_REQUIRED and not self._any_raw(ctx.evidence):
+            raise WriteRejected(f"verification {verification!r} requires a raw_capture id in evidence")
 
     def _link_solution(self, case_id: str, position: int, item_id: str, *, new: bool) -> None:
         self.conn.execute(
@@ -356,7 +542,7 @@ class WriteService:
                 if node.parent_question_id is not None:
                     self._require("question", node.parent_question_id)
                 for item_id in node.known_item_ids:
-                    self._require_answer_or_case(item_id)
+                    self._require_knowledge(item_id)
             self.require_raw_captures(raw_capture_ids)
             if follows is not None:
                 self._require_followed_case(follows, ctx.run_kind)
@@ -607,9 +793,15 @@ class WriteService:
         if not self._exists(table, row_id):
             raise WriteRejected(f"unknown {table}: {row_id!r}")
 
-    def _require_answer_or_case(self, item_id: str) -> None:
-        if not self._exists("answer", item_id) and not self._exists("task_case", item_id):
-            raise WriteRejected(f"known item {item_id!r} is not an answer or a case")
+    def _require_knowledge(self, item_id: str) -> None:
+        if not self._exists("memory_item", item_id):
+            raise WriteRejected(f"known item {item_id!r} is not an answer, a case or a lesson")
+
+    def _require_case_of_run(self, case_id: str, run_kind: str) -> None:
+        self._require("task_case", case_id)
+        [found] = self.conn.execute("select run_kind from task_case where id = ?", (case_id,)).fetchone()
+        if found != run_kind:
+            raise WriteRejected(f"case {case_id!r} has run kind {found!r}, not {run_kind!r}")
 
     def _require_followed_case(self, case_id: str, run_kind: str) -> None:
         row = self.conn.execute("select run_kind from task_case where id = ?", (case_id,)).fetchone()

@@ -2,9 +2,11 @@
 
 - ``stats``: real-use subtasks (questions that led to a new entry) since the start of the count, how many of them were
   needed again, and whether the 40-case threshold of the checkpoint is reached (data directory from ``SQ_DATA_DIR``;
-  ``make stats``). It opens the
-  main store read-only and never creates, migrates or writes a file, so it is safe while the daemon (the only writer)
-  runs; a store the daemon has not migrated yet is an error (exit code 2).
+  ``make stats``). The cases of an automatic system (``AUTOMATIC``) do not decide and are shown after the others.
+  ``--category NAME`` (``make stats CATEGORY=NAME``) adds the same numbers for the cases with this category and for all
+  others. It opens the main store read-only and never
+  creates, migrates or writes a file, so it is safe while the daemon (the only writer) runs; a store the daemon has not
+  migrated yet is an error (exit code 2).
 - ``quarantine ls``: the answers in quarantine, oldest first, with their question and source (``make quarantine-ls``);
   opens both stores under the same rules as ``stats``. The texts are untrusted outside content, so they are printed as
   quoted literals: line breaks and control characters are escaped and cannot imitate output or steer the terminal.
@@ -29,7 +31,7 @@ from pathlib import Path
 from silly_questions.config import Settings, load_settings
 from silly_questions.eval.metrics import decide_checkpoint
 from silly_questions.events.recorder import format_timestamp
-from silly_questions.events.statistics import Statistics
+from silly_questions.events.statistics import Statistics, SubtaskStats
 from silly_questions.retrieval.path import PathAttempt, PathSolution, PathStep, solution_path
 from silly_questions.store.db import SCHEMA_VERSION
 from silly_questions.store.text import excerpt
@@ -37,6 +39,9 @@ from silly_questions.store.text import excerpt
 THRESHOLD_CASES = 40
 # Fixed: the rule was made after looking at the earlier cases, so they must not count for it (HYPOTHESIS.md, H1).
 COUNTING_FROM = datetime(2026, 12, 30, tzinfo=UTC)
+# The category of cases from the sibling project Gambler, which runs by itself every 30 minutes: they would reach the
+# threshold within days and decide about the memory alone (HYPOTHESIS.md, H1).
+AUTOMATIC = "gambler"
 _PATH_EXCERPT_CHARS = 300
 _QUARANTINED = """
 select a.id, a.recorded_at, a.status, a.verification, q.template, s.kind, s.trust, s.location, a.content
@@ -52,7 +57,8 @@ class StoreUnreadable(Exception):
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(prog="python -m silly_questions.cli")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("stats", help="real-use subtasks and how many of them were needed again")
+    stats = commands.add_parser("stats", help="real-use subtasks and how many of them were needed again")
+    stats.add_argument("--category", help="also show the cases with this category and all others separately")
     path = commands.add_parser("path", help="how a case went from the user's input over questions to solutions")
     path.add_argument("case", nargs="?", help="case id (default: the latest real case)")
     checkpoint = commands.add_parser("checkpoint", help="go / no-go / grey from an evaluation report")
@@ -65,7 +71,7 @@ def main(argv: Sequence[str]) -> int:
     try:
         if args.command == "path":
             return _path(args.case)
-        return _stats() if args.command == "stats" else _quarantine_ls()
+        return _stats(args.category) if args.command == "stats" else _quarantine_ls()
     except StoreUnreadable as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -165,17 +171,32 @@ def _solution(solution: PathSolution) -> str:
     return f"{solution.id} ({label}){context} {excerpt(solution.text, _PATH_EXCERPT_CHARS)!r}"
 
 
-def _stats() -> int:
+def _stats(category: str | None) -> int:
     with closing(_open_main_read_only(load_settings())) as conn:
-        stats = Statistics(conn, clock=lambda: datetime.now(UTC)).subtasks(since=COUNTING_FROM)
+        statistics = Statistics(conn, clock=lambda: datetime.now(UTC))
+        decisive = statistics.subtasks(since=COUNTING_FROM, category=AUTOMATIC, exclude=True, exclude_uses=True)
+        parts = {}
+        automatic = statistics.subtasks(since=COUNTING_FROM, category=AUTOMATIC)
+        if automatic.cases:
+            parts[f"automatic cases, category {AUTOMATIC!r} (not decisive)"] = automatic
+        if category is not None:
+            parts[f"category {category!r}"] = statistics.subtasks(since=COUNTING_FROM, category=category)
+            parts["all other cases"] = statistics.subtasks(since=COUNTING_FROM, category=category, exclude=True)
     print(f"counting from: {format_timestamp(COUNTING_FROM)}")
+    _print_subtasks(decisive)
+    print(f"threshold reached: {'yes' if decisive.cases >= THRESHOLD_CASES else 'no'}")
+    for name, stats in parts.items():
+        print(f"\n{name}:")
+        _print_subtasks(stats)
+    return 0
+
+
+def _print_subtasks(stats: SubtaskStats) -> None:
     print(f"cases with a new entry: {stats.cases}")
     print(f"subtasks: {stats.subtasks}")
     print(f"needed again: {stats.needed_again} (from another session: {stats.needed_elsewhere})")
     print(f"rate: {stats.rate:.2f}")
     print(f"question answered before: {stats.answered_before}")
-    print(f"threshold reached: {'yes' if stats.cases >= THRESHOLD_CASES else 'no'}")
-    return 0
 
 
 def _checkpoint(path: Path) -> int:

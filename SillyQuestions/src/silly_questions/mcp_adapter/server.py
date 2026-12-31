@@ -22,6 +22,7 @@ from silly_questions.store.types import (
     Language,
     MappedBy,
     Outcome,
+    Stance,
     Trust,
     Verifiability,
     Verification,
@@ -30,6 +31,7 @@ from silly_questions.store.types import (
 SERVER_NAME = "silly_questions"
 ACTORS = frozenset({"memory", "curator"})
 TOOL_USE_ID_META_KEY = "claudecode/toolUseId"  # undocumented Claude Code internal: may be missing
+LATER_SECTIONS = ("lessons", "lesson_evidence")  # a daemon started before they existed refuses them, even if empty
 SESSION_ENV = "CLAUDE_CODE_SESSION_ID"  # undocumented Claude Code internal: may be missing or stale
 
 Occasion = Annotated[
@@ -112,7 +114,7 @@ class ReportCaseQuestion(_ReportEntry):
         description="Origin: ids of the questions of the case named in follows whose solutions led to this question.",
     )
     known_items: list[str] = Field(
-        default_factory=list, description="Ids of existing answers or cases that solved it; [] if none."
+        default_factory=list, description="Ids of existing answers, cases or lessons that solved it; [] if none."
     )
 
 
@@ -164,8 +166,50 @@ class ReportHypothesis(_ReportEntry):
     justification: Justification
 
 
+class ReportLesson(_ReportEntry):
+    """A rule for future cases that can turn out right or wrong: when condition, then content."""
+
+    step: int = Field(ge=1, description="Number of the step in case.questions that this solves.")
+    condition: str = Field(description="When the rule applies, so exact that a later case clearly meets it or not.")
+    content: str = Field(description="What is expected then, so exact that a later case clearly shows it or not.")
+    context_values: ContextValues
+    base_rate: float = Field(
+        gt=0, lt=1, description="How often the expectation comes true without the rule, 0 to 1; 0.5 if unknown."
+    )
+    derived_from: list[str] = Field(
+        default_factory=list,
+        description="Ids of the earlier cases that suggested the rule. The reported case is added. None of them "
+        "counts as evidence.",
+    )
+    verification: Verification = Field(
+        description="Who vouches for the wording: self, or human with raw_capture_ids. Whether the rule holds is "
+        "calculated from later cases."
+    )
+    raw_capture_ids: list[str] = Field(description="Raw capture ids that back a human confirmation; [] if none.")
+    supersedes: str | None = Field(
+        default=None, description="Id of the active lesson this replaces; its evidence does not carry over."
+    )
+    justification: Justification
+
+
+class ReportLessonEvidence(_ReportEntry):
+    """What the reported case showed about a lesson that was stored before the case began."""
+
+    lesson: str = Field(description="Id of the active lesson that the case tested.")
+    stance: Stance = Field(description="Whether the expectation of the lesson came true.")
+    began_at: str = Field(
+        description="ISO 8601 time with zone when the tested situation began; must be later than the lesson."
+    )
+    verification: Verification = Field(
+        description="How the outcome was verified. Only logic and human count; they need a raw capture from after "
+        "began_at."
+    )
+    raw_capture_ids: list[str] = Field(description="Raw capture ids that show the outcome; [] if none.")
+    justification: Justification
+
+
 class ReportFeedback(_ReportEntry):
-    item_id: str = Field(description="Id of the answer or case that was used.")
+    item_id: str = Field(description="Id of the answer, case or lesson that was used.")
     helped: Literal["yes", "no", "neutral"] = Field(description="Whether it helped.")
     verification: Verification = Field(description="How the effect was verified.")
 
@@ -185,6 +229,12 @@ class TaskReport(_ReportEntry):
         default_factory=list, description="Knowledge gained; search first so you do not duplicate it."
     )
     hypotheses: list[ReportHypothesis] = Field(default_factory=list, description="Hypotheses tested during the task.")
+    lessons: list[ReportLesson] = Field(
+        default_factory=list, description="New rules for future cases; search first so you do not duplicate one."
+    )
+    lesson_evidence: list[ReportLessonEvidence] = Field(
+        default_factory=list, description="What this case showed about lessons, also when it contradicts them."
+    )
     feedback: list[ReportFeedback] = Field(
         default_factory=list, description="Whether the memory items used for the task helped."
     )
@@ -256,7 +306,8 @@ def build_server(client_factory: Callable[[], DaemonClient], actor: str | None) 
             list[str] | None, Field(description="Restrict or boost results by category names.")
         ] = None,
     ) -> dict[str, Any]:
-        """Search the memory for answers, cases and questions matching a question. Use before creating anything new.
+        """Search the memory for answers, lessons, cases and questions matching a question. Use before creating anything
+        new.
         Results are short excerpts, best first (… marks a cut); read the promising ones in full with get.
         A question with quarantined_answers has been answered, but only from sources that are not trusted."""
         args: dict[str, Any] = {"question": question, "context": context, "limit": limit}
@@ -265,8 +316,8 @@ def build_server(client_factory: Callable[[], DaemonClient], actor: str | None) 
         return await call("search", with_session(args))
 
     @server.tool()
-    async def get(id: Annotated[str, Field(description="Id of a question, answer or case.")]) -> dict[str, Any]:
-        """Read one question, answer or case in full, including its stats and evidence."""
+    async def get(id: Annotated[str, Field(description="Id of a question, answer, case or lesson.")]) -> dict[str, Any]:
+        """Read one question, answer, case or lesson in full, including its stats and evidence."""
         return await call("get", {"id": id})
 
     @server.tool()
@@ -336,7 +387,11 @@ def build_server(client_factory: Callable[[], DaemonClient], actor: str | None) 
         the whole report again. A warning means that the report is stored: do not send it again.
         Text containing a secret (key, token, password) is rejected: rephrase without it.
         """
-        return await send_write("record_report", report.model_dump(), ctx, {})
+        sections = report.model_dump()
+        for name in LATER_SECTIONS:
+            if not sections[name]:
+                del sections[name]
+        return await send_write("record_report", sections, ctx, {})
 
     @server.tool()
     async def map_alias(

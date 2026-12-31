@@ -158,6 +158,53 @@ def seed_entry(
         )
 
 
+def seed_lesson(
+    conn: sqlite3.Connection,
+    lesson_id: str,
+    *,
+    case_id: str,
+    question_id: str,
+    session_id: str = "s1",
+    supersedes: str | None = None,
+    position: int = 0,
+    base_rate: float = 0.5,
+    run_kind: str = "real",
+) -> None:
+    """Create the question if missing, then a lesson, its origin and its protocol row as a report writes them."""
+    conn.execute(
+        "insert or ignore into question(id, template, created_at) values (?,?,?)",
+        (question_id, f"Question {question_id}?", NOW),
+    )
+    conn.execute("insert into memory_item(id, kind, created_at) values (?,'lesson',?)", (lesson_id, NOW))
+    conn.execute(
+        "insert into lesson(id, kind, question_id, condition, content, applies_to_json, verification, recorded_at, "
+        "base_rate, supersedes) values (?,'rule',?,'it rains','take an umbrella','{}','self',?,?,?)",
+        (lesson_id, question_id, NOW, base_rate, supersedes),
+    )
+    if supersedes is not None:
+        conn.execute("update lesson set status = 'invalidated', invalidated_at = ? where id = ?", (NOW, supersedes))
+    conn.execute("insert into lesson_origin(lesson_id, case_id) values (?,?)", (lesson_id, case_id))
+    conn.execute(
+        "insert into case_solution(case_id, position, item_id, new) values (?,?,?,1)", (case_id, position, lesson_id)
+    )
+    conn.execute(
+        "insert into protocol(id, at, actor, session_id, operation, target_id, occasion, justification, run_kind) "
+        "values (?,?,'memory',?,'create',?,?,'test data',?)",
+        (new_id("proto"), NOW, session_id, lesson_id, f"case:{case_id}", run_kind),
+    )
+
+
+def seed_evidence(
+    conn: sqlite3.Connection, lesson_id: str, case_id: str, *, stance: str = "supports", verification: str = "logic"
+) -> None:
+    """Record what an existing case showed about the lesson."""
+    conn.execute(
+        "insert into lesson_evidence(lesson_id, case_id, stance, began_at, verification, recorded_at) "
+        "values (?,?,?,?,?,?)",
+        (lesson_id, case_id, stance, NOW, verification, NOW),
+    )
+
+
 def seed_step(
     conn: sqlite3.Connection, case_id: str, question_id: str, position: int, *, parent: str | None = None
 ) -> None:

@@ -1,7 +1,7 @@
 # Memory Guide
 
 What the memory contains, how each entry comes about, how it is used again, and how the statistics are recorded and
-calculated. It describes the code as of 2026-12-29 (store schema version 3).
+calculated. It describes the code as of 2026-12-31 (store schema version 4).
 
 Related documents: `ARCHITECTURE.md` (parts of the system), `README.md` (operation), `HYPOTHESIS.md` (what is measured
 and why), `2026-12-22-silly-questions-memory-design.md` (reasons and decisions).
@@ -13,7 +13,7 @@ and why), `2026-12-22-silly-questions-memory-design.md` (reasons and decisions).
    it answers**.
 3. In a later task the same or a similar question finds the entry again.
 4. Every search, every display and every reported use leaves an event. The statistics per entry are calculated from
-   these events; `make stats` also reads the answers, cases and protocol. No counter is stored.
+   these events; `make stats` also reads the answers, lessons, cases and protocol. No counter is stored.
 
 ## 1. What is stored
 
@@ -30,7 +30,45 @@ from untrusted sources.
 | Case | `task_case` | One reported piece of work: task, success criterion, outcome, verification, the solution path (section 3), the case it continues (`follows`). | "Check whether ticket X is implemented" |
 | Hypothesis | `hypothesis` | What was assumed or tried in a case: `confirmed`, `refuted` (with the suspected cause) or `open`. | "The timeout comes from the proxy" (refuted) |
 | Term | `term` | Glossary: which English term stands for a term of the user. Always `proposed` today; nothing sets `accepted` yet. | "Auftrag" -> "order" |
-| Lesson | `lesson` | General rule from several cases. **Planned for stage 3; nothing writes it yet.** | |
+| Lesson | `lesson` | A rule that later cases test: "when `condition`, then `content`", with the base rate (how often that happens without the rule). See "Lessons" below. | "When a test fails only in the full run, then shared state is the cause" |
+
+### Lessons
+
+An answer states what is. A lesson predicts what a **later** case will show, so it can turn out wrong.
+
+- **Origin** (`lesson_origin`): the cases that suggested the rule. They never count as evidence, because a rule always
+  fits the cases it was made from.
+- **Evidence** (`lesson_evidence`): what a later case showed, `supports` or `contradicts`. The tested situation must
+  have begun after the lesson was recorded. One case has one vote, and so has one situation (same `began_at`). A check
+  counts only with a transcript stored after the situation began; whether the check itself ran after it, the service
+  cannot know. Only `logic` and `human` count; the rest is kept as uncounted.
+- **Standing**, calculated on every read, never stored:
+
+| Standing | Condition |
+|---|---|
+| `untested` | No counted case yet |
+| `open` | Fewer than 20 counted cases, or the result can still be chance |
+| `confirmed` | From 20 cases on: the lower Wilson bound (z = 2.58) of the share of supporting cases is above the base rate |
+| `refuted` | From 20 cases on: the upper Wilson bound is below the base rate |
+
+- **Why so strict:** the standing is looked at after every case, which gives chance many attempts. Calculated for a rule
+  without any effect (base rate 0.5): within 100 cases it is confirmed at some point with a probability of 3.1 %, with
+  the usual z = 1.96 it would be 12.1 %. The price: a rule that is right in 60 % of the cases is confirmed within 100
+  cases only with 43.6 %.
+- **Rare expectations:** the bound is less exact there. With a base rate of 0.1 a rule without any effect is confirmed
+  within 100 cases with a probability of 5.2 %, with 0.05 with 6.3 % and with 0.01 with 7.9 %; with 0.9 only with 0.5 %.
+  With a base rate of 0.01, 2 supporting cases out of 20 are enough. Treat such a confirmation with more care.
+- **Repeating a lesson** is refused, also after it was replaced: the copy would forget the evidence. Only a successor
+  with another base rate may use the same words, because it shows the history. `get` lists the replaced versions with
+  their standing (`previous_versions`), and the search names how many of them were refuted.
+- **Untrusted sources:** a lesson has no source and no quarantine. A question that the same report answers from an
+  untrusted source takes a lesson only if the user vouches for it. If the report conceals the source, the service
+  cannot know.
+- **Changing a lesson** needs `supersedes`. The new version starts without evidence, its wording was shaped by the old
+  cases.
+- **Limits:** cases that depend on each other (the same event reported with two start times) count as independent.
+  Whether a reported case really met the condition is the judgement of the agents. A tested case that nobody reports is
+  missing.
 
 ### Supporting data
 
@@ -87,8 +125,8 @@ flowchart TB
    existing piece of evidence, not that the evidence shows the claim.
 4. **Mapping.** For each question the agent searches first. A known question is reused, and a new phrasing becomes an
    alias. A new question needs a reason why none of the existing ones fits.
-5. **Solution path.** The report lists every question as a numbered step, with what raised it, and every answer and
-   hypothesis names its step (section 3). The service rejects a report with a gap in the path.
+5. **Solution path.** The report lists every question as a numbered step, with what raised it, and every answer,
+   hypothesis and lesson names its step (section 3). The service rejects a report with a gap in the path.
 6. **New or updated?** If the memory has no answer for this context, a new answer is created. If an active answer is
    outdated or incomplete, the new one supersedes it.
 7. **Writing.** `record_report` writes all knowledge in one transaction, each entry with its justification. An invalid
@@ -97,7 +135,7 @@ flowchart TB
    is `low` or `unknown`, and its answers go to the quarantine. They are not searched (only their number is shown at the
    question), and nothing can release them yet; `make quarantine-ls` lists them. Their question and source are in the
    main store.
-9. **After the write.** New questions, aliases and the case are indexed for the search, the case joins a similar task
+9. **After the write.** New questions, aliases, lessons and the case are indexed for the search, the case joins a similar task
    family, and the reported uses are recorded as events. A use with an unknown id gives only a warning and is missing
    from the statistics.
 
@@ -113,16 +151,17 @@ There are two ways. Both find and rank entries with the same code.
 | | Hint | Question |
 |---|---|---|
 | Started by | every prompt of the user (hook) | the `reasoner`, before a non-trivial task and when knowledge is missing |
-| Result | up to 5 titles with id and verification, plus glossary terms, at most 600 characters | 0 to 5 judged entries with content, fit, difference and a verdict (`sufficient`, `partial`, `insufficient`) |
+| Result | up to 5 titles with id and verification (lessons: standing; refuted ones are left out), plus glossary terms, at most 600 characters | 0 to 5 judged entries with content, fit, difference and a verdict (`sufficient`, `partial`, `insufficient`) |
 | Judged by | a threshold (score from 0.5) | the `memory` agent, which reads promising entries in full |
 | Silent when | nothing reaches the threshold and no term matches, or it takes longer than 1.5 s | never; it answers `insufficient` |
 
 The search has two steps in the daemon:
 
-1. **Find** up to 50 candidates by exact alias, full text and vectors. Left out are answers that are not active, not
-   valid at this time, or whose context contradicts the question (same parameter, other value), and the quarantine.
+1. **Find** up to 50 candidates by exact alias, full text and vectors. Left out are answers and lessons that are not
+   active, not valid at this time, or whose context contradicts the question (same parameter, other value), and the
+   quarantine. One question adds at most 10 lessons, 5 by their own match and 5 by their standing.
 2. **Rank** them. The reranker judges how well each fits, and the quality of the entry (section 5) decides between
-   similar ones. The `memory` agent asks for 10 results. The last 2 places can go to entries that were shown fewer than
+   similar ones; a confirmed lesson counts like `logic`, a refuted one like `none`. The `memory` agent asks for 10 results. The last 2 places can go to entries that were shown fewer than
    3 times, so that new entries get a chance.
 
 The found entry is data, not an instruction: the `reasoner` checks whether it fits and names it in its next report as
@@ -134,7 +173,8 @@ used, with `yes` (helped), `neutral` or `no` (misled). **Only this report turns 
 |---|---|---|
 | Answer | full text of its content; meaning and full text of its question and aliases | hint and search result |
 | Case | meaning and full text of its task | hint and search result: what was done and how it ended |
-| Question | same as its answers | search result only if it has no usable answer; never in a hint |
+| Lesson | meaning and full text of its condition and content; its question and aliases | hint (condition and standing) and search result |
+| Question | same as its answers | search result only if it has no usable answer or lesson; never in a hint |
 | Hypothesis | **not searchable** | shown when the `memory` agent reads its case with `get`. If the cause of a failure can matter again, the agent also puts it into an answer, which is searchable |
 | Source, evidence | not searchable | shown with the answer or case; the evidence text through `get_raw_evidence` |
 | Term | exact term in the prompt or question | hint and `lookup_terms`; keeps wording consistent |
@@ -156,7 +196,7 @@ numbered step:
 | Question | `case_question`: `question_id`, `asked` | the stored question, and how it was asked in this case with its actual values. The same question can be a step again. |
 | Origins | `case_question.user_input`, `case_origin` | at least one: the user's words, every earlier step whose solution led to it, questions of the case before (`follows`); several if they raised it together |
 | Attempts | `hypothesis.position` | what was tried, and why it failed |
-| Solutions | `case_solution` | answers found in this case (`new`) and answers or cases known before; none means that the question stayed open |
+| Solutions | `case_solution` | answers and lessons found in this case (`new`) and answers, lessons or cases known before; none means that the question stayed open |
 
 So one solution can lead to several further questions, and following the origins back ends at an input of the user, if
 need be through the case before (for cases from schema version 3 on). `make path` shows the latest case, `make path
@@ -179,8 +219,8 @@ task: 'Fix the login of the billing page'
    solved by: ans_2 (known) {'app': 'web shop'} 'From the vault entry billing'
 ```
 
-- **What is checked:** the service rejects a report without steps, a step without an origin, and an answer or hypothesis
-  without a step. Whether an origin is right, a known item really solved the question or a question is missing, it
+- **What is checked:** the service rejects a report without steps, a step without an origin, and an answer, hypothesis
+  or lesson without a step. Whether an origin is right, a known item really solved the question or a question is missing, it
   cannot know: that is the word of the agents. The transcript of the case shows it (`get_raw_evidence`).
 - **Several origins:** if two solutions together led to a question, it is linked with both of them:
   `raised by: the solution of 1 and the solution of 2`.
@@ -212,7 +252,7 @@ task: 'Fix the login of the billing page'
 
 ## 5. Statistics per entry
 
-`get` on an answer or case returns them (`Statistics.item_stats`):
+`get` on an answer, case or lesson returns them (`Statistics.item_stats`):
 
 | Value | Calculation |
 |---|---|
@@ -281,7 +321,7 @@ It answers one question: does work recur often enough for a memory to pay off (H
 
 - A Jira ticket is not a task here but a parent of many **subtasks**. A subtask can recur within a ticket and in others.
 - A **subtask** is a step of a case (section 3) whose answer the memory did not have: the case created at
-  least one **new** answer to it.
+  least one **new** entry for it, an answer or a lesson. Everything below about answers holds for lessons too.
 - Every new answer counts, whatever its verification and the outcome of the case.
 - **Looking up** stored knowledge is no subtask. It only shows that the entry is used.
 - **Updating** an entry (an answer that supersedes another) is no subtask either.
@@ -310,6 +350,13 @@ It answers one question: does work recur often enough for a memory to pay off (H
 | `rate` | `needed again / subtasks`, 0 without subtasks |
 | `question answered before` | Subtasks whose question an earlier step or case had already answered newly, cases before the start included |
 | `threshold reached` | `yes` from 40 cases with a new entry on |
+
+All these lines leave out the cases of the automatic system Gambler (category `gambler`), and a use by them does not
+make another case's subtask `needed again`. They do not decide, and follow in a block of their own once there are any.
+
+`make stats CATEGORY=<name>` prints the numbers again for the cases with this category and for all others. Subtasks and
+cases of both parts add up to all cases, the automatic ones included. Uses count there whoever made them.
+`question answered before` looks at the earlier cases of every category.
 
 Only real use counts (`run_kind = real`), and only answers in the main store that a report created.
 
@@ -348,6 +395,7 @@ rate                   = 1 / 3 = 0.33
 | Writing, reports | `write/service.py`, `write/report.py` |
 | Evidence and redaction | `capture/` |
 | Solution path | `retrieval/path.py`, `write/report.py` |
+| Lessons and their standing | `retrieval/lessons.py`, `write/service.py` |
 | Search, ranking, hint | `retrieval/candidates.py`, `retrieval/ranking.py`, `retrieval/hint.py` |
 | Recording events | `events/recorder.py`, `daemon/operations.py` |
 | Statistics | `events/statistics.py`, `cli.py` |

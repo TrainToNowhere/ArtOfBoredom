@@ -1,5 +1,7 @@
 from dataclasses import replace
+from datetime import timedelta
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -11,12 +13,14 @@ from silly_questions.write.report import (
     ReportCase,
     ReportCaseQuestion,
     ReportHypothesis,
+    ReportLesson,
+    ReportLessonEvidence,
     ReportQuestion,
     ReportSource,
     record_report,
 )
 from silly_questions.write.service import WriteIdentity, WriteRejected, WriteService
-from tests.unit.write.test_service import raw, rows, source
+from tests.unit.write.test_service import NOW, raw, rows, source
 
 IDENTITY = WriteIdentity(actor="memory", session_id="s", agent_type="memory", run_kind="evaluation")
 QUESTION = ReportQuestion(
@@ -67,6 +71,26 @@ HYPOTHESIS = ReportHypothesis(
     step=1,
     raw_capture_ids=[],
     justification="why hypothesis",
+)
+LESSON = ReportLesson(
+    step=1,
+    condition="it rains",
+    content="take an umbrella",
+    context_values={},
+    base_rate=0.5,
+    derived_from=[],
+    verification="self",
+    raw_capture_ids=[],
+    supersedes=None,
+    justification="why lesson",
+)
+EVIDENCE = ReportLessonEvidence(
+    lesson="l_unknown",
+    stance="supports",
+    began_at=NOW + timedelta(minutes=1),
+    verification="self",
+    raw_capture_ids=[],
+    justification="why evidence",
 )
 FULL = Report(
     case=CASE, questions=[QUESTION], aliases=[ALIAS], sources=[SOURCE], answers=[ANSWER], hypotheses=[HYPOTHESIS]
@@ -251,7 +275,7 @@ NO_ORIGIN = "name what raised it"
             "case.questions[0]: parent_questions need the case they belong to in follows",
         ),
         ([replace(STEP, asked=" ")], "case: asked must not be blank"),
-        ([replace(STEP, known_items=["ans_9"])], "case: known item 'ans_9' is not an answer or a case"),
+        ([replace(STEP, known_items=["ans_9"])], "case: known item 'ans_9' is not an answer, a case or a lesson"),
     ],
 )
 def test_a_path_with_a_gap_is_rejected(svc: WriteService, steps: list[ReportCaseQuestion], reason: str) -> None:
@@ -313,6 +337,78 @@ def test_known_answers_and_cases_can_solve_a_question(svc: WriteService) -> None
         (known[0], False, "active", "x is 1"),
         (known[1], False, "case", "t"),
     ]
+
+
+def test_the_reported_case_is_an_origin_of_its_lesson(svc: WriteService) -> None:
+    first = record_report(svc, IDENTITY, FULL)
+    lesson = replace(LESSON, derived_from=[first.case])
+    result = record_report(svc, IDENTITY, replace(FULL, answers=[], sources=[], lessons=[lesson]))
+    [lesson_id] = result.lessons
+    origins = svc.conn.execute(
+        "select case_id from lesson_origin where lesson_id = ? order by rowid", (lesson_id,)
+    ).fetchall()
+    assert origins == [(first.case,), (result.case,)]
+    solved = "select position, item_id, new from case_solution where case_id = ?"
+    assert svc.conn.execute(solved, (result.case,)).fetchall() == [(0, lesson_id, 1)]
+    [step] = solution_path(svc.conn, result.case).steps
+    assert [(s.id, s.new, s.status, s.context, s.text) for s in step.solutions] == [
+        (lesson_id, True, "active", {}, "when it rains: take an umbrella")
+    ]
+    protocol = "select occasion, justification from protocol where target_id = ?"
+    assert svc.conn.execute(protocol, (lesson_id,)).fetchall() == [(f"case:{result.case}", "why lesson")]
+
+
+def test_the_reported_case_tests_a_lesson_recorded_before(svc: WriteService) -> None:
+    [lesson_id] = record_report(svc, IDENTITY, replace(FULL, lessons=[LESSON])).lessons
+    later = WriteService(svc.conn, clock=lambda: NOW + timedelta(hours=1), new_id=lambda prefix: f"{prefix}{uuid4()}")
+    capture = raw(later)
+    evidence = replace(EVIDENCE, lesson=lesson_id, verification="logic", raw_capture_ids=[capture])
+    result = record_report(later, IDENTITY, replace(FULL, lesson_evidence=[evidence]))
+    assert svc.conn.execute("select lesson_id, case_id, stance, verification from lesson_evidence").fetchall() == [
+        (lesson_id, result.case, "supports", "logic")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"lessons": [replace(LESSON, step=2)]}, r"lessons\[0\]: step 2 is not in case.questions"),
+        ({"lessons": [replace(LESSON, content=" ")]}, r"lessons\[0\]: content must not be blank"),
+        ({"lessons": [replace(LESSON, raw_capture_ids=["raw_9"])]}, r"lessons\[0\]: unknown raw_capture"),
+        ({"lesson_evidence": [EVIDENCE]}, r"lesson_evidence\[0\]: 'l_unknown' is not an active lesson"),
+        ({"lesson_evidence": [replace(EVIDENCE, raw_capture_ids=["raw_9"])]}, r"lesson_evidence\[0\]: unknown raw"),
+    ],
+)
+def test_a_refused_lesson_or_evidence_discards_the_whole_report(
+    svc: WriteService, change: dict[str, Any], match: str
+) -> None:
+    before = stored(svc)
+    with pytest.raises(WriteRejected, match=match):
+        record_report(svc, IDENTITY, replace(FULL, **change))
+    assert stored(svc) == before
+
+
+def test_a_lesson_from_an_untrusted_source_needs_the_user(svc: WriteService) -> None:
+    untrusted = replace(FULL, sources=[replace(SOURCE, kind="web_page", trust="low")])
+    before = stored(svc)
+    with pytest.raises(
+        WriteRejected, match=r"lessons\[0\]: the question of step 1 was answered from an untrusted source"
+    ):
+        record_report(svc, IDENTITY, replace(untrusted, lessons=[LESSON]))
+    assert stored(svc) == before
+    confirmed = replace(LESSON, verification="human", raw_capture_ids=[raw(svc)])
+    assert len(record_report(svc, IDENTITY, replace(untrusted, lessons=[confirmed])).lessons) == 1
+
+
+def test_an_untrusted_answer_affects_the_lessons_of_its_question_only(svc: WriteService) -> None:
+    [first] = CASE.questions
+    other = replace(QUESTION, ref="new:q2", template="Another question?")
+    steps = [first, replace(first, step=2), replace(first, step=3, question="new:q2")]
+    report = replace(FULL, case=replace(CASE, questions=steps), questions=[QUESTION, other])
+    report = replace(report, sources=[replace(SOURCE, kind="web_page", trust="low")])
+    with pytest.raises(WriteRejected, match="the question of step 2 was answered from an untrusted source"):
+        record_report(svc, IDENTITY, replace(report, lessons=[replace(LESSON, step=2)]))
+    assert len(record_report(svc, IDENTITY, replace(report, lessons=[replace(LESSON, step=3)])).lessons) == 1
 
 
 def test_a_solution_in_quarantine_is_named_but_not_shown(svc: WriteService) -> None:

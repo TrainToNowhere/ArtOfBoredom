@@ -1,0 +1,34 @@
+{
+  "model": "opus",
+  "autoMemoryEnabled": false,
+  "includeGitInstructions": false,
+  "permissions": {
+    "allow": [
+      "mcp__gambler",
+      "Agent",
+      "mcp__silly_questions__*",
+      "WebSearch",
+      "WebFetch(domain:kraken.com)",
+      "WebFetch(domain:*.kraken.com)",
+      "WebFetch(domain:coindesk.com)",
+      "WebFetch(domain:*.coindesk.com)",
+      "WebFetch(domain:cointelegraph.com)",
+      "WebFetch(domain:*.cointelegraph.com)",
+      "WebFetch(domain:federalreserve.gov)",
+      "WebFetch(domain:*.federalreserve.gov)",
+      "WebFetch(domain:wikipedia.org)",
+      "WebFetch(domain:*.wikipedia.org)",
+      "WebFetch(domain:investopedia.com)",
+      "WebFetch(domain:*.investopedia.com)"
+    ],
+    "deny": [
+      "Bash",
+      "Read",
+      "Edit",
+      "Write",
+      "NotebookEdit",
+      "Glob",
+      "Grep"
+    ]
+  }
+}

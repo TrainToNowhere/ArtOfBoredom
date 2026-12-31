@@ -116,16 +116,17 @@ All under `src/silly_questions/`:
   tables, migrations. Knowledge rows (answers, hypotheses, lessons) cannot be deleted or replaced; protocol and events
   are append-only. `schema.sql` creates version 1; each later version is one step in `db.py` that the daemon applies
   in place when it opens an older store (version 2: `task_case.follows`, the case a follow-up continues;
-  version 3: the solution path in `case_question`, `case_origin`,
-  `case_solution` and `hypothesis.position`).
+  version 3: the solution path in `case_question`, `case_origin`, `case_solution` and `hypothesis.position`; version 4:
+  lessons with condition and base rate, their origin cases in `lesson_origin` and the later cases for and against them in
+  `lesson_evidence`).
 - `write` – `WriteService`, the only write path. Every write needs an actor, an occasion and a justification and is
   logged in `protocol`; an answer goes to quarantine exactly when its source has trust `low` or `unknown` (verification
   does not matter); answers are invalidated, never overwritten. Source trust is bound to the source kind: only
   `own_execution`, `test` and `human` sources may have trust `high` or `medium`; every other kind (`web_page`, `file`,
   `mail`, ...) is accepted only with `low` or `unknown`, so external content cannot bypass the quarantine. Free-text
   fields of every write (and the justification) are checked with the redaction patterns; a match rejects the write
-  (`secret in field '<name>' (<kind>)`, never the value) so the memory subagent can rephrase. Not checked: the JSON
-  `context_values` and category names. Single MCP write tools take the occasion `case:<id>` or `session:current`
+  (`secret in field '<name>' (<kind>)`, never the value) so the memory subagent can rephrase. Not checked: category names
+  and the JSON `context_values`, except those of lessons. Single MCP write tools take the occasion `case:<id>` or `session:current`
   (`record_report` sets it per entry); the daemon stamps the real session.
 - `events` – `EventRecorder` (retrieval, hint, feedback and confirmation events) and `Statistics` (per-item counts,
   Wilson lower bound, subtasks of real use and how many of them were needed again; see `MEMORY-GUIDE.md`).
@@ -143,7 +144,8 @@ All under `src/silly_questions/`:
 - `retrieval` – stage 1 candidates (exact alias, FTS5, vector KNN, hard filters), stage 2 ranking (reranker plus
   verification, trust, proven usefulness, recency for volatile questions, category overlap, exploration slots), the
   hint text and the glossary lookup. The order follows relevance; the other signals only decide between entries of
-  similar relevance. Weights and `QUALITY_GAIN` are uncalibrated initial estimates (gains from 0 to 4 gave the same
+  similar relevance. A lesson that later cases confirmed or refuted ranks by that standing instead of its verification,
+  and the hint leaves refuted ones out. Weights and `QUALITY_GAIN` are uncalibrated initial estimates (gains from 0 to 4 gave the same
   hit rate at limit 10).
 
   Hit rate of the matching answer within the limit, measured on 2026-12-28 with the real models on a copy of the real
@@ -187,7 +189,9 @@ Run `make help` for the list. Current targets:
 - `make all` – lint, typecheck, coverage
 - `make daemon-start` / `daemon-stop` / `daemon-status` – background memory daemon (see "Memory daemon")
 - `make eval-calibrate` / `eval-probe` / `eval` – evaluation runs; **spend quota**, need `CONFIRM=1` (see "Evaluation harness")
-- `make stats` – real-use subtasks and how many of them were needed again (see "Checkpoint runbook")
+- `make stats` – real-use subtasks and how many of them were needed again (see "Checkpoint runbook");
+  the cases of the automatic system Gambler (category `gambler`) follow separately and do not decide;
+  `CATEGORY=<name>` adds the same numbers for the cases with this category and for all others
 - `make path CASE=<id>` – solution path of a case (default: the latest): what raised each question, what was
   tried, what solved it and what followed, read-only
 - `make quarantine-ls` – answers in quarantine with question and source, read-only
@@ -256,34 +260,50 @@ file removed); `make daemon-status` checks `daemon.pid`. Autostart is not set up
   `post_write_failed` event (reason = step, payload `op`, `target_id`, `error` class) allows a later repair. `hint`
   returns `null` (and records `hint_silent` with reason `timeout`, and nothing as shown) when computing took longer
   than `hint_timeout_s` or ended after the optional `deadline` argument (epoch seconds, sent by `user_prompt_submit`).
-- **`record_report {case, questions?, aliases?, sources?, answers?, hypotheses?, feedback?}`** (ctx only `actor`,
+- **`record_report {case, questions?, aliases?, sources?, answers?, hypotheses?, lessons?,
+  lesson_evidence?, feedback?}`** (ctx only `actor`,
   `session_id`, `agent_type`, `tool_use_id`): writes a whole report in one transaction through the `WriteService`
   (`write/report.py`), so all its checks and protocol rows apply to every entry.
   - New questions and sources carry a `ref` `new:<name>`; the other entries name them by it, existing ones by id. A
     malformed, duplicate, unknown or unused reference, or one of the wrong kind, is `rejected`. An alias
     alone does not count as using a new question.
   - Every entry except feedback has its own `justification`. The service sets the occasion (`session:current` before
-    the case, `case:<id>` after it) and, for answers and hypotheses, the evidence: the case and their own
-    `raw_capture_ids`, which must be raw captures. The captures of the case do not back its answers.
+    the case, `case:<id>` after it) and, for answers, hypotheses, lessons and lesson evidence, the evidence: the case
+    and their own `raw_capture_ids`, which must be raw captures. The captures of the case do not back its answers.
   - All or nothing: a refused entry discards the report, also in the quarantine; the reason names the place, e.g.
     `answers[1]: secret in field 'content' (...)`.
-  - `case.questions` is the solution path: at least one step, numbered from 1 (`step`), each with its `question`, how it
-    was `asked` in this case and everything that raised it, at least one origin: `user_input` (the user's words),
+  - `case.questions` is the solution path: at least one step, numbered from 1 (`step`), each with its `question`, how
+    it was `asked` in this case and everything that raised it, at least one origin: `user_input` (the user's words),
     `parent_steps` (all earlier steps whose solutions led to it) and `parent_questions` (questions of the case in
     `follows`). `known_items` are existing
-    answers or cases that solved it. Every answer and hypothesis names the `step` it belongs to. Otherwise the report
+    answers, cases or lessons that solved it. Every answer, hypothesis and lesson names the `step` it belongs to. Otherwise the report
     is `rejected`. `get` on a case returns the path as `decomposition`, with the `solutions` of each step (`new` or
     known before; one in quarantine only by id). A question found by `search` or read with `get` says in
     `quarantined_answers` how many answers wait in quarantine, so that it does not look open.
+  - `lessons` are rules: `step`, `condition`, `content` (what is expected then), `context_values`, `base_rate` (between
+    0 and 1, how often that happens without the rule), `derived_from?` (earlier cases; the reported case is always an
+    origin), `verification` (`self` or `human`), `raw_capture_ids`, `supersedes?`. `lesson_evidence` says what the case
+    showed about known lessons: `lesson`, `stance` (`supports` or `contradicts`), `began_at`, `verification` and
+    `raw_capture_ids`. The tested situation must have begun after the lesson was recorded, and a case is evidence for a
+    lesson at most once and never for a lesson it is an origin of. `logic` and `human` need a raw capture that was
+    stored after the situation began (not that the check ran after it), and the same `began_at` has one counted vote
+    per lesson. A lesson that repeats a stored rule of the question (same condition, content and context) is refused
+    unless it supersedes that rule, or a later version of it, with another base rate, so that no copy hides the old
+    evidence. A question answered from an untrusted source in the same report accepts a lesson only with verification
+    `human`. Otherwise the report is `rejected`. How the standing is calculated: `MEMORY-GUIDE.md`, section 1. The MCP
+    adapter sends both sections only when they are not empty, so that a daemon from before version 4 still accepts all
+    other reports.
+  - `get` on a lesson returns its standing and counts, `origin_case_ids`, `evidence_cases` (each with its
+    `raw_capture_ids`) and `previous_versions` (the replaced versions with their standing, latest first); `get` on a
+    question names its `active_answer_ids` and `active_lesson_ids`.
   - `case.follows` is the id of a case of the same run kind that this one continues (a follow-up step of a recorded
     task; otherwise `rejected`); `get` returns it. A follow-up still gets its family by similarity.
-  - After the commit the new questions, aliases and the case are indexed, the case is assigned to a similar task family,
-    a `logic` or `human` answer records a `confirmed` event, and the feedback is recorded (steps `indexing`, `family`,
-    `capture`, `event`). A failure or an
-    unknown feedback item keeps the writes and gives a `warning`, e.g. `post_write_failed: questions[0] indexing,
-    feedback[1] ans_x`.
+  - After the commit the new questions, aliases, lessons and the case are indexed, the case is assigned to a similar
+    task family, a `logic` or `human` answer records a `confirmed` event, and the feedback is recorded (steps
+    `indexing`, `family`, `capture`, `event`). A failure or an unknown feedback item keeps the writes and gives a
+    `warning`, e.g. `post_write_failed: questions[0] indexing, feedback[1] ans_x`.
   - Returns `{"case", "questions": {ref: id}, "sources": {ref: id}, "aliases", "answers": [{"id", "store"}],
-    "hypotheses"}`. A report with 18 entries takes about 0.1 s with the real models on the GPU (0.7 s for the first).
+    "hypotheses", "lessons"}`. A report with 18 entries takes about 0.1 s with the real models on the GPU (0.7 s for the first).
 - **Write authorization** (raises the bar, is not isolation): the socket does not authenticate clients, so `ctx.actor`
   alone proves nothing. A write as any actor except `hook` and `service` (which `WriteService` limits to raw captures
   and family assignment) needs `ctx.tool_use_id` and a `pre` report with that id whose `tool` is
@@ -315,10 +335,11 @@ file removed); `make daemon-status` checks `daemon.pid`. Autostart is not set up
 - **Transcript path**: `capture` accepts only absolute paths ending in `.jsonl`. `register_session` and `capture` store
   such a path in `session.transcript_path` (any other path is ignored by `register_session`, rejected by `capture`).
 - **`search {question, context, limit, categories?, session_id?}`**: at most `limit` (never more than
-  `Settings.stage2_limit`) ranked items, best first, with `id`, `kind`, `question_id`, `title`, `text`,
-  `verification` and `trust`. `title` and `text` are one-line excerpts of at most `SEARCH_EXCERPT_CHARS = 200`
-  characters (`…` marks a cut); the ranking uses the full texts, `get` returns them. Score and ranking signals are
-  only in the `scored` events.
+  `Settings.stage2_limit`) ranked items, best first, with `id`, `kind`, `question_id`, `title`, `text`, `verification`
+  and `trust`, a lesson also with `standing`, `supports`, `contradicts`, `base_rate` and `refuted_versions` (how many
+  of the versions it replaced were refuted). `title` and `text` are one-line excerpts of at most `SEARCH_EXCERPT_CHARS
+  = 200` characters (`…` marks a cut); the ranking uses the full texts, `get` returns them. Score and ranking signals
+  are only in the `scored` events.
 - **`get_raw_evidence {max_chars, capture_ids?, case_id?, offset?, contains?}`**: compact view of raw captures
   (`silly_questions.capture.evidence`), one JSON object per message part: text with role and, for the user, `origin`
   (`human` only for real user input), tool calls and tool results. Line metadata, the duplicate `toolUseResult` and
@@ -654,12 +675,12 @@ Order of the stage-1 checkpoint. The steps that spend quota need the user's expl
 1. **Collect real use.** `make daemon-start`, then work with `bin/sq-reasoner` on real tasks (it starts `claude --agent
    reasoner` with the memory agents and the deny rules).
 2. **Watch the repetition.** `make stats` counts real cases recorded from `COUNTING_FROM` (`cli.py`) on. A subtask is a
-   step of a case that led to a new entry; it was needed again if a later report says that its entry helped. `rate` = subtasks
-   needed again ÷ subtasks; `threshold reached: yes` from 40 cases with a new entry on (every output line:
-   `MEMORY-GUIDE.md`, section 6). It opens `memory.db` read-only and never creates, migrates or writes a file, so it is
-   safe while the daemon runs; without a store, or with a store the daemon has not migrated yet, it exits with code 2.
-   At the threshold, check the reported uses that make the difference against the transcripts. A rate below 20 % then
-   means: stop and rethink the hypothesis.
+   step of a case that led to a new entry (answer or lesson); it was needed again if a later report says that its entry
+   helped. `rate` = subtasks needed again ÷ subtasks; `threshold reached: yes` from 40 cases with a new entry on,
+   without the automatic cases of Gambler (every output line: `MEMORY-GUIDE.md`, section 6). It opens `memory.db`
+   read-only and never creates, migrates or writes a file, so it is safe while the daemon runs; without a store, or with
+   a store the daemon has not migrated yet, it exits with code 2. At the threshold, check the reported uses that make
+   the difference against the transcripts. A rate below 20 % then means: stop and rethink the hypothesis.
 3. **Calibrate** (on approval): `make eval-calibrate CONFIRM=1`. Replace every pair that is not `valid` (see
    "Evaluation harness").
 4. **Probe, then run.** `make eval-probe CONFIRM=1` and show the extrapolated cost to the user. Only on approval:

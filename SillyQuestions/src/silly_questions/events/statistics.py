@@ -1,5 +1,6 @@
 """Statistics derived on demand from events (indexed SQL aggregates, always recomputable)."""
 
+import json
 import math
 import sqlite3
 from collections.abc import Callable, Mapping
@@ -21,6 +22,11 @@ def wilson_lower_bound(successes: int, trials: int, z: float = 1.96) -> float:
     centre = p + z2 / (2 * trials)
     margin = z * math.sqrt((p * (1 - p) + z2 / (4 * trials)) / trials)
     return (centre - margin) / (1 + z2 / trials)
+
+
+def wilson_upper_bound(successes: int, trials: int, z: float = 1.96) -> float:
+    """Upper bound of the Wilson score interval; 1.0 without trials."""
+    return 1.0 - wilson_lower_bound(trials - successes, trials, z)
 
 
 @dataclass(frozen=True)
@@ -51,7 +57,7 @@ class SubtaskStats:
 
     cases: int  # with at least one subtask
     subtasks: int
-    needed_again: int  # an answer found was used by any later report
+    needed_again: int  # an answer or lesson found was used by any later report
     needed_elsewhere: int  # of these: used from another session than the one that found the answer
     answered_before: int  # an earlier step or case had already found an answer to the same question
 
@@ -60,32 +66,41 @@ class SubtaskStats:
         return self.needed_again / self.subtasks if self.subtasks else 0.0
 
 
-# found: answers that supersede nothing, with the case and step they solved (cases from before schema version 3 have no
-# steps: there the question stands for the step); version: such an answer and the
-# answers that later superseded it; found_use: their uses; subtask: one row per case and step.
+# entry: answers and lessons; found: entries that supersede nothing, with the case and step they solved (cases from
+# before schema version 3 have no steps: there the question stands for the step); version: such an entry and the
+# entries that later superseded it; found_use: their uses; subtask: one row per case and step.
 _SUBTASKS = """
-with recursive found(answer_id, question_id, session_id, case_id, recorded_at, position) as (
-    select a.id, a.question_id, p.session_id, c.id, c.recorded_at, coalesce(s.position, 0)
-    from answer a
+with recursive entry(id, question_id, supersedes) as (
+    select id, question_id, supersedes from answer
+    union all select id, question_id, supersedes from lesson
+), found(entry_id, question_id, session_id, case_id, recorded_at, position, before) as (
+    select a.id, a.question_id, p.session_id, c.id, c.recorded_at, coalesce(s.position, 0),
+        rank() over (partition by a.question_id order by c.recorded_at, c.id, coalesce(s.position, 0)) > 1
+    from entry a
     join protocol p on p.target_id = a.id and p.operation = 'create'
     join task_case c on p.occasion = 'case:' || c.id
     left join case_solution s on s.case_id = c.id and s.item_id = a.id and s.new = 1
     where a.supersedes is null and c.run_kind = :run_kind
-), version(found_id, answer_id) as (
-    select answer_id, answer_id from found
-    union select version.found_id, a.id from version join answer a on a.supersedes = version.answer_id
-), found_use(found_id, session_id) as (
-    select version.found_id, e.session_id
-    from version join event e on e.item_id = version.answer_id
-    where e.type = 'used' and e.run_kind = :run_kind
+), version(found_id, entry_id, session_id) as (
+    select entry_id, entry_id, session_id from found
+    union select v.found_id, a.id, v.session_id from version v join entry a on a.supersedes = v.entry_id
+), found_use(found_id, elsewhere) as (
+    select v.found_id, e.session_id is not v.session_id
+    from version v join event e on e.item_id = v.entry_id
+    where e.type = 'used' and e.run_kind = :run_kind and not (:exclude_uses and exists (
+        select 1 from protocol p join item_category i on i.item_id = p.target_id
+        where p.session_id = e.session_id and p.operation = 'create'
+        and p.target_id in (select id from task_case)
+        and i.category_id in (select value from json_each(:categories))))
 ), subtask(case_id, again, elsewhere, before) as (
     select f.case_id,
-        max(exists (select 1 from found_use u where u.found_id = f.answer_id)),
-        max(exists (select 1 from found_use u where u.found_id = f.answer_id and u.session_id is not f.session_id)),
-        max(exists (select 1 from found o where o.question_id = f.question_id
-            and (o.recorded_at, o.case_id, o.position) < (f.recorded_at, f.case_id, f.position)))
+        max(f.entry_id in (select found_id from found_use)),
+        max(f.entry_id in (select found_id from found_use where elsewhere)),
+        max(f.before)
     from found f
-    where f.recorded_at >= :since
+    where f.recorded_at >= :since and (:categories is null or :exclude <> exists (
+        select 1 from item_category i where i.item_id = f.case_id
+        and i.category_id in (select value from json_each(:categories))))
     group by f.case_id, f.position, f.question_id
 )
 select count(distinct case_id), count(*), coalesce(sum(again), 0), coalesce(sum(elsewhere), 0),
@@ -172,10 +187,32 @@ class Statistics:
             mapping_corrections=corrections,
         )
 
-    def subtasks(self, *, since: datetime, run_kind: RunKind = "real") -> SubtaskStats:
+    def _category_ids(self, name: str) -> list[str]:
+        """Categories with this name; not compared in SQL, which ignores the case of ASCII letters only."""
+        rows = self._conn.execute("select id, name from category").fetchall()
+        return [id_ for id_, other in rows if other.casefold() == name.casefold()]
+
+    def subtasks(
+        self,
+        *,
+        since: datetime,
+        run_kind: RunKind = "real",
+        category: str | None = None,
+        exclude: bool = False,
+        exclude_uses: bool = False,
+    ) -> SubtaskStats:
         """Subtasks of the cases of one run kind recorded from ``since`` on, and how many of them were needed again.
 
-        Looking up an entry only shows that it was needed again, and an answer that supersedes another one updates an
-        entry; neither is a subtask."""
-        row = self._conn.execute(_SUBTASKS, {"run_kind": run_kind, "since": format_timestamp(since)}).fetchone()
+        Looking up an entry only shows that it was needed again, and an entry that supersedes another one updates it;
+        neither is a subtask. ``category`` limits the count to cases with that category, with ``exclude`` to all others;
+        with ``exclude_uses``, an entry that only cases of that category used does not count as needed again.
+        ``answered_before`` always looks at the earlier cases of every category."""
+        params = {
+            "run_kind": run_kind,
+            "since": format_timestamp(since),
+            "categories": None if category is None else json.dumps(self._category_ids(category)),
+            "exclude": exclude,
+            "exclude_uses": exclude_uses,
+        }
+        row = self._conn.execute(_SUBTASKS, params).fetchone()
         return SubtaskStats(*row)

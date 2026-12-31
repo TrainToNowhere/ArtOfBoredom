@@ -5,14 +5,22 @@ written through the ``WriteService``, so all its checks and protocol rows apply 
 """
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
 from silly_questions.store.db import transaction
-from silly_questions.store.types import HypothesisOutcome, Language, Outcome, Trust, Verifiability, Verification
+from silly_questions.store.types import (
+    HypothesisOutcome,
+    Language,
+    Outcome,
+    Stance,
+    Trust,
+    Verifiability,
+    Verification,
+)
 from silly_questions.write.service import (
     DecompositionNode,
     RecordResult,
@@ -111,6 +119,34 @@ class ReportHypothesis:
 
 
 @dataclass(frozen=True)
+class ReportLesson:
+    """A rule that this case suggests; it is also derived from the earlier cases in ``derived_from``."""
+
+    step: int
+    condition: str
+    content: str
+    context_values: Mapping[str, Any]
+    base_rate: float
+    verification: Verification
+    raw_capture_ids: Sequence[str]
+    justification: str
+    derived_from: Sequence[str] | None = None
+    supersedes: str | None = None
+
+
+@dataclass(frozen=True)
+class ReportLessonEvidence:
+    """What this case showed about a lesson recorded before."""
+
+    lesson: str
+    stance: Stance
+    began_at: datetime
+    verification: Verification
+    raw_capture_ids: Sequence[str]
+    justification: str
+
+
+@dataclass(frozen=True)
 class Report:
     case: ReportCase
     questions: Sequence[ReportQuestion] = ()
@@ -118,6 +154,8 @@ class Report:
     sources: Sequence[ReportSource] = ()
     answers: Sequence[ReportAnswer] = ()
     hypotheses: Sequence[ReportHypothesis] = ()
+    lessons: Sequence[ReportLesson] = ()
+    lesson_evidence: Sequence[ReportLessonEvidence] = ()
 
 
 @dataclass(frozen=True)
@@ -130,6 +168,7 @@ class ReportResult:
     aliases: Sequence[str]
     answers: Sequence[RecordResult]
     hypotheses: Sequence[str]
+    lessons: Sequence[str]
 
 
 def record_report(service: WriteService, identity: WriteIdentity, report: Report) -> ReportResult:
@@ -191,6 +230,7 @@ def _check_path(report: Report) -> None:
     for name, steps in (
         ("answers", [answer.step for answer in report.answers]),
         ("hypotheses", [hypothesis.step for hypothesis in report.hypotheses]),
+        ("lessons", [lesson.step for lesson in report.lessons]),
     ):
         for i, step in enumerate(steps):
             if not 1 <= step <= len(questions):
@@ -249,13 +289,20 @@ class _ReportWriter:
         self._ids = {**sources, **questions}
         aliases = [self._alias(i, alias) for i, alias in enumerate(report.aliases)]
         case_id = self._case(report.case)
+        for i, evidence in enumerate(report.lesson_evidence):  # first: it may belong to a lesson replaced below
+            self._lesson_evidence(i, evidence, case_id)
+        answers = [self._answer(i, answer, case_id) for i, answer in enumerate(report.answers)]
+        untrusted = {
+            self._questions[a.step - 1] for a, r in zip(report.answers, answers, strict=True) if r.store == "quarantine"
+        }
         return ReportResult(
             case=case_id,
             questions=questions,
             sources=sources,
             aliases=aliases,
-            answers=[self._answer(i, answer, case_id) for i, answer in enumerate(report.answers)],
+            answers=answers,
             hypotheses=[self._hypothesis(i, hyp, case_id) for i, hyp in enumerate(report.hypotheses)],
+            lessons=[self._lesson(i, lesson, case_id, untrusted) for i, lesson in enumerate(report.lessons)],
         )
 
     def _id(self, value: str) -> str:
@@ -360,4 +407,37 @@ class _ReportWriter:
                 suspected_cause=hypothesis.suspected_cause,
                 question_id=self._questions[hypothesis.step - 1],
                 position=hypothesis.step - 1,
+            )
+
+    def _lesson(self, index: int, lesson: ReportLesson, case_id: str, untrusted_questions: Set[str]) -> str:
+        with _at(f"lessons[{index}]"):
+            if self._questions[lesson.step - 1] in untrusted_questions and lesson.verification != "human":
+                raise WriteRejected(
+                    f"the question of step {lesson.step} was answered from an untrusted source: "
+                    "only the user can vouch for its lesson"
+                )
+            self._service.require_raw_captures(lesson.raw_capture_ids)
+            return self._service.record_lesson(
+                self._after_case(case_id, lesson.justification, lesson.raw_capture_ids),
+                question_id=self._questions[lesson.step - 1],
+                condition=lesson.condition,
+                content=lesson.content,
+                context_values=lesson.context_values,
+                base_rate=lesson.base_rate,
+                derived_from=[*(lesson.derived_from or ()), case_id],
+                verification=lesson.verification,
+                supersedes=lesson.supersedes,
+                solves=(case_id, lesson.step - 1),
+            )
+
+    def _lesson_evidence(self, index: int, evidence: ReportLessonEvidence, case_id: str) -> None:
+        with _at(f"lesson_evidence[{index}]"):
+            self._service.require_raw_captures(evidence.raw_capture_ids)
+            self._service.record_lesson_evidence(
+                self._after_case(case_id, evidence.justification, evidence.raw_capture_ids),
+                lesson_id=evidence.lesson,
+                case_id=case_id,
+                stance=evidence.stance,
+                began_at=evidence.began_at,
+                verification=evidence.verification,
             )

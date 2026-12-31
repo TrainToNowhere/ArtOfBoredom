@@ -32,7 +32,7 @@ flowchart TB
         capture["<b>Capture</b><br/>stores the redacted transcript,<br/>finds evidence in it"]
     end
 
-    main[("memory.db<br/>questions, answers, cases,<br/>hypotheses, evidence, events")]
+    main[("memory.db<br/>questions, answers, lessons,<br/>cases, hypotheses, evidence, events")]
     quarantine[("quarantine.db<br/>answers from<br/>untrusted sources")]
 
     user <--> reasoner
@@ -94,6 +94,8 @@ flowchart LR
 erDiagram
     QUESTION ||--o{ ALIAS : "is also asked as"
     QUESTION ||--o{ ANSWER : "is answered by"
+    QUESTION ||--o{ LESSON : "is predicted by"
+    CASE }o--o{ LESSON : "suggested or tested"
     SOURCE ||--o{ ANSWER : "backs"
     CASE }o--o{ QUESTION : "needed"
     CASE ||--o{ HYPOTHESIS : "tested"
@@ -103,10 +105,12 @@ erDiagram
 - **Question:** the index. Aliases hold other phrasings of it.
 - **Answer:** the knowledge, with its source and verification: `logic` (a check covered exactly this), `human` (the user
   confirmed it), `self` (own judgement) or `none`. An answer is never overwritten, only replaced by a newer one.
+- **Lesson:** a rule "when condition, then expectation". Only cases that began after it was written count for or against
+  it; from 20 of them on it can be confirmed or refuted.
 - **Case:** a finished task with its outcome and solution path: every question with all that raised it (the user's
   input, solutions of earlier questions) and what solved it. Similar cases form a task family.
 - **Hypothesis:** what was tried, including refuted attempts with their suspected cause.
-- **Evidence:** the redacted transcript of the session. Answers and hypotheses name theirs in the write protocol.
+- **Evidence:** the redacted transcript of the session. Answers, hypotheses and lessons name theirs in the write protocol.
 - Also stored: glossary terms, a protocol of every write with its justification, and usage events for the ranking.
 
 ## Principles
@@ -124,5 +128,5 @@ erDiagram
 
 - The benefit is not proven yet; the full evaluation has not been run yet.
 - Write authorization raises the bar but is no isolation: a local process could open the database files directly.
-- There is no curator yet (merging questions, reviewing the quarantine) and no lessons from several cases. Both are
-  planned for stages 2 and 3.
+- There is no curator yet (merging questions, reviewing the quarantine); it is planned for stage 2. So nothing looks
+  for lessons across cases on its own: a lesson only comes from a report.
