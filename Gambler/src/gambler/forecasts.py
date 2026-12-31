@@ -29,11 +29,13 @@ MIN_WINDOWS = 30
 MAX_OFFERS = 3
 MAX_EVIDENCE = 10  # per run
 MAX_REASONING = 500  # characters; the briefing shows it again
+MAX_LESSONS = 5
 MAX_SPREAD = Decimal("0.01")
 MAX_OFF_MARKET = Decimal("0.005")
 SAME_DUE = 4  # due times closer than this part of the horizon are the same time
 SAME_MOVE = 2  # targets closer than this part of the move are the same target
 _LESSON_ID = re.compile(r"lesson_\w+")
+_LESSONS = "select lesson_id from forecast_lesson where forecast_id = ?"
 
 Reported = Callable[[str], set[datetime] | None]  # situations already in the memory; None: it does not know the lesson
 
@@ -75,7 +77,7 @@ def _share(closes: Sequence[Decimal], steps: int, move_pct: Decimal) -> float:
     return sum(_reached(before, after, move_pct) for before, after in windows) / len(windows)
 
 
-def check_forecast(move_pct: Decimal, hours: int, probability: float, reasoning: str, lessons: Iterable[str]) -> None:
+def check_forecast(move_pct: Decimal, hours: int, probability: float, reasoning: str, lessons: Sequence[str]) -> None:
     if not 1 <= hours <= MAX_HOURS:
         raise ForecastRejected(f"hours must be 1 to {MAX_HOURS}")
     if not MIN_PROBABILITY <= probability <= MAX_PROBABILITY:  # also refuses NaN
@@ -86,6 +88,8 @@ def check_forecast(move_pct: Decimal, hours: int, probability: float, reasoning:
         raise ForecastRejected("a forecast needs its reasoning")
     if len(reasoning) > MAX_REASONING:
         raise ForecastRejected(f"the reasoning must not be longer than {MAX_REASONING} characters")
+    if len(lessons) > MAX_LESSONS:
+        raise ForecastRejected(f"a forecast can test at most {MAX_LESSONS} lessons")
     for lesson in lessons:
         if not _LESSON_ID.fullmatch(lesson):
             raise ForecastRejected(f"{lesson!r} is not the id of a lesson (lesson_…)")
@@ -108,12 +112,14 @@ def check_new(
     hours: int,
     price: Decimal,
     now: datetime,
+    lessons: Sequence[str],
     *,
     at_most: int,
 ) -> None:
     """Refuse a forecast that says nearly the same as an open one, and more than ``at_most`` of the agent in one run.
 
-    Many equal forecasts would dominate the statistics without teaching more than one.
+    Many equal forecasts would dominate the statistics without teaching more than one. The same forecast is allowed for
+    a lesson that the open one does not name, because lessons cannot be added later.
     """
     made = conn.execute("select count(*) from forecast where run_id = ? and not by_rule", (run_id,)).fetchone()[0]
     if made >= at_most:
@@ -128,7 +134,8 @@ def check_new(
         same_time = abs(parse(row["due_at"]) - due) <= timedelta(hours=max(hours, row["hours"])) / SAME_DUE
         nearest = min(abs(move_pct), abs(other_move)) / 100 / SAME_MOVE
         same_target = (move_pct > 0) == (other_move > 0) and abs(target / other_target - 1) < nearest
-        if same_time and same_target:
+        named = {lesson for (lesson,) in conn.execute(_LESSONS, (row["id"],))}
+        if same_time and same_target and named.issuperset(lessons):
             raise ForecastRejected(
                 f"nearly the same forecast is open already: {row['id']}, at least {float(other_move):+g} % from "
                 f"{float(row['price']):g}, due {row['due_at']}. A position can rest on it"
@@ -254,10 +261,12 @@ def _missing(conn: sqlite3.Connection, reported: Reported, *, known_lessons_only
 
 
 def _add_evidence(conn: sqlite3.Connection, forecast_id: str) -> None:
+    """A watched rule is tested by the script alone: whoever picks the moments picks the good ones."""
     conn.execute(
         "insert into evidence(forecast_id, lesson_id) "
         "select l.forecast_id, l.lesson_id from forecast_lesson l join forecast f on f.id = l.forecast_id "
-        "where l.forecast_id = ? and not exists (select 1 from evidence e join forecast g on g.id = e.forecast_id "
+        "where l.forecast_id = ? and (f.by_rule or l.lesson_id not in (select lesson_id from watch)) "
+        "and not exists (select 1 from evidence e join forecast g on g.id = e.forecast_id "
         "where e.lesson_id = l.lesson_id and g.due_at > f.made_at and g.made_at < f.due_at)",
         (forecast_id,),
     )
