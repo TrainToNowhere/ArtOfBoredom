@@ -7,6 +7,7 @@ met. The script decides when a rule is tested, not the agent, who might choose o
 """
 
 import json
+import random
 import sqlite3
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -39,7 +40,7 @@ MAX_TERMS = 4
 MAX_LOOKBACK = 200  # candles
 MIN_WINDOWS = 20  # fewer independent ones say nothing
 MAX_WATCHED = 40
-FRESH = timedelta(hours=1)  # a condition that was met longer ago is a missed chance
+FRESH = timedelta(hours=1)  # a condition that was met longer ago, or a quarter of the horizon, is a missed chance
 Signal = Literal[
     "change", "versus_btc", "btc_change", "from_high", "from_low", "from_average", "range", "volume", "rsi", "streak",
     "hour", "weekday",
@@ -129,7 +130,9 @@ def examine(pattern: Pattern, series: Mapping[str, Series]) -> Finding | None:
     """What followed whenever the condition was met; None if it never was. ``series`` has BTC and all coins asked for.
 
     Hits in the same hours show the same event, because coins mostly move together. So they are put into windows as long
-    as the horizon, and every window has one vote, however many coins it holds.
+    as the horizon, and every window has one vote, however many coins it holds. Only the first moment of a window votes:
+    how often the condition is met again depends on what the price does next, so all moments together would be biased
+    (after a fall that goes on there are many, after a quick recovery there is one). ``try_watched`` tests the same.
     """
     steps = pattern.hours * 60 // pattern.interval
     hits: list[Hit] = []
@@ -148,7 +151,7 @@ def examine(pattern: Pattern, series: Mapping[str, Series]) -> Finding | None:
         ]
     if not hits or begin is None or end is None:
         return None
-    windows = _windows(sorted(hits), timedelta(hours=pattern.hours))
+    windows = _first_moments(sorted(hits), timedelta(hours=pattern.hours))
     middle = begin + (end - begin) / 2
     votes = [(w[0][0] < middle, _mean([h[1] for h in w]), _mean([h[2] for h in w])) for w in windows]
     halves = [_mean([share - usual for old, share, usual in votes if old is half]) for half in (True, False)]
@@ -216,9 +219,10 @@ def try_watched(
     standing: Callable[[str], str | None],
     now: datetime,
 ) -> None:
-    """Make a forecast for every watched rule whose condition is met now, for the most traded coin that meets it.
+    """Make a forecast for every watched rule whose condition is met now, for one of the coins that meet it.
 
     Only one at a time: overlapping forecasts would not count as further evidence. Refuted rules are not tested again.
+    The coin is drawn, because the base rate of the rule is that of all these coins, and the most traded one is calmer.
     """
     by_volume = sorted(tickers, key=lambda market: tickers[market].volume_usd, reverse=True)
     for row in conn.execute(
@@ -256,10 +260,13 @@ def _test(
     except KrakenError:
         return  # a later run tries again
     move = Decimal(str(pattern.move_pct))
-    for market in _scope(pattern, series):
+    fresh = min(FRESH, timedelta(hours=pattern.hours) / 4)
+    markets = _scope(pattern, series)
+    random.Random(f"{run_id} {row['pattern_id']}").shuffle(markets)  # noqa: S311 - a fair draw, nothing to protect
+    for market in markets:
         prices = series[market]
         last = len(prices.close) - 1
-        if market not in tickers or last < 0 or now - prices.ends[last] >= FRESH:
+        if market not in tickers or last < 0 or now - prices.ends[last] >= fresh:
             continue
         if not _met(pattern, prices, _btc(series), last):
             continue
@@ -360,13 +367,14 @@ def _reaches(move: float, wanted: float) -> bool:
     return move >= wanted if wanted > 0 else move <= wanted
 
 
-def _windows(hits: Sequence[Hit], length: timedelta) -> list[list[Hit]]:
+def _first_moments(hits: Sequence[Hit], length: timedelta) -> list[list[Hit]]:
+    """The hits of all coins at the beginning of each window; those later in the window are left out."""
     windows: list[list[Hit]] = []
     for hit in hits:
-        if windows and hit[0] < windows[-1][0][0] + length:
-            windows[-1].append(hit)
-        else:
+        if not windows or hit[0] >= windows[-1][0][0] + length:
             windows.append([hit])
+        elif hit[0] == windows[-1][0][0]:
+            windows[-1].append(hit)
     return windows
 
 
