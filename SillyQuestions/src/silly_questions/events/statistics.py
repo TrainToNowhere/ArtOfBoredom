@@ -23,6 +23,11 @@ def wilson_lower_bound(successes: int, trials: int, z: float = 1.96) -> float:
     return (centre - margin) / (1 + z2 / trials)
 
 
+def wilson_upper_bound(successes: int, trials: int, z: float = 1.96) -> float:
+    """Upper bound of the Wilson score interval; 1.0 without trials."""
+    return 1.0 - wilson_lower_bound(trials - successes, trials, z)
+
+
 @dataclass(frozen=True)
 class ItemStats:
     retrieved: int
