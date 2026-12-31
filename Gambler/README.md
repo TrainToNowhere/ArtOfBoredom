@@ -34,8 +34,9 @@ agent:             briefing → memory → conclude → what_if → experiment �
 2. **Forecast:** "in 6 hours SOL is at least 1 % above now, probability 40 %." It cannot be changed. A script stores
    price and base rate (how often that happened before) and settles it; the agent has no say in it.
 3. **Position:** only with an open forecast. It ends at the latest when that is due.
-4. **Rule:** a lesson "when X, then Y" in the memory. The script makes a forecast whenever X is met, so the agent cannot
-   pick only the good moments. From 20 independent cases on, the memory says `confirmed`, `refuted` or `open`.
+4. **Rule:** a lesson "when X, then Y" in the memory. The script makes a forecast whenever X is met, and only these count
+   for a watched rule, so the agent cannot pick the good moments. From 20 independent cases on, the memory says
+   `confirmed`, `refuted` or `open`.
 
 **Decisions**
 
@@ -72,7 +73,8 @@ make trade-start MODE=explorative,proven    # the modes take turns; MODEL=sonnet
 `make trade-result` compares the modes, forecasts, kinds of ideas and rules.
 
 The system ends at logout or shutdown; `make trade-start` continues. Whatever became due meanwhile is settled with the
-prices of that time, which reach back 30 days. After 5 failed runs in a row it stops itself.
+prices of that time, which reach back 30 days. After 5 failed runs in a row it stops itself. If a new
+version of the code needs another book, `make trade-start` says so: move `data/gambler.db` away to begin a new one.
 
 ## Security
 
