@@ -1,5 +1,6 @@
 import sqlite3
 from collections.abc import Sequence
+from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from silly_questions.retrieval.lessons import MIN_CASES
 
 from gambler.experiments import conclude, note_research, start_experiment
 from gambler.known import Embed, known
+from gambler.memory import Standing
 from tests.conftest import T0
 from tests.helpers import by_words, forecast
 
@@ -45,29 +47,46 @@ def test_the_state_says_whether_a_question_needs_more_work(book: sqlite3.Connect
     assert "TO CONCLUDE" in line(book, tmp_path)
     conclude(book, 1, "exp_1", "holds", "Once.", T0)
     assert line(book, tmp_path) == (
-        'exp_1 [trend] TOO FEW CASES: "What if?"; 1 of 1 forecasts came true, base rate 25%; holds: "Once."'
+        'exp_1 [trend] TOO FEW CASES: "What if?"; tested with BTC/USD over 4 h; 1 of 1 forecasts came true, '
+        'base rate 25%; holds: "Once."'
     )
     for i in range(1, MIN_CASES):
         settle(book, forecast(book, T0 + timedelta(days=i)), 0)
     assert "ANSWERED: " in line(book, tmp_path) and "1 of 20 forecasts came true" in line(book, tmp_path)
 
 
-def test_a_watched_rule_is_answered_when_the_memory_says_so(book: sqlite3.Connection, tmp_path: Path) -> None:
-    book.execute("insert into pattern values ('pat_1', 1, '{}', 30, 0.7, 0.4, 1, 'x')")
-    book.execute("insert into watch values ('pat_1', 'exp_1', 'lesson_a', 'x', null)")
-    for state, shown in (
-        ("open", "RUNNING, the script tests lesson_a"), ("confirmed", "ANSWERED, lesson_a is confirmed"),
-    ):  # fmt: skip
-        assert shown in line(book, tmp_path, state=state)
+def test_an_experiment_is_answered_when_all_its_rules_are(book: sqlite3.Connection, tmp_path: Path) -> None:
+    for i, lesson in enumerate(("lesson_a", "lesson_b")):
+        book.execute("insert into pattern values (?, 1, '{}', 30, 0.7, 0.4, 1, 'x')", (f"pat_{i}",))
+        book.execute("insert into watch values (?, 'exp_1', ?, 'x', null)", (f"pat_{i}", lesson))
+
+    def state(standing: Standing) -> str:
+        lines = known(book, tmp_path / "vectors.db", by_words, standing, ["What if?"]).splitlines()
+        return lines[-1].split("] ")[1].split(': "')[0]
 
     def silent(lesson_id: str) -> None:
         raise DaemonUnavailable("x")
 
-    assert "RUNNING, the script tests lesson_a" in known(book, tmp_path / "vectors.db", by_words, silent, ["What if?"])
-    book.execute("update watch set ended = 'refuted'")
-    assert "ANSWERED, lesson_a is refuted" in line(book, tmp_path)
+    running = "RUNNING, the script tests its rules: lesson_a is {}, lesson_b is {}"
+    assert state({"lesson_a": "open", "lesson_b": "confirmed"}.get) == running.format("open", "confirmed")
+    assert state(silent) == running.format("unknown", "unknown")
+    book.execute("update watch set ended = 'refuted' where lesson_id = 'lesson_a'")
+    assert state(lambda _: "confirmed") == "ANSWERED, lesson_a is refuted, lesson_b is confirmed"
     book.execute("update watch set ended = 'replaced or unknown'")
-    assert "NEVER TESTED" in line(book, tmp_path)
+    assert state(lambda _: "confirmed") == "NEVER TESTED"
+
+
+def test_the_agent_sees_with_which_coins_and_horizons_it_was_tested(book: sqlite3.Connection, tmp_path: Path) -> None:
+    for i in range(6):
+        forecast(book, T0, market=f"C{i}/USD", versus="BTC/USD" if i == 0 else None, hours=4 + 20 * (i % 2))
+    shown = "; tested with C0/USD versus BTC/USD, C1/USD, C2/USD, C3/USD, C4/USD and 1 more over 4, 24 h; "
+    assert shown in line(book, tmp_path)
+
+
+def test_what_was_learned_is_shown_in_full(book: sqlite3.Connection, tmp_path: Path) -> None:
+    learned = "x" * 490 + " next: y"
+    conclude(book, 1, "exp_1", "unclear", learned, T0)
+    assert learned in line(book, tmp_path)
 
 
 def test_a_text_is_given_to_the_model_only_once(book: sqlite3.Connection, tmp_path: Path) -> None:
@@ -81,11 +100,16 @@ def test_a_text_is_given_to_the_model_only_once(book: sqlite3.Connection, tmp_pa
         ask(book, tmp_path, "What if?", embed=counting)
     assert given == [("What if?",), ["What if? It rises."], ("What if?",), []]
     ask(book, tmp_path, "What if?", embed=lambda texts: ("another model", by_words(texts)[1]))
-    with sqlite3.connect(tmp_path / "vectors.db") as conn:
-        assert conn.execute("select id, model from vector order by model").fetchall() == [
-            ("exp_1", "another model"), ("exp_1", "words"),
-        ]  # fmt: skip
-    conn.close()
+    with closing(sqlite3.connect(tmp_path / "vectors.db")) as conn:
+        assert [row[0] for row in conn.execute("select model from vector order by model")] == ["another model", "words"]
+
+
+def test_another_text_with_the_same_id_gets_its_own_vector(book: sqlite3.Connection, tmp_path: Path) -> None:
+    note_research(book, 1, "Is funding a signal?", "No.", ["https://a.example"], T0)
+    assert ask(book, tmp_path, "Is funding a signal?")[1].startswith("1. research_1, ")
+    book.execute("update research set question = 'Something else entirely'")
+    start_experiment(book, 1, "Is a signal there?", "no", "unusual", None, T0)
+    assert not ask(book, tmp_path, "Is funding a signal?")[1].startswith("1. research_1, ")
 
 
 def test_in_a_new_book_every_question_is_new(book: sqlite3.Connection, tmp_path: Path) -> None:
