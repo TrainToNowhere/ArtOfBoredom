@@ -98,7 +98,10 @@ class DecompositionNode:
 def _iso(moment: datetime) -> str:
     if moment.tzinfo is None:
         raise WriteRejected("timestamps must be timezone-aware")
-    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except OverflowError as exc:  # at the ends of the calendar the offset leads out of it
+        raise WriteRejected("timestamp out of range") from exc
 
 
 def _iso_or_none(moment: datetime | None) -> str | None:
@@ -312,7 +315,8 @@ class WriteService:
         """Record the rule "when ``condition``, then ``content``"; the cases it is ``derived_from`` never test it.
 
         ``base_rate`` is how often ``content`` comes true without the rule. ``verification`` says who vouches for the
-        wording; whether the rule holds is calculated from later cases only."""
+        wording; whether the rule holds is calculated from later cases only. A rule that is already stored is refused,
+        because a second copy would start without the evidence against the first."""
         self._authorize(ctx, "record_lesson")
         context_json = _dump(context_values, "context_values")
         for name, text in (("condition", condition), ("content", content)):
@@ -341,6 +345,7 @@ class WriteService:
                 if old is None:
                     raise WriteRejected(f"supersedes {supersedes!r} is not an active lesson of this question")
                 version = old[0] + 1
+            self._refuse_repeated_lesson(question_id, condition, content, context_json, base_rate, supersedes)
             now = self._now()
             self.conn.execute("insert into memory_item(id, kind, created_at) values (?, 'lesson', ?)", (lesson_id, now))
             self.conn.execute(
@@ -372,6 +377,27 @@ class WriteService:
                 )
                 self._append_protocol(ctx, "invalidate", supersedes, "active", "invalidated")
         return lesson_id
+
+    def _refuse_repeated_lesson(
+        self,
+        question_id: str,
+        condition: str,
+        content: str,
+        context_json: str,
+        base_rate: float,
+        supersedes: str | None,
+    ) -> None:
+        """Only the lesson that is being replaced may have the same text, and only with another base rate."""
+        rule = (normalize_phrasing(condition), normalize_phrasing(content))
+        for lesson_id, old_condition, old_content, old_rate, status in self.conn.execute(
+            "select id, condition, content, base_rate, status from lesson "
+            "where question_id = ? and applies_to_json = ?",
+            (question_id, context_json),
+        ).fetchall():
+            same_text = (normalize_phrasing(old_condition), normalize_phrasing(old_content)) == rule
+            splits_evidence = status == "active" and lesson_id != supersedes
+            if same_text and (old_rate == base_rate or splits_evidence):
+                raise WriteRejected(f"repeats lesson {lesson_id!r} ({status}): its evidence stays with it")
 
     def record_lesson_evidence(
         self,
@@ -412,12 +438,32 @@ class WriteService:
             key = (lesson_id, case_id)
             if self.conn.execute("select 1 from lesson_evidence where lesson_id = ? and case_id = ?", key).fetchone():
                 raise WriteRejected(f"lesson {lesson_id!r} already has evidence of case {case_id!r}")
+            if verification in _RAW_REQUIRED:
+                self._require_new_checked_situation(lesson_id, began_at_s, ctx.evidence)
             self.conn.execute(
                 "insert into lesson_evidence(lesson_id, case_id, stance, began_at, verification, recorded_at) "
                 "values (?,?,?,?,?,?)",
                 (lesson_id, case_id, stance, began_at_s, verification, now),
             )
             self._append_protocol(ctx, "change", lesson_id)
+
+    def _require_new_checked_situation(self, lesson_id: str, began_at: str, evidence: Sequence[str]) -> None:
+        """Counted evidence needs a capture that can show the outcome, and one situation has one vote."""
+        captured = [
+            self.conn.execute(
+                "select 1 from raw_capture where id = ? and captured_at >= ?", (item, began_at)
+            ).fetchone()
+            for item in evidence
+        ]
+        if not any(captured):
+            raise WriteRejected(f"checked evidence needs a raw_capture from after the situation began ({began_at})")
+        if self.conn.execute(
+            "select 1 from lesson_evidence where lesson_id = ? and began_at = ? and verification in ('logic', 'human')",
+            (lesson_id, began_at),
+        ).fetchone():
+            raise WriteRejected(
+                f"lesson {lesson_id!r} already has checked evidence of the situation that began at {began_at}"
+            )
 
     def _require_raw_for(self, verification: Verification, ctx: WriteContext) -> None:
         if verification in _RAW_REQUIRED and not self._any_raw(ctx.evidence):
