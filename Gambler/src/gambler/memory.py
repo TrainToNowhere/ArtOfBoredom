@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -14,6 +14,7 @@ from gambler.book import parse
 from gambler.forecasts import Reported
 
 TIMEOUT_S = 10.0
+Standing = Callable[[str], str | None]
 CATEGORY = "gambler"  # SillyQuestions counts cases with it separately
 _CHECKED = frozenset({"logic", "human"})  # the memory counts nothing else
 
@@ -45,6 +46,19 @@ def reported_in(client: Client) -> Reported:
         }
 
     return reported
+
+
+def standing_in(client: Client) -> Standing:
+    """What the cases say about a lesson: untested, open, confirmed or refuted; None: no such lesson."""
+
+    def standing(lesson_id: str) -> str | None:
+        try:
+            found = client.call("get", {"id": lesson_id}).get("standing")
+        except DaemonError:
+            return None
+        return None if found is None else str(found)
+
+    return standing
 
 
 def unmarked_cases(memory_db: Path, sessions: Sequence[str]) -> list[str]:
