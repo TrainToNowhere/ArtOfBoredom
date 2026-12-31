@@ -27,3 +27,10 @@ A learning memory for Claude Code: while it works on a task, it asks itself ques
 under those questions, together with how they were checked. When a similar task comes up, the same or similar
 questions find that knowledge again. See [SillyQuestions/README.md](SillyQuestions/README.md) and the working
 hypothesis in [SillyQuestions/HYPOTHESIS.md](SillyQuestions/HYPOTHESIS.md).
+
+### 4. Gambler
+
+**Question:** Can an AI teach itself to trade, just by observing, trying and researching?
+
+An agent trades crypto coins with simulated money and live prices. Before each order it makes a forecast that can turn
+out wrong, and it keeps what it learns in the memory of SillyQuestions. See [Gambler/README.md](Gambler/README.md).
