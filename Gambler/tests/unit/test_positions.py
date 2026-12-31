@@ -24,6 +24,7 @@ from gambler.positions import (
     open_position,
     opened,
     opened_usd,
+    paid,
     play,
     refill,
     traded_usd,
@@ -165,6 +166,29 @@ def test_a_trailing_stop_follows_the_best_price_of_earlier_candles() -> None:
     assert (position.exit_reason, position.exit_price) == ("trailing stop", pytest.approx(114 * (1 - SLIP)))
     short = after(running(direction="short", trailing_pct=5), (100, 100, 80, 81), (81, 84, 80, 84))
     assert (short.exit_reason, short.exit_price) == ("trailing stop", pytest.approx(84 * (1 + SLIP)))
+
+
+def test_a_trailing_stop_does_not_know_what_was_before_the_opening() -> None:
+    order = waiting(trailing_pct=5.0)
+    assert after(order, (110, 110, 99, 101)).peak == 101
+    assert after(order, (110, 110, 99, 101), (101, 101, 97, 100)).status == "open"
+    short = waiting(trailing_pct=5.0, direction="short")
+    assert after(short, (90, 101, 90, 99)).peak == 99
+
+
+@pytest.mark.parametrize(
+    ("more", "candles", "fees"),
+    [
+        ({}, [], 8), ({"entry": "limit"}, [(100, 100, 99, 100)], 4),
+        ({"target_pct": 1.0}, [(100, 102, 100, 102)], 8 + 4.04), ({"stop_pct": 1.0}, [(100, 100, 98, 98)], 8 + 7.92),
+    ],
+)  # fmt: skip
+def test_what_a_position_paid_depends_on_how_it_was_opened_and_closed(
+    more: dict[str, Any], candles: list[tuple[float, float, float, float]], fees: float
+) -> None:
+    costs = {"maker": 0.004, "taker": 0.008, **more}
+    position = after(waiting(**costs) if "entry" in more else running(**costs), *candles)
+    assert paid(position, T0 + timedelta(hours=1)) == pytest.approx(fees, rel=0.02)
 
 
 @pytest.mark.parametrize(("direction", "leverage", "dies_at"), [("long", 5, 88), ("short", 5, 112), ("short", 1, 160)])
