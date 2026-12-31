@@ -11,9 +11,8 @@ An item found several ways keeps its highest score (and that origin; on equal sc
 the order alias, full-text, vector). Each source is asked for ``limit * 3`` rows (at most 4096, the sqlite-vec
 limit) because expansion of questions to answers, filtering and deduplication drop rows; fewer than ``limit``
 candidates may therefore be returned even if more exist. Answers inherit the categories of their question (their
-own plus the question's, sorted). Answers not yet valid (``valid_from > now``) or no longer valid
-(``valid_to < now``) are dropped. Lessons have no full-text
-table and are found by vector search only. The quarantine schema ``q`` is never queried.
+own plus the question's, sorted), lessons have only those. Answers not yet valid (``valid_from > now``) or no longer
+valid (``valid_to < now``) and replaced lessons are dropped. The quarantine schema ``q`` is never queried.
 """
 
 import json
@@ -24,6 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+from silly_questions.retrieval.lessons import LessonRecord, lesson_record
 from silly_questions.retrieval.models import Embedder
 from silly_questions.store.db import VecTable, vec_knn
 from silly_questions.store.text import normalize_phrasing
@@ -41,6 +41,7 @@ _FTS_SOURCES = (
     ("fts_alias", "_alias_hit"),
     ("fts_answer", "_answer_hit"),
     ("fts_case", "_case_hit"),
+    ("fts_lesson", "_lesson_hit"),
 )
 _VEC_SOURCES: tuple[tuple[VecTable, str], ...] = (
     ("vec_question", "_question_hit"),
@@ -56,6 +57,12 @@ _ANSWER_SELECT = (
 )
 _ANSWERS_OF_QUESTION = _ANSWER_SELECT + "and a.question_id = ? order by a.recorded_at, a.id"
 _ANSWER_BY_ID = _ANSWER_SELECT + "and a.id = ?"
+_LESSON_SELECT = (
+    "select id, question_id, condition, applies_to_json, verification, recorded_at, content "
+    "from lesson where status = 'active' "
+)
+_LESSONS_OF_QUESTION = _LESSON_SELECT + "and question_id = ? order by recorded_at, id"
+_LESSON_BY_ID = _LESSON_SELECT + "and id = ?"
 _QUESTION_CATEGORIES = (
     "select c.name from question_category qc join category c on c.id = qc.category_id "
     "where qc.question_id = ? order by c.name"
@@ -79,6 +86,7 @@ class Candidate:
     categories: tuple[str, ...]
     volatile: bool
     created_at: datetime
+    record: LessonRecord | None = None  # of a lesson
 
 
 @dataclass(frozen=True)
@@ -212,19 +220,22 @@ class _Search:
 
     def candidates(self) -> list[Candidate]:
         found: list[Candidate] = []
-        answers: dict[str, Candidate] = {}
+        solutions: dict[str, Candidate] = {}  # answers and lessons
         for question_id, hit in self.question_hits.items():
             usable = self._answers(_ANSWERS_OF_QUESTION, question_id, hit)
+            usable += self._lessons(_LESSONS_OF_QUESTION, question_id, hit)
             if not usable:
                 found.append(self._question_candidate(question_id, hit))
             for candidate in usable:
-                _merge_answer(answers, candidate)
+                _merge_solution(solutions, candidate)
         for answer_id, hit in self.answer_hits.items():
             for candidate in self._answers(_ANSWER_BY_ID, answer_id, hit):
-                _merge_answer(answers, candidate)
-        found.extend(answers.values())
+                _merge_solution(solutions, candidate)
+        for lesson_id, hit in self.lesson_hits.items():
+            for candidate in self._lessons(_LESSON_BY_ID, lesson_id, hit):
+                _merge_solution(solutions, candidate)
+        found.extend(solutions.values())
         found.extend(c for c in (self._case_candidate(i, h) for i, h in self.case_hits.items()) if c is not None)
-        found.extend(c for c in (self._lesson_candidate(i, h) for i, h in self.lesson_hits.items()) if c is not None)
         return found
 
     def _answers(self, sql: str, param: str, hit: _Hit) -> list[Candidate]:
@@ -300,36 +311,42 @@ class _Search:
             created_at=datetime.fromisoformat(row[4]),
         )
 
-    def _lesson_candidate(self, lesson_id: str, hit: _Hit) -> Candidate | None:
-        row = self._conn.execute(
-            "select kind, content, verification, recorded_at from lesson where id = ?", (lesson_id,)
-        ).fetchone()
-        if row is None:
+    def _lessons(self, sql: str, param: str, hit: _Hit) -> list[Candidate]:
+        """Active, context-compatible lessons of ``sql`` as candidates."""
+        rows = self._conn.execute(sql, (param,)).fetchall()
+        candidates = (self._lesson_candidate(row, hit) for row in rows if _context_matches(row[3], self._context))
+        return [c for c in candidates if c is not None]
+
+    def _lesson_candidate(self, row: tuple[Any, ...], hit: _Hit) -> Candidate | None:
+        question = self._resolve_question(row[1])
+        if question is None:
             return None
+        record = lesson_record(self._conn, row[0])
         return Candidate(
             kind="lesson",
-            item_id=lesson_id,
-            question_id=None,
-            title=row[0],
-            text=row[1],
+            item_id=row[0],
+            question_id=question.id,
+            title=row[2],
+            text=f"{row[6]}; standing: {record.summary}, base rate {record.base_rate:g}",
             origin=hit.origin,
             base_score=hit.score,
-            verification=row[2],
+            verification=row[4],
             trust=None,
-            categories=self._categories(_ITEM_CATEGORIES, lesson_id),
-            volatile=False,
-            created_at=datetime.fromisoformat(row[3]),
+            categories=self._categories(_QUESTION_CATEGORIES, question.id),
+            volatile=question.volatile,
+            created_at=datetime.fromisoformat(row[5]),
+            record=record,
         )
 
     def _categories(self, sql: str, item_id: str) -> tuple[str, ...]:
         return tuple(name for (name,) in self._conn.execute(sql, (item_id,)).fetchall())
 
 
-def _merge_answer(answers: dict[str, Candidate], candidate: Candidate) -> None:
-    assert candidate.item_id is not None  # noqa: S101 - answer candidates always carry an id
-    current = answers.get(candidate.item_id)
+def _merge_solution(solutions: dict[str, Candidate], candidate: Candidate) -> None:
+    assert candidate.item_id is not None  # noqa: S101 - answers and lessons always carry an id
+    current = solutions.get(candidate.item_id)
     if current is None or candidate.base_score > current.base_score:
-        answers[candidate.item_id] = candidate
+        solutions[candidate.item_id] = candidate
 
 
 def _sort_key(candidate: Candidate) -> tuple[bool, float, str, str, str]:
