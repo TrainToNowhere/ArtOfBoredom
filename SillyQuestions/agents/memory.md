@@ -52,9 +52,9 @@ question.
 
 1. Stages 1 and 2 (candidates, reranking) run in the service: call `lookup_terms` on the question, then `search`
    with the question in English (using the glossary terms), its known context values and `limit` 10.
-2. Stage 3 is your judgement. `search` returns excerpts: `get` only the promising candidates in full and judge each
-   one: does it answer this question in this context (project, tool, version, parameters)? How does it differ from the
-   reasoner's case? How well is it verified (`logic` and `human` are confirmed, `self` and `none` are not, refuted
+2. Stage 3 is your judgement. `search` returns excerpts: `get` only the promising candidates in full and
+   judge each one: does it answer this question in this context (project, tool, version, parameters)? How does it
+   differ from the reasoner's case? How well is it verified (`logic` and `human` are confirmed, `self` and `none` are not, refuted
    means wrong; for a lesson the standing counts, not the verification)? Prefer verified, current entries. Report
    contradictions instead of choosing silently.
 3. Reply in this form and nothing else:
