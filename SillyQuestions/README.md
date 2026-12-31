@@ -116,8 +116,9 @@ All under `src/silly_questions/`:
   tables, migrations. Knowledge rows (answers, hypotheses, lessons) cannot be deleted or replaced; protocol and events
   are append-only. `schema.sql` creates version 1; each later version is one step in `db.py` that the daemon applies
   in place when it opens an older store (version 2: `task_case.follows`, the case a follow-up continues;
-  version 3: the solution path in `case_question`, `case_origin`,
-  `case_solution` and `hypothesis.position`).
+  version 3: the solution path in `case_question`, `case_origin`, `case_solution` and `hypothesis.position`; version 4:
+  lessons with condition and base rate, their origin cases in `lesson_origin` and the later cases for and against them in
+  `lesson_evidence`).
 - `write` – `WriteService`, the only write path. Every write needs an actor, an occasion and a justification and is
   logged in `protocol`; an answer goes to quarantine exactly when its source has trust `low` or `unknown` (verification
   does not matter); answers are invalidated, never overwritten. Source trust is bound to the source kind: only
@@ -187,7 +188,8 @@ Run `make help` for the list. Current targets:
 - `make all` – lint, typecheck, coverage
 - `make daemon-start` / `daemon-stop` / `daemon-status` – background memory daemon (see "Memory daemon")
 - `make eval-calibrate` / `eval-probe` / `eval` – evaluation runs; **spend quota**, need `CONFIRM=1` (see "Evaluation harness")
-- `make stats` – real-use subtasks and how many of them were needed again (see "Checkpoint runbook")
+- `make stats` – real-use subtasks and how many of them were needed again (see "Checkpoint runbook");
+  `CATEGORY=<name>` adds the same numbers for the cases with this category and for all others
 - `make path CASE=<id>` – solution path of a case (default: the latest): what raised each question, what was
   tried, what solved it and what followed, read-only
 - `make quarantine-ls` – answers in quarantine with question and source, read-only
@@ -256,7 +258,8 @@ file removed); `make daemon-status` checks `daemon.pid`. Autostart is not set up
   `post_write_failed` event (reason = step, payload `op`, `target_id`, `error` class) allows a later repair. `hint`
   returns `null` (and records `hint_silent` with reason `timeout`, and nothing as shown) when computing took longer
   than `hint_timeout_s` or ended after the optional `deadline` argument (epoch seconds, sent by `user_prompt_submit`).
-- **`record_report {case, questions?, aliases?, sources?, answers?, hypotheses?, feedback?}`** (ctx only `actor`,
+- **`record_report {case, questions?, aliases?, sources?, answers?, hypotheses?, lessons?,
+  lesson_evidence?, feedback?}`** (ctx only `actor`,
   `session_id`, `agent_type`, `tool_use_id`): writes a whole report in one transaction through the `WriteService`
   (`write/report.py`), so all its checks and protocol rows apply to every entry.
   - New questions and sources carry a `ref` `new:<name>`; the other entries name them by it, existing ones by id. A
@@ -271,10 +274,18 @@ file removed); `make daemon-status` checks `daemon.pid`. Autostart is not set up
     was `asked` in this case and everything that raised it, at least one origin: `user_input` (the user's words),
     `parent_steps` (all earlier steps whose solutions led to it) and `parent_questions` (questions of the case in
     `follows`). `known_items` are existing
-    answers or cases that solved it. Every answer and hypothesis names the `step` it belongs to. Otherwise the report
+    answers, cases or lessons that solved it. Every answer, hypothesis and lesson names the `step` it belongs to. Otherwise the report
     is `rejected`. `get` on a case returns the path as `decomposition`, with the `solutions` of each step (`new` or
     known before; one in quarantine only by id). A question found by `search` or read with `get` says in
     `quarantined_answers` how many answers wait in quarantine, so that it does not look open.
+  - `lessons` are rules: `question`, `step`, `condition`, `content` (what is expected then), `base_rate` (between 0 and 1,
+    how often that happens without the rule), `context?`, `derived_from?` (earlier cases; the reported case is always an
+    origin), `verification` (`self` or `human`), `supersedes?`. `lesson_evidence` says what the case showed about known
+    lessons: `lesson`, `stance` (`supports` or `contradicts`), `began_at` and `verification`. The tested situation must
+    have begun after the lesson was recorded, and a case is evidence for a lesson at most once and never for a lesson it
+    is an origin of; otherwise the report is `rejected`. How the standing is calculated: `MEMORY-GUIDE.md`, section 1.
+    The MCP adapter sends both sections only when they are not empty, so that a daemon from before version 4 still
+    accepts all other reports.
   - `case.follows` is the id of a case of the same run kind that this one continues (a follow-up step of a recorded
     task; otherwise `rejected`); `get` returns it. A follow-up still gets its family by similarity.
   - After the commit the new questions, aliases and the case are indexed, the case is assigned to a similar task family,
@@ -654,7 +665,7 @@ Order of the stage-1 checkpoint. The steps that spend quota need the user's expl
 1. **Collect real use.** `make daemon-start`, then work with `bin/sq-reasoner` on real tasks (it starts `claude --agent
    reasoner` with the memory agents and the deny rules).
 2. **Watch the repetition.** `make stats` counts real cases recorded from `COUNTING_FROM` (`cli.py`) on. A subtask is a
-   step of a case that led to a new entry; it was needed again if a later report says that its entry helped. `rate` = subtasks
+   step of a case that led to a new entry (answer or lesson); it was needed again if a later report says that its entry helped. `rate` = subtasks
    needed again ÷ subtasks; `threshold reached: yes` from 40 cases with a new entry on (every output line:
    `MEMORY-GUIDE.md`, section 6). It opens `memory.db` read-only and never creates, migrates or writes a file, so it is
    safe while the daemon runs; without a store, or with a store the daemon has not migrated yet, it exits with code 2.
