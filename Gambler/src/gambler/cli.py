@@ -13,13 +13,13 @@ from silly_questions.daemon.client import DaemonClient, DaemonUnavailable
 from gambler.book import open_book, parse
 from gambler.forecasts import unreported
 from gambler.kraken import Kraken, KrakenError
-from gambler.memory import TIMEOUT_S, Client, available, reported_in, unmarked_cases
-from gambler.result import report
+from gambler.memory import TIMEOUT_S, Client, available, reported_in, standing_in, unmarked_cases
+from gambler.modes import DEFAULT, MODES, parse_modes, whose_turn
+from gambler.result import lessons_tested, report
 from gambler.run import MAX_FAILURES, RunResult, failures_in_a_row, run_once
 from gambler.server import utc_now
 from gambler.settings import Settings, load_settings
 from gambler.timer import Timer, TimerError
-from gambler.trading import set_up_portfolios
 
 PASSED_ON = ("PATH", "GAMBLER_DATA_DIR", "SQ_DATA_DIR", "CLAUDE_CONFIG_DIR")  # to the runs of the timer
 LAST_RUNS = 6
@@ -51,30 +51,42 @@ def run_command(argv: Sequence[str], world: World) -> int:
     start = commands.add_parser("start", help="start the system: a run every 30 minutes")
     commands.add_parser("stop", help="stop it; an active run finishes")
     commands.add_parser("status", help="is it running, and what did the last runs do")
-    commands.add_parser("result", help="portfolio and forecasts against buy and hold, chance and the base rate")
+    commands.add_parser("result", help="every mode against buy and hold and chance, and what was learned")
     run = commands.add_parser("run", help="one run now")
     run.add_argument("--timed", action="store_true", help="stop the timer after too many failures in a row")
     for command in (start, run):
         command.add_argument("--model", help="model of the agent (default: opus)")
+        command.add_argument(
+            "--mode",
+            type=_modes,
+            default=DEFAULT,
+            help=f"{', '.join(MODES)}; several, separated by commas, take turns (default: {DEFAULT})",
+        )
     args = parser.parse_args(argv)
     try:
         if args.command == "start":
-            return _start(world, args.model)
+            return _start(world, args.model, args.mode)
         if args.command == "stop":
             return _stop(world)
         if args.command == "status":
             return _status(world)
         if args.command == "result":
-            with closing(open_book(world.settings.book)) as conn:
-                print(report(conn))
-            return 0
-        return _run(world, args.model, args.timed)
+            return _result(world)
+        return _run(world, args.model, args.mode, args.timed)
     except (KrakenError, TimerError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
 
-def _start(world: World, model: str | None) -> int:
+def _modes(text: str) -> str:
+    try:
+        parse_modes(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+    return text
+
+
+def _start(world: World, model: str | None, modes: str) -> int:
     if world.timer.active():
         print(f"already running; next run: {world.timer.next_run()}")
         return 0
@@ -84,11 +96,11 @@ def _start(world: World, model: str | None) -> int:
     if not available(world.memory):
         print(f"error: {NO_MEMORY}", file=sys.stderr)
         return 1
-    if set_up_portfolios(world.kraken()):
-        print("portfolios created: the agent's, and buy and hold with half BTC and half ETH")
-    command = [sys.executable, "-I", "-m", "gambler.cli", "run", "--timed", *(["--model", model] if model else [])]
+    world.kraken()  # fails now, not in every run, if the binary is missing
+    command = [sys.executable, "-I", "-m", "gambler.cli", "run", "--timed", "--mode", modes]
+    command += ["--model", model] if model else []
     world.timer.start(command, {key: world.env[key] for key in PASSED_ON if key in world.env})
-    print(f"started; next run: {world.timer.next_run()}")
+    print(f"started with mode {modes}; next run: {world.timer.next_run()}")
     return 0
 
 
@@ -101,12 +113,27 @@ def _stop(world: World) -> int:
     return 0
 
 
-def _run(world: World, model: str | None, timed: bool) -> int:
-    kraken = world.kraken()
-    if not timed:
-        set_up_portfolios(kraken)
+def _result(world: World) -> int:
+    with closing(open_book(world.settings.book)) as conn:
+        standing = standing_in(world.memory)
+        try:
+            standings = {lesson: standing(lesson) for lesson in lessons_tested(conn)}
+        except DaemonUnavailable:
+            standings = {}
+        print(report(conn, standings))
+    return 0
+
+
+def _run(world: World, model: str | None, modes: str, timed: bool) -> int:
     result = run_once(
-        world.settings, kraken, world.memory, clock=world.clock, env=world.env, claude=world.claude, model=model
+        world.settings,
+        world.kraken(),
+        world.memory,
+        clock=world.clock,
+        env=world.env,
+        mode=whose_turn(parse_modes(modes), world.clock()),
+        claude=world.claude,
+        model=model,
     )
     print(_outcome(result))
     if timed and result.status == "failed":
@@ -131,12 +158,18 @@ def _status(world: World) -> int:
         for row in conn.execute("select * from run order by id desc limit ?", (LAST_RUNS,)):
             took = f"{(parse(row['finished_at']) - parse(row['started_at'])).seconds} s" if row["finished_at"] else "…"
             tokens = f", {row['tokens']:,} tokens" if row["tokens"] else ""
-            print(f"  {row['id']}  {row['started_at']}  {row['status']}, {took}{tokens}: {_short(row['reason'])}")
+            print(
+                f"  {row['id']}  {row['started_at']}  {row['mode']}  {row['status']}, {took}{tokens}: "
+                f"{_short(row['reason'])}"
+            )
         counts = conn.execute(
             "select (select count(*) from forecast), (select count(*) from settlement), "
-            "(select count(*) from trade where status = 'filled')"
+            "(select count(*) from position), (select count(*) from experiment)"
         ).fetchone()
-        print(f"\nforecasts: {counts[0]}, of these settled: {counts[1]}; trades: {counts[2]}")
+        print(
+            f"\nexperiments: {counts[3]}; forecasts: {counts[0]}, of these settled: {counts[1]}; "
+            f"positions and orders: {counts[2]}"
+        )
         sessions = [row[0] for row in conn.execute("select session_id from run where session_id is not null")]
         try:
             missing = unreported(conn, reported_in(world.memory))
