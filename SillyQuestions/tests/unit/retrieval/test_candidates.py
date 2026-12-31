@@ -481,4 +481,6 @@ def test_fts_answer_hit_with_unresolvable_question_is_dropped(store) -> None:
         "insert into answer(id, question_id, content, verification, recorded_at) values ('a9','d','asdfgh','self',?)",
         (STAMP,),
     )
+    lesson(store, "d")
     assert search(store, "asdfgh") == []
+    assert not [c for c in search(store, "umbrella") if c.kind == "lesson"]
