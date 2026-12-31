@@ -342,6 +342,20 @@ def test_many_lessons_of_a_question_leave_room_for_other_candidates(store) -> No
     assert other in [c.item_id for c in found]
 
 
+def test_lessons_without_a_match_of_their_own_are_chosen_by_standing(store) -> None:
+    q = store.question("What to wear outside?")
+    store.alias("clothes for the walk", q)
+    for i in range(20):
+        seed_case(store.conn, f"c{i}", family_id="f", task="zzz")
+    for i in range(12):
+        lesson_id = lesson(store, q, f"l{i:02}")
+        for n in range(20):
+            seed_evidence(store.conn, lesson_id, f"c{n}", stance="supports" if i >= 5 else "contradicts")
+    store.conn.execute("delete from vec_lesson")
+    found = [c.item_id for c in search(store, "clothes for the walk", limit=50) if c.kind == "lesson"]
+    assert set(found) == {f"l{i:02}" for i in range(5, 12)} | {"l00", "l01", "l02"}
+
+
 def test_replaced_lessons_and_lessons_of_another_context_are_left_out(store) -> None:
     q = store.question("What to wear outside?")
     lesson(store, q)
