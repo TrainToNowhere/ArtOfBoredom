@@ -530,7 +530,8 @@ def build_server(desk: Desk) -> MCPServer:
         sort: Annotated[Literal["volume", "gain", "loss"], Field(description="Order of the list.")],
         limit: Annotated[int, Field(ge=1, le=100, description="How many markets.")],
     ) -> str:
-        """All coins you can trade, with the prices of the start of this run, and whether they are calm or wild."""
+        """All coins you can trade, with the prices of the start of this run: the change since midnight UTC (not of 24
+        hours, so it is small shortly after midnight), the volume of 24 hours, and whether they are calm or wild."""
         return await run(lambda conn: desk.markets(conn, sort, limit))
 
     @server.tool()
