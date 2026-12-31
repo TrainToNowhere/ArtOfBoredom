@@ -7,7 +7,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -1802,6 +1802,79 @@ def test_failed_steps_after_a_report_name_their_entries_and_keep_the_writes(
     assert [json.loads(row[0])["op"] for row in rows] == ["create_question", "record_usage_feedback"]
 
 
+LESSON = {
+    "step": 1,
+    "condition": "the api changes",
+    "content": "old logins fail",
+    "context_values": {"api": "billing"},
+    "base_rate": 0.4,
+    "verification": "self",
+    "raw_capture_ids": [],
+    "justification": "seen in this case",
+}
+
+
+def test_a_lesson_is_tested_by_a_later_report_and_read_with_its_evidence(
+    make_ops: Callable[..., MemoryOperations],
+) -> None:
+    ops, start = make_ops([0.0]), datetime(2026, 1, 1, tzinfo=UTC)
+    first = ops_write(ops, "record_report", report_args(lessons=[LESSON]), REPORT_CTX)
+    assert "warning" not in first
+    [lesson_id] = first["lessons"]
+    assert ops._conn.execute("select key from vec_lesson").fetchall() == [(lesson_id,)]
+    ops._write._clock = lambda: start + timedelta(hours=2)
+    evidence = {
+        "lesson": lesson_id,
+        "stance": "contradicts",
+        "began_at": "2026-01-01T01:00:00Z",
+        "verification": "self",
+        "raw_capture_ids": [],
+        "justification": "tested in this case",
+    }
+    used = {"item_id": lesson_id, "helped": "yes", "verification": "self"}
+    second = ops_write(ops, "record_report", report_args(lesson_evidence=[evidence], feedback=[used]), REPORT_CTX)
+    assert "warning" not in second
+    lesson = ops.handle("get", {"id": lesson_id}, None)
+    assert lesson.pop("stats")["used"] == 1
+    assert lesson == {
+        "id": lesson_id,
+        "kind": "lesson",
+        "question_id": first["questions"]["new:q1"],
+        "condition": "the api changes",
+        "content": "old logins fail",
+        "context": {"api": "billing"},
+        "verification": "self",
+        "standing": "untested",
+        "supports": 0,
+        "contradicts": 0,
+        "uncounted": 1,
+        "base_rate": 0.4,
+        "status": "active",
+        "version": 1,
+        "supersedes": None,
+        "recorded_at": "2026-01-01T00:00:00Z",
+        "invalidated_at": None,
+        "origin_case_ids": [first["case"]],
+        "evidence_cases": [
+            {
+                "case_id": second["case"],
+                "stance": "contradicts",
+                "began_at": "2026-01-01T01:00:00Z",
+                "verification": "self",
+            }
+        ],
+        "evidence": [first["case"]],
+    }
+
+
+def test_a_lesson_stays_stored_when_it_cannot_be_indexed(make_daemon: Callable[..., DaemonHandle]) -> None:
+    c = client(make_daemon(embedder=ExplodingEmbedder(dim=8)))
+    lesson = {**LESSON, "condition": "things explode"}
+    result = c.call("record_report", report_args(lessons=[lesson]), REPORT_CTX)
+    assert result["warning"] == "post_write_failed: lessons[0] indexing"
+    assert c.call("get", {"id": result["lessons"][0]})["condition"] == "things explode"
+
+
 def test_a_report_with_an_untrusted_source_puts_the_answer_into_quarantine(daemon: DaemonHandle) -> None:
     source = {"ref": "new:s1", "kind": "web_page", "location": "l", "trust": "low", "justification": "read"}
     result = client(daemon).call("record_report", report_args(sources=[source]), REPORT_CTX)
@@ -1815,6 +1888,8 @@ def test_a_report_with_an_untrusted_source_puts_the_answer_into_quarantine(daemo
         ({"answers": {}}, "answers: expected a list"),
         ({"answers": ["x"]}, "answers[0]: expected an object"),
         ({"answers": [{}]}, "answers[0]: missing argument: step"),
+        ({"lessons": [{}]}, "lessons[0]: missing argument: step"),
+        ({"lesson_evidence": [{}]}, "lesson_evidence[0]: missing argument: lesson"),
         ({"case": None}, "case: expected an object"),
         ({"case": case_args(criterion_set_at="yesterday")}, "case: invalid argument: criterion_set_at"),
         ({"case": case_args(raw_capture_ids="raw")}, "case: invalid argument: raw_capture_ids"),
@@ -1855,10 +1930,11 @@ def test_a_report_needs_the_hook_report_of_the_memory_agent_for_this_tool(tmp_pa
 
 
 def test_the_evaluation_funnel_sees_a_bundled_report(tmp_path: Path, daemon: DaemonHandle) -> None:
-    result = client(daemon).call("record_report", report_args(), {**REPORT_CTX, "session_id": "s-o"})
+    result = client(daemon).call("record_report", report_args(lessons=[LESSON]), {**REPORT_CTX, "session_id": "s-o"})
     conn = funnel_module.open_readonly(tmp_path)
     try:
         written = funnel_module._written(conn, ["s-o"])
     finally:
         conn.close()
+    assert funnel_module._stored(written, ["old logins"])
     assert funnel_module._stored(written, ["OAUTH bearer"]) and result["hypotheses"][0] in written
