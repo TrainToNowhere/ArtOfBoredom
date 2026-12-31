@@ -16,6 +16,7 @@ create table price (
     bid real not null,
     last real not null,
     volume_usd real not null,
+    change_pct real not null,
     primary key (run_id, market)
 ) strict, without rowid;
 
