@@ -12,12 +12,12 @@ from gambler.positions import Position, Prices, equity, load, mark
 
 WIDTH = 110
 LABEL = 12
-MAX_FORECASTS = 4  # of one experiment; a watched rule has many
+MAX_FORECASTS = 4  # without a trade, of one experiment; a watched rule has many
 
 
 def ideas_report(conn: sqlite3.Connection, now: datetime, count: int) -> str:
     """The newest ``count`` experiments, the newest first, and what was covered so far."""
-    kinds, prices = swings(conn, now), latest_prices(conn)
+    kinds, prices = swings(conn), latest_prices(conn)
     held = {position.id: position for position in load(conn)}
     rows = conn.execute(
         "select e.*, c.verdict, c.learned, "
@@ -29,7 +29,7 @@ def ideas_report(conn: sqlite3.Connection, now: datetime, count: int) -> str:
     total = conn.execute("select count(*) from experiment").fetchone()[0]
     parts = [f"{len(rows)} of {total} experiments, the newest first"]
     parts += ["\n".join(_experiment(conn, row, kinds, prices, held, now)) for row in rows]
-    return "\n\n".join([*parts, coverage(conn, now)])
+    return "\n\n".join([*parts, coverage(conn)])
 
 
 def _experiment(
@@ -50,13 +50,19 @@ def _experiment(
         *_text("question", row["question"]),
         *_text("expects", row["hypothesis"]),
     ]
-    for forecast in forecasts[:MAX_FORECASTS]:
+    hidden = 0
+    for i, forecast in enumerate(forecasts):
+        positions = conn.execute("select * from position where forecast_id = ? order by id", (forecast["id"],))
+        trades = positions.fetchall()
+        if i >= MAX_FORECASTS and not trades:
+            hidden += 1
+            continue
         lines += _forecast(forecast, kinds)
-        for position in conn.execute("select * from position where forecast_id = ? order by id", (forecast["id"],)):
+        for position in trades:
             lines += _text("trade", _trade(position, held, prices, now))
             lines += _text("  because", position["reasoning"])
-    if len(forecasts) > MAX_FORECASTS:
-        lines += _text("", f"and {len(forecasts) - MAX_FORECASTS} earlier forecasts")
+    if hidden:
+        lines += _text("", f"and {hidden} more forecasts without a trade")
     lines += _result(conn, row["id"], forecasts)
     if row["learned"]:
         lines += _text("learned", row["learned"])
@@ -99,6 +105,8 @@ def _trade(row: sqlite3.Row, held: Mapping[int, Position], prices: Prices, now: 
     ]
     what = f"{row['direction']} {row['market']}, {row['usd']:.2f} USD, {leverage}, {', '.join(exits) or 'no stop'}"
     position = held.get(row["id"])
+    if row["status"] == "cancelled":
+        return f"{what}; cancelled ({row['exit_reason']})"
     if position is None:
         return f"{what}; ended ({row['exit_reason']}) with {row['pnl']:+.2f} USD"
     if position.status == "waiting":
@@ -109,8 +117,8 @@ def _trade(row: sqlite3.Row, held: Mapping[int, Position], prices: Prices, now: 
 def _result(conn: sqlite3.Connection, experiment_id: str, forecasts: list[sqlite3.Row]) -> list[str]:
     decided = [row for row in forecasts if row["came_true"] is not None]
     trades, pnl = conn.execute(
-        "select count(p.pnl), coalesce(sum(p.pnl), 0) from position p join forecast f on f.id = p.forecast_id "
-        "where f.experiment_id = ?",
+        "select count(*), coalesce(sum(p.pnl), 0) from position p join forecast f on f.id = p.forecast_id "
+        "where f.experiment_id = ? and p.status = 'closed'",
         (experiment_id,),
     ).fetchone()
     found = []
