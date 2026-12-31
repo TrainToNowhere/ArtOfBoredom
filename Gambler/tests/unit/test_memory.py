@@ -31,24 +31,30 @@ def test_only_checked_situations_count_as_reported() -> None:
         {"began_at": "2027-01-01T00:00:00.000Z", "verification": "logic"},
         {"began_at": "2027-01-02T00:00:00.000Z", "verification": "self"},
     ]
-    assert reported_in(FakeDaemon({"evidence_cases": cases}))("lesson_a") == {T0}
+    assert reported_in(FakeDaemon({"status": "active", "evidence_cases": cases}))("lesson_a") == {T0}
 
 
 def test_an_unknown_lesson_is_not_an_empty_one() -> None:
     assert reported_in(FakeDaemon(DaemonError("invalid", "unknown id")))("lesson_a") is None
 
 
-def test_a_missing_daemon_is_not_an_unknown_lesson() -> None:
+def test_a_replaced_lesson_takes_no_evidence() -> None:
+    assert reported_in(FakeDaemon({"status": "invalidated", "evidence_cases": []}))("lesson_a") is None
+
+
+@pytest.mark.parametrize("problem", [DaemonUnavailable("x"), DaemonError("internal", "OperationalError")])
+def test_a_daemon_with_a_problem_does_not_make_a_lesson_unknown(problem: Exception) -> None:
     for question in (reported_in, standing_in):
         with pytest.raises(DaemonUnavailable):
-            question(FakeDaemon(DaemonUnavailable("x")))("lesson_a")
+            question(FakeDaemon(problem))("lesson_a")
 
 
 @pytest.mark.parametrize(
     ("answer", "expected"),
     [
-        ({"standing": "confirmed"}, "confirmed"),
-        ({"kind": "answer"}, None),
+        ({"status": "active", "standing": "confirmed"}, "confirmed"),
+        ({"status": "invalidated", "standing": "confirmed"}, None),  # replaced by another version
+        ({"status": "active", "kind": "answer"}, None),
         (DaemonError("invalid", "unknown id"), None),
     ],
 )
