@@ -175,9 +175,9 @@ def test_only_confirmed_rules_that_are_met_need_an_action(book: sqlite3.Connecti
 
     prepare(book, 1)
     forecast_id = forecast(book, T0, by_rule=True, versus="ETH/USD")
-    for standing, shown in ((lambda _: "confirmed", "confirmed"), (unavailable, "unknown, the memory does not answer")):
-        rules = section(text(book, 1, standing=standing), "CONFIRMED RULES").splitlines()
-        assert rules[1].startswith(f"lesson_a ({shown}): {forecast_id} BTC/USD versus ETH/USD at least +2 % in 4 h")
+    rules = section(text(book, 1, standing=lambda _: "confirmed"), "CONFIRMED RULES").splitlines()
+    assert rules[1].startswith(f"lesson_a: {forecast_id} BTC/USD versus ETH/USD at least +2 % in 4 h")
+    assert "unknown: the memory does not answer" in section(text(book, 1, standing=unavailable), "CONFIRMED RULES")
     for state in ("untested", "open", "refuted", None):
         assert "CONFIRMED RULES" not in text(book, 1, standing=lambda _, state=state: state)
 
