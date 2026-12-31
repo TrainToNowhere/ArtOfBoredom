@@ -4,6 +4,7 @@ import pytest
 
 from silly_questions.retrieval.candidates import find_candidates, find_family
 from silly_questions.store.db import vec_knn
+from tests.helpers import seed_case, seed_evidence, seed_lesson
 from tests.unit.retrieval.conftest import Store
 
 NOW = datetime(2026, 12, 22, tzinfo=UTC)
@@ -288,24 +289,56 @@ def test_vector_only_case_hit_has_vector_origin(store) -> None:
     assert c.origin == "vector" and c.base_score == pytest.approx(1.0)
 
 
-def test_lesson_candidates(store) -> None:
-    store.conn.execute("insert into memory_item(id, kind, created_at) values ('l1','lesson',?)", (STAMP,))
-    store.conn.execute(
-        "insert into lesson(id, kind, content, verification, recorded_at) "
-        "values ('l1','pitfall','Always pin the CSV delimiter','human',?)",
-        (STAMP,),
-    )
-    store.indexer.index_lesson("l1")
-    [c] = search(store, "Always pin the CSV delimiter")
-    assert (c.kind, c.item_id, c.title, c.text, c.verification, c.trust) == (
+def lesson(store, question_id: str, lesson_id: str = "l1", **kw) -> str:
+    """A lesson "it rains" -> "take an umbrella", derived from a case of its own."""
+    origin = f"origin_{lesson_id}"
+    seed_case(store.conn, origin, family_id="f", task="zzz")
+    seed_lesson(store.conn, lesson_id, case_id=origin, question_id=question_id, **kw)
+    store.indexer.index_lesson(lesson_id)
+    return lesson_id
+
+
+@pytest.mark.parametrize("query", ["does it rains today", "umbrella", "What to wear outside?", "clothes for the walk"])
+def test_a_lesson_is_found_once_by_condition_content_question_and_alias(store, query: str) -> None:
+    q = store.question("What to wear outside?", categories=("weather",))
+    store.alias("clothes for the walk", q)
+    lesson(store, q)
+    [c] = [c for c in search(store, query) if c.item_id == "l1"]
+    assert (c.kind, c.question_id, c.title, c.verification, c.trust, c.categories) == (
         "lesson",
-        "l1",
-        "pitfall",
-        "Always pin the CSV delimiter",
-        "human",
+        q,
+        "it rains",
+        "self",
         None,
+        ("weather",),
     )
-    assert c.origin == "vector" and not c.volatile
+    assert c.text == "take an umbrella; standing: untested, base rate 0.5"
+    assert c.record is not None and c.record.standing == "untested"
+    assert not [c for c in search(store, query) if c.kind == "question"]  # the lesson answers it
+
+
+def test_the_text_of_a_lesson_shows_its_evidence(store) -> None:
+    lesson(store, store.question("What to wear outside?"), base_rate=0.3)
+    for i, stance in enumerate(("supports", "supports", "contradicts")):
+        seed_case(store.conn, f"c{i}", family_id="f", task="zzz")
+        seed_evidence(store.conn, "l1", f"c{i}", stance=stance)
+    [c] = [c for c in search(store, "umbrella") if c.kind == "lesson"]
+    assert c.text == "take an umbrella; standing: open, 2 of 3 support, base rate 0.3"
+
+
+def test_replaced_lessons_and_lessons_of_another_context_are_left_out(store) -> None:
+    q = store.question("What to wear outside?")
+    lesson(store, q)
+    lesson(store, q, "l2", supersedes="l1")
+    store.conn.execute("insert into memory_item(id, kind, created_at) values ('l3','lesson',?)", (STAMP,))
+    store.conn.execute(
+        "insert into lesson(id, kind, question_id, condition, content, applies_to_json, verification, recorded_at) "
+        "values ('l3','rule',?,'it rains','stay in','{\"city\": \"Rome\"}','self',?)",
+        (q, STAMP),
+    )
+    found = search(store, "it rains umbrella", {"city": "Oslo"})
+    assert [c.item_id for c in found if c.kind == "lesson"] == ["l2"]
+    assert {c.item_id for c in search(store, "it rains umbrella") if c.kind == "lesson"} == {"l2", "l3"}
 
 
 def test_empty_store_returns_nothing(store) -> None:
@@ -413,11 +446,7 @@ def test_indexer_writes_vectors(store) -> None:
     q = store.question("How do I bake bread?")
     al = store.alias("baking bread at home", q)
     case = store.case("Plan a weekend bike trip")
-    store.conn.execute("insert into memory_item(id, kind, created_at) values ('l1','lesson',?)", (STAMP,))
-    store.conn.execute(
-        "insert into lesson(id, kind, content, verification, recorded_at) values ('l1','pitfall','Pin it','human',?)",
-        (STAMP,),
-    )
+    seed_lesson(store.conn, "l1", case_id=case, question_id=q)
     indexer = Indexer(store.conn, store.emb)
     indexer.index_lesson("l1")
     indexer.index_lesson("l1")  # re-indexing replaces, never duplicates
@@ -425,7 +454,7 @@ def test_indexer_writes_vectors(store) -> None:
         ("vec_question", q, "How do I bake bread?"),
         ("vec_alias", al, "baking bread at home"),
         ("vec_case", case, "Plan a weekend bike trip"),
-        ("vec_lesson", "l1", "Pin it"),
+        ("vec_lesson", "l1", "it rains take an umbrella"),
     ):
         [vec] = store.emb.embed([text])
         [(found, distance)] = vec_knn(store.conn, table, vec, 5)  # type: ignore[arg-type]
