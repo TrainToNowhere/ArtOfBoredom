@@ -5,6 +5,7 @@ Its size is limited, however many forecasts and positions there are: only what n
 
 import json
 import sqlite3
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from decimal import Decimal
 
@@ -12,6 +13,7 @@ from silly_questions.daemon.client import DaemonUnavailable
 
 from gambler import experiments
 from gambler.book import latest_prices, parse, stamp
+from gambler.coverage import THIN, coverage, swings
 from gambler.forecasts import Reported, next_evidence
 from gambler.markets import SLIPPAGE, fees
 from gambler.memory import Standing
@@ -20,14 +22,14 @@ from gambler.patterns import Pattern
 from gambler.positions import CAPITAL, MAIN_MARKETS, account, equity, load, mark, traded_usd
 from gambler.result import calibration, score, settled_forecasts
 
-MOVERS = 8
+MOVERS = 6
 MOVER_MIN_VOLUME = 1_000_000  # USD a day
 HISTORY = 10
 MAX_LINES = 12  # of each kind; the agent can look up the rest
 MAX_POSITIONS = 60  # in the answer of the tool
 MAX_NOTE = 200  # characters of an earlier reasoning or question
 MAX_LEARNED = 300  # of a conclusion
-MAX_FOUND = 700  # of the findings of a research
+MAX_FOUND = 500  # of the findings of a research
 SOON = timedelta(hours=2)
 PATTERNS = 5
 RESEARCH_EVERY = timedelta(hours=20)  # about once a day
@@ -59,6 +61,7 @@ def briefing(
         _running(conn),
         "LATEST CONCLUSIONS\n" + conclusions(conn, HISTORY),
         _ideas(conn),
+        coverage(conn),
         _settled(conn, run_id),
         _due_soon(conn, now),
         _quality(conn),
@@ -176,26 +179,32 @@ def closed_line(row: sqlite3.Row) -> str:
 
 
 def _market(conn: sqlite3.Connection, run_id: int) -> str:
+    """The calmest coins too: whoever sees only the largest moves trades only wild coins."""
     lines = ["MARKET (change since midnight UTC, volume of 24 hours)"]
+    kinds = swings(conn)
     rows = conn.execute(
         "select * from price where run_id = ? and market in (?, ?) order by market", (run_id, *MAIN_MARKETS)
     )
-    lines += [market_line(row) for row in rows]
+    lines += [market_line(row, kinds) for row in rows]
     for title, order in (("strongest", "desc"), ("weakest", "asc")):
         lines.append(f"{title} with more than {MOVER_MIN_VOLUME:,} USD volume:")
         movers = conn.execute(
             f"select * from price where run_id = ? and volume_usd >= ? order by change_pct {order} limit ?",  # noqa: S608 - fixed words
             (run_id, MOVER_MIN_VOLUME, MOVERS),
         )
-        lines += [market_line(row) for row in movers]
+        lines += [market_line(row, kinds) for row in movers]
+    lines.append("calmest of the last days with as much volume:")
+    for market in list(kinds)[:MOVERS]:
+        rows = conn.execute("select * from price where run_id = ? and market = ?", (run_id, market))
+        lines += [market_line(row, kinds) for row in rows]
     return "\n".join(lines)
 
 
-def market_line(row: sqlite3.Row) -> str:
+def market_line(row: sqlite3.Row, kinds: Mapping[str, str]) -> str:
     spread = (row["ask"] / row["bid"] - 1) * 100 if row["bid"] else float("inf")
     return (
         f"{row['market']}: {number(row['last'])} ({percent(row['change_pct'])}), "
-        f"volume {row['volume_usd']:,.0f} USD, spread {spread:.2f} %"
+        f"volume {row['volume_usd']:,.0f} USD, spread {spread:.2f} %, {kinds.get(row['market'], THIN)}"
     )
 
 

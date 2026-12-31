@@ -1,4 +1,4 @@
-"""Command line: ``python -m gambler.cli {start,stop,status,run,result}`` (``make trade-start`` and so on)."""
+"""Command line: ``python -m gambler.cli {start,stop,status,run,result,ideas}`` (``make trade-start`` and so on)."""
 
 import argparse
 import os
@@ -12,6 +12,7 @@ from silly_questions.daemon.client import DaemonClient, DaemonUnavailable
 
 from gambler.book import BookError, open_book, parse
 from gambler.forecasts import unreported
+from gambler.ideas import ideas_report
 from gambler.kraken import Kraken, KrakenError
 from gambler.memory import TIMEOUT_S, Client, available, reported_in, standing_in, strict, unmarked_cases
 from gambler.modes import DEFAULT, MODES, parse_modes, whose_turn
@@ -23,6 +24,7 @@ from gambler.timer import Timer, TimerError
 
 PASSED_ON = ("PATH", "GAMBLER_DATA_DIR", "SQ_DATA_DIR", "CLAUDE_CONFIG_DIR")  # to the runs of the timer
 LAST_RUNS = 6
+LAST_IDEAS = 10
 NO_MEMORY = "the memory daemon does not answer; run `make daemon-start` in SillyQuestions"
 
 
@@ -52,6 +54,8 @@ def run_command(argv: Sequence[str], world: World) -> int:
     commands.add_parser("stop", help="stop it; an active run finishes")
     commands.add_parser("status", help="is it running, and what did the last runs do")
     commands.add_parser("result", help="every mode against buy and hold and chance, and what was learned")
+    ideas = commands.add_parser("ideas", help="the newest experiments: question, reasons, forecasts, trades, result")
+    ideas.add_argument("--count", type=int, default=LAST_IDEAS, help=f"how many (default: {LAST_IDEAS})")
     run = commands.add_parser("run", help="one run now")
     run.add_argument("--timed", action="store_true", help="stop the timer after too many failures in a row")
     for command in (start, run):
@@ -72,6 +76,8 @@ def run_command(argv: Sequence[str], world: World) -> int:
             return _status(world)
         if args.command == "result":
             return _result(world)
+        if args.command == "ideas":
+            return _ideas(world, args.count)
         return _run(world, args.model, args.mode, args.timed)
     except (BookError, KrakenError, TimerError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -125,6 +131,13 @@ def _result(world: World) -> int:
         except DaemonUnavailable:
             standings = {}
         print(report(conn, standings))
+    return 0
+
+
+def _ideas(world: World, count: int) -> int:
+    with closing(open_book(world.settings.book)) as conn:
+        conn.execute("begin")  # all of it as it was at one moment: a run may be active
+        print(ideas_report(conn, world.clock(), count))
     return 0
 
 

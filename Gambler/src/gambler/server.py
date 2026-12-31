@@ -23,6 +23,7 @@ from silly_questions.daemon.client import DaemonClient, DaemonUnavailable
 from gambler import briefing as text
 from gambler import patterns, positions
 from gambler.book import latest_prices, open_book, parse
+from gambler.coverage import swings
 from gambler.experiments import (
     ExperimentRejected,
     Idea,
@@ -154,7 +155,8 @@ class Desk:
             f"select * from price where run_id = ? order by {_SORTS[sort]} limit ?",  # noqa: S608 - fixed words
             (self._run_id, limit),
         )
-        return "\n".join(text.market_line(row) for row in rows)
+        kinds = swings(conn)
+        return "\n".join(text.market_line(row, kinds) for row in rows)
 
     def candles(self, conn: sqlite3.Connection, market: str, interval: str, limit: int) -> str:
         self._pair(market)
@@ -396,7 +398,7 @@ def build_server(desk: Desk) -> MCPServer:
         sort: Annotated[Literal["volume", "gain", "loss"], Field(description="Order of the list.")],
         limit: Annotated[int, Field(ge=1, le=100, description="How many markets.")],
     ) -> str:
-        """All coins you can trade, with the prices of the start of this run."""
+        """All coins you can trade, with the prices of the start of this run, and whether they are calm or wild."""
         return await run(lambda conn: desk.markets(conn, sort, limit))
 
     @server.tool()

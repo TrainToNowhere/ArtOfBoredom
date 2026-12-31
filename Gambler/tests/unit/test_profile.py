@@ -12,6 +12,7 @@ from tests.unit.test_server import TOOLS
 CONFIG = Path(__file__).parents[2] / "config" / "trader-settings.json"
 DOMAINS = {
     "kraken.com", "coindesk.com", "cointelegraph.com", "federalreserve.gov", "wikipedia.org", "investopedia.com",
+    "quantpedia.com",
 }  # fmt: skip
 
 
@@ -71,6 +72,11 @@ def test_the_profile_names_every_tool_it_talks_about(tmp_path: Path) -> None:
     assert missing == {"history", "experiments", "positions"}  # to look something up; their descriptions are enough
     assert "EVIDENCE TO REPORT" in prompt
     assert "exactly `trading` and `gambler`" in prompt  # `make stats` of SillyQuestions counts the second one apart
+
+
+def test_the_agent_knows_which_pages_it_can_open(tmp_path: Path) -> None:
+    prompt = json.loads(options(tmp_path)["--agents"])["reasoner"]["prompt"]
+    assert {domain for domain in DOMAINS if f"`{domain}`" not in prompt} == set()
 
 
 def test_personal_notes_and_the_git_history_stay_out_of_the_context() -> None:

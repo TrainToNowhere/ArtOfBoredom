@@ -1,8 +1,9 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup lint beautify typecheck test test-live coverage all trade-start trade-stop trade-status trade-run trade-result
+.PHONY: help setup lint beautify typecheck test test-live coverage all trade-start trade-stop trade-status trade-run trade-result trade-ideas
 
 MODEL ?=
 MODE ?=
+COUNT ?=
 CLI = uv run python -m gambler.cli
 RUN_ARGS = $(if $(MODEL),--model $(MODEL)) $(if $(MODE),--mode $(MODE))
 
@@ -61,3 +62,6 @@ trade-run: ## One run now (spends quota; MODE=<name>, default explorative; MODEL
 
 trade-result: ## Every mode against buy and hold and chance, and what was learned
 	@$(CLI) result
+
+trade-ideas: ## The newest experiments: question, reasons, forecasts, trades, result (COUNT=<n>, default 10)
+	@$(CLI) ideas $(if $(COUNT),--count $(COUNT))

@@ -29,3 +29,4 @@ def test_exploring_is_the_default_and_has_no_limit_but_the_number_of_forecasts()
     mode = MODES[DEFAULT]
     assert (mode.name, mode.max_forecasts) == ("explorative", 10)
     assert (mode.max_share, mode.min_cash, mode.max_leverage, mode.proven_only) == (None, 0.0, None, False)
+    assert "the whole range of risk" in mode.task and "COVERED SO FAR" in mode.task
