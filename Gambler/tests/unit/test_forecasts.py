@@ -208,6 +208,7 @@ def test_a_delisted_market_is_void_but_a_failing_kraken_is_asked_again(
         {"reasoning": " "},
         {"reasoning": "x" * 501},
         {"lessons": ["ans_1"]},
+        {"lessons": [f"lesson_{i}" for i in range(6)]},
     ],
 )
 def test_forecasts_that_cannot_be_measured_are_refused(book: sqlite3.Connection, wrong: dict[str, Any]) -> None:
@@ -286,7 +287,7 @@ def test_a_forecast_that_says_nearly_the_same_as_an_open_one_is_refused(
 ) -> None:
     first = forecast(book, hours_=24)
     try:
-        check_new(book, 2, market, None, Decimal(move), hours_, Decimal(price), hours(at), at_most=9)
+        check_new(book, 2, market, None, Decimal(move), hours_, Decimal(price), hours(at), [], at_most=9)
     except ForecastRejected as exc:
         assert refused and first in str(exc)
     else:
@@ -296,17 +297,17 @@ def test_a_forecast_that_says_nearly_the_same_as_an_open_one_is_refused(
 def test_the_mode_limits_the_forecasts_of_the_agent_in_one_run(book: sqlite3.Connection) -> None:
     forecast(book, market="RULE/USD", by_rule=True)  # made by the script
     for i in range(3):
-        check_new(book, 1, f"C{i}/USD", None, Decimal(1), 1, Decimal(1), T0, at_most=3)
+        check_new(book, 1, f"C{i}/USD", None, Decimal(1), 1, Decimal(1), T0, [], at_most=3)
         forecast(book, market=f"C{i}/USD")
     with pytest.raises(ForecastRejected, match="no more than 3"):
-        check_new(book, 1, "NEW/USD", None, Decimal(1), 1, Decimal(1), T0, at_most=3)
+        check_new(book, 1, "NEW/USD", None, Decimal(1), 1, Decimal(1), T0, [], at_most=3)
 
 
 def test_a_comparison_of_two_coins_is_no_repetition_of_a_forecast_for_one(book: sqlite3.Connection) -> None:
     forecast(book, market="ETH/USD", versus="BTC/USD")
     for versus, refused in ((None, False), ("DOGE/USD", False), ("BTC/USD", True)):
         try:
-            check_new(book, 2, "ETH/USD", versus, Decimal(2), 4, Decimal(100), T0, at_most=9)
+            check_new(book, 2, "ETH/USD", versus, Decimal(2), 4, Decimal(100), T0, [], at_most=9)
         except ForecastRejected:
             assert refused
         else:
@@ -328,6 +329,19 @@ def test_a_pair_is_settled_with_the_relation_of_its_prices(
             return super().candles(name, interval)
 
     assert settle(book, Two(hours(5)), 5) == [result]
+
+
+@pytest.mark.parametrize(
+    ("lessons", "refused"), [([], True), (["lesson_a"], True), (["lesson_c"], False), (["lesson_a", "lesson_c"], False)]
+)
+def test_the_same_forecast_can_test_another_lesson(book: sqlite3.Connection, lessons: list[str], refused: bool) -> None:
+    forecast(book, lessons=["lesson_a", "lesson_b"])
+    try:
+        check_new(book, 2, "BTC/USD", None, Decimal(2), 4, Decimal(100), T0, lessons, at_most=9)
+    except ForecastRejected:
+        assert refused
+    else:
+        assert not refused
 
 
 def test_the_relation_of_two_markets_uses_the_hours_that_both_have() -> None:
