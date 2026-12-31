@@ -5,7 +5,6 @@ import sqlite3
 import time
 from collections.abc import Mapping
 from datetime import timedelta
-from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
 
@@ -14,13 +13,14 @@ from mcp.server.mcpserver import MCPServer
 from silly_questions.daemon.client import DaemonUnavailable
 
 from gambler import run, server
-from gambler.book import finish_run, start_run
-from gambler.forecasts import make_forecast
+from gambler.book import finish_run, save_prices, start_run
 from gambler.kraken import Kraken, KrakenError
+from gambler.modes import MODES
+from gambler.patterns import Finding, Pattern, Term, store, watch
 from gambler.run import RunResult, failures_in_a_row, run_once
 from gambler.settings import Settings, load_settings
 from tests.conftest import T0
-from tests.helpers import FakeKraken
+from tests.helpers import FakeKraken, forecast, ticker
 
 GOOD = {
     "subtype": "success", "is_error": False, "result": "I waited.", "total_cost_usd": 0.5,
@@ -39,7 +39,7 @@ class FakeMemory:
     def call(self, op: str, args: Mapping[str, Any]) -> Any:
         if not self.up:
             raise DaemonUnavailable("x")
-        return {"evidence_cases": self.cases}
+        return {"evidence_cases": self.cases, "standing": "open"}
 
 
 class World:
@@ -49,8 +49,7 @@ class World:
         self.path, self.book = tmp_path, book
         finish_run(book, 1, T0, "done")
         self.settings: Settings = load_settings({"HOME": "/h", "GAMBLER_DATA_DIR": str(tmp_path)})
-        self.kraken = FakeKraken(T0, USD="10000")
-        self.kraken.balances["hold"] = {"USD": Decimal(1), "BTC": Decimal("0.1"), "ETH": Decimal("0.1")}
+        self.kraken = FakeKraken(T0)
         self.memory = FakeMemory()
         self.script(f"echo '{json.dumps(GOOD)}'")
 
@@ -82,8 +81,54 @@ def test_a_run_stores_prices_values_and_what_the_agent_used(world: World) -> Non
     assert (row["status"], row["tokens"], row["session_id"]) == ("done", 10, result.session_id)
     markets = {r[0] for r in world.book.execute("select market from price where run_id = ?", (row["id"],))}
     assert markets == {"BTC/USD", "ETH/USD"}
-    values = dict(world.book.execute("select portfolio, total from value where run_id = ?", (row["id"],)).fetchall())
-    assert values == {"agent": 10000.0, "hold": 10001.0}
+    [values] = world.book.execute("select * from value").fetchall()
+    assert (values["mode"], values["total"], values["exposure"]) == ("explorative", 10000, 0)
+    assert values["hold"] == pytest.approx(9924, abs=1)
+
+
+def test_every_account_is_valued_in_every_run(world: World) -> None:
+    world.run()
+    world.run(mode=MODES["proven"])
+    assert world.last()["mode"] == "proven"
+    rows = world.book.execute("select run_id, mode from value order by run_id, mode").fetchall()
+    assert [tuple(row) for row in rows] == [(2, "explorative"), (3, "explorative"), (3, "proven")]
+
+
+def add_position(book: sqlite3.Connection, market: str, usd: float, volume: float, entry: float) -> None:
+    book.execute(
+        "insert into position(run_id, mode, forecast_id, reasoning, placed_at, market, direction, leverage, usd, "
+        "entry, maker, taker, half_spread, closes_at, checked_until, status, opened_at, entry_price, volume, "
+        "entry_costs) values (1, 'explorative', ?, 'r', ?1, ?, 'long', 10, ?, 'market', 0, 0, 0, "
+        "'2027-01-09T00:00:00Z', '2027-01-01T00:00:00Z', 'open', '2027-01-01T00:00:00Z', ?, ?, 0)".replace("?1", "'x'"),
+        (forecast(book, T0, hours=200), market, usd, entry, volume),
+    )
+
+
+def test_the_value_shows_how_the_money_is_spread(world: World) -> None:
+    world.run()
+    add_position(world.book, "BTC/USD", 3000, 0.1, 50000)
+    add_position(world.book, "DOGE/USD", 1000, 100, 10)
+    world.run()
+    row = world.book.execute("select * from value order by run_id desc").fetchone()
+    assert (row["largest_share"], row["other_share"]) == (pytest.approx(0.3), pytest.approx(0.1))
+    assert row["exposure"] == pytest.approx(0.6)
+
+
+def test_an_account_that_lost_everything_goes_on_with_new_money(world: World) -> None:
+    world.run()
+    add_position(world.book, "GONE/USD", 9000, 1000, 100)
+    save_prices(world.book, 2, {"GONE/USD": ticker(75)})
+    world.run()
+    assert world.book.execute("select refills from account").fetchone()[0] == 2
+    assert world.book.execute("select total from value order by run_id desc").fetchone()[0] == -15000
+
+
+def test_watched_rules_are_tested_before_the_agent_starts(world: World) -> None:
+    pattern = Pattern("BTC/USD", 60, (Term("change", 1, "at_least", 0),), 1.0, 1)
+    pattern_id = store(world.book, 1, pattern, Finding(9, 30, 0.6, 0.4, (0.1, 0.1), 1, T0), T0)
+    watch(world.book, pattern_id, "exp_1", "lesson_a", "untested", T0)
+    world.run()
+    assert tuple(world.book.execute("select run_id, by_rule from forecast").fetchone()) == (2, 1)
 
 
 def test_the_agent_starts_without_the_variables_of_an_enclosing_session(world: World) -> None:
@@ -95,9 +140,7 @@ def test_the_agent_starts_without_the_variables_of_an_enclosing_session(world: W
 
 
 def test_due_forecasts_are_settled_before_the_agent_starts(world: World) -> None:
-    make_forecast(
-        world.book, 1, "BTC/USD", Decimal(-1), 1, 0.5, "r", ["lesson_a"], price=Decimal(60000), base_rate=0.5, now=T0
-    )
+    forecast(world.book, T0, move_pct=-1, hours=1, price=60000)
     world.kraken.now = T0 + timedelta(hours=2)
     for _ in range(4):
         world.run()
@@ -106,9 +149,7 @@ def test_due_forecasts_are_settled_before_the_agent_starts(world: World) -> None
 
 
 def test_reported_evidence_is_not_offered_again(world: World) -> None:
-    make_forecast(
-        world.book, 1, "BTC/USD", Decimal(-1), 1, 0.5, "r", ["lesson_a"], price=Decimal(60000), base_rate=0.5, now=T0
-    )
+    forecast(world.book, T0, move_pct=-1, hours=1, price=60000)
     world.kraken.now = T0 + timedelta(hours=2)
     world.memory.cases = [{"began_at": "2027-01-01T00:00:00Z", "verification": "logic"}]
     world.run()
@@ -127,7 +168,7 @@ def test_without_the_memory_the_agent_does_not_start_but_forecasts_are_settled(w
     world.script("exit 9")
     assert world.run().status == "skipped"
     assert "make daemon-start" in world.last()["reason"]
-    assert world.book.execute("select count(*) from value").fetchone()[0] == 2
+    assert world.book.execute("select count(*) from value").fetchone()[0] == 1
 
 
 @pytest.mark.parametrize(
@@ -180,9 +221,7 @@ def test_a_descendant_that_left_the_group_does_not_hold_up_the_run(
 
 
 def test_a_memory_that_ends_during_the_run_does_not_spoil_its_result(world: World) -> None:
-    make_forecast(
-        world.book, 1, "BTC/USD", Decimal(-1), 1, 0.5, "r", ["lesson_a"], price=Decimal(60000), base_rate=0.5, now=T0
-    )
+    forecast(world.book, T0, move_pct=-1, hours=1, price=60000)
     world.kraken.now = T0 + timedelta(hours=2)
     answers = iter([True, True, False])
     call = world.memory.call
@@ -230,7 +269,7 @@ def test_an_interrupted_run_is_closed(world: World, monkeypatch: pytest.MonkeyPa
 def test_failures_in_a_row_ignore_limits_and_skipped_runs(book: sqlite3.Connection) -> None:
     finish_run(book, 1, T0, "failed")
     for status in ("done", "failed", "limit", "skipped", "failed"):
-        finish_run(book, start_run(book, T0), T0, status)  # type: ignore[arg-type]
+        finish_run(book, start_run(book, T0, "proven"), T0, status)  # type: ignore[arg-type]
     assert failures_in_a_row(book) == 2
 
 
