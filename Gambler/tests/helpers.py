@@ -1,16 +1,17 @@
-"""Fakes: a ``kraken`` process that replays answers recorded from version 0.6.0, and an exchange in memory."""
+"""Fakes: a ``kraken`` process that replays answers recorded from version 0.6.0, and a market in memory."""
 
 import hashlib
 import json
+import sqlite3
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from gambler.kraken import Activity, Candle, Fill, Interval, Kraken, KrakenError, Pair, RecentTrade, Side, Ticker
-from gambler.markets import FEE, SLIPPAGE
+from gambler.forecasts import make_forecast
+from gambler.kraken import Activity, Candle, Derivative, Interval, Kraken, Pair, RecentTrade, Ticker
 
 FIXTURES = Path(__file__).parent / "fixtures" / "kraken"
 
@@ -48,75 +49,65 @@ def fake_kraken(tmp_path: Path, runner: Any) -> Kraken:
 
 
 PRICE = Ticker(Decimal(50010), Decimal(50000), Decimal(50005), Decimal(1_000_000), Decimal(1))
+PRICES = {"BTC/USD": (50000.0, 50010.0), "ETH/USD": (50000.0, 50010.0)}
 
 
-class FakeExchange:
-    """Paper trading of ``kraken``, with the same prices, fees and refusals; ``fail`` breaks the next order."""
-
-    def __init__(self, **balances: str) -> None:
-        self.balances = {"agent": {coin: Decimal(amount) for coin, amount in balances.items()}}
-        self.history: list[Fill] = []
-        self.fail: tuple[str, bool, bool] | None = None  # message, sent, carried out
-        self.existing: set[str] = set()
-
-    def create_workspace(self, name: str, capital: Decimal, fee: Decimal, slippage: Decimal) -> None:
-        if name in self.existing:
-            raise KrakenError(f"Validation error: Workspace '{name}' already exists.")
-        self.existing.add(name)
-        self.balances[name] = {"USD": capital}
-
-    def tickers(self, names: list[str]) -> dict[str, Ticker]:
-        return dict.fromkeys(names, PRICE)
-
-    def balance(self, workspace: str) -> dict[str, Decimal]:
-        return dict(self.balances[workspace])
-
-    def fills(self, workspace: str) -> list[Fill]:
-        return list(self.history)
-
-    def paper(self, workspace: str, side: Side, name: str, volume: Decimal) -> Fill:
-        fail, self.fail = self.fail, None
-        if fail is not None and not fail[2]:
-            raise KrakenError(fail[0], sent=fail[1])
-        base, held = name.split("/")[0], self.balances[workspace]
-        price = PRICE.ask * (1 + SLIPPAGE) if side == "buy" else PRICE.bid * (1 - SLIPPAGE)
-        fee = price * volume * FEE
-        if side == "buy":
-            assert held["USD"] >= price * volume + fee
-            held["USD"] -= price * volume + fee
-            held[base] = held.get(base, Decimal(0)) + volume
-        else:
-            assert held[base] >= volume
-            held[base] -= volume
-            held["USD"] += price * volume - fee
-        fill = Fill(f"PAPER-{len(self.history):05}", name.replace("/", ""), side, volume, price, fee)
-        self.history.append(fill)
-        if fail is not None:
-            raise KrakenError(fail[0], sent=fail[1])
-        return fill
+def pair(name: str = "BTC/USD", max_long: int = 10, max_short: int = 10) -> Pair:
+    return Pair(name, name.split("/")[0], Decimal("0.0001"), Decimal("0.5"), True, max_long, max_short)
 
 
-class FakeKraken(FakeExchange):
-    """The exchange with two coins, a stablecoin, and flat prices up to ``now``."""
+def ticker(price: float, volume: float = 1_000_000, change: float = 0) -> Ticker:
+    p = Decimal(str(price))
+    return Ticker(p, p, p, Decimal(str(volume)), Decimal(str(change)))
 
-    def __init__(self, now: datetime, **balances: str) -> None:
-        super().__init__(**balances)
+
+def candle(start: datetime, open_: float, high: float, low: float, close: float, volume: float = 1) -> Candle:
+    return Candle(start, *(Decimal(str(value)) for value in (open_, high, low, close, volume)))
+
+
+class FakeKraken:
+    """BTC, ETH and a stablecoin with flat prices up to ``now``; ``at`` gives other prices by the end of a candle."""
+
+    def __init__(self, now: datetime) -> None:
         self.now = now
-        self.close = Decimal(50005)
+        self.at: Callable[[str, datetime], float] = lambda market, end: 50005
+        self.quote = PRICE
+        self.broken: dict[str, Exception] = {}  # by market
+        self.asked: list[tuple[str, int]] = []
         self.trades: list[RecentTrade] = [
             RecentTrade(now, "buy", Decimal(50010), Decimal(1)),
             RecentTrade(now, "sell", Decimal(50000), Decimal(2)),
         ]
 
     def pairs(self) -> dict[str, Pair]:
-        return {
-            f"{base}/USD": Pair(f"{base}/USD", base, Decimal("0.0001"), Decimal("0.5"), 8, True)
-            for base in ("BTC", "ETH", "USDT")
-        }
+        return {name: pair(name) for name in ("BTC/USD", "ETH/USD", "USDT/USD")}
+
+    def tickers(self, names: Sequence[str]) -> dict[str, Ticker]:
+        return dict.fromkeys(names, self.quote)
 
     def candles(self, name: str, interval: Interval) -> list[Candle]:
+        self.asked.append((name, interval))
+        if name in self.broken:
+            raise self.broken[name]
         step = timedelta(minutes=interval)
-        return [Candle(self.now - step * i, *([self.close] * 4), Decimal(1)) for i in range(720, -1, -1)]
+        last = datetime.fromtimestamp(
+            self.now.timestamp() // step.total_seconds() * step.total_seconds(), self.now.tzinfo
+        )
+        starts = [last - step * i for i in range(720, -1, -1)]
+        return [candle(start, *([self.at(name, start + step)] * 4)) for start in starts]
 
     def activity(self, name: str) -> Activity:
         return Activity(self.trades, [(Decimal(50010), Decimal(1))], [(Decimal(50000), Decimal(2))])
+
+    def derivatives(self) -> list[Derivative]:
+        return [Derivative("ETH", -0.01, -0.2, 5e6), Derivative("BTC", 0.03, 0.1, 9e9)]
+
+
+def forecast(book: sqlite3.Connection, now: datetime, **more: Any) -> str:
+    """A forecast of ``exp_1``: BTC/USD rises by 2 % within 4 hours."""
+    values: dict[str, Any] = {
+        "run_id": 1, "experiment_id": "exp_1", "market": "BTC/USD", "move_pct": 2, "hours": 4, "probability": 0.6,
+        "reasoning": "why", "lessons": ["lesson_a"], "price": 100, "base_rate": 0.25, **more,
+    }  # fmt: skip
+    values["move_pct"], values["price"] = Decimal(str(values["move_pct"])), Decimal(str(values["price"]))
+    return make_forecast(book, now=now, **values)
