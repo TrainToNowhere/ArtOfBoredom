@@ -16,6 +16,10 @@ _SCHEMA = Path(__file__).with_name("schema.sql")
 _TIME = "%Y-%m-%dT%H:%M:%SZ"
 
 
+class BookError(Exception):
+    """The file cannot be used."""
+
+
 def stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime(_TIME)
 
@@ -47,7 +51,9 @@ def _prepare(conn: sqlite3.Connection, path: Path) -> None:
                 conn.execute(statement)
             conn.execute(f"pragma user_version = {SCHEMA_VERSION}")
         elif version != SCHEMA_VERSION:
-            raise ValueError(f"{path} has version {version}, this code needs {SCHEMA_VERSION}")
+            raise BookError(
+                f"{path} has version {version}, this code needs {SCHEMA_VERSION}; move it away to begin a new one"
+            )
 
 
 @contextmanager
@@ -64,13 +70,19 @@ def transaction(conn: sqlite3.Connection) -> Iterator[None]:
 def start_run(conn: sqlite3.Connection, now: datetime, mode: str) -> int:
     """A new run. A run that never finished (crash, power cut) is closed as failed; the caller holds the run lock."""
     with transaction(conn):
-        conn.execute(
-            "update run set status = 'failed', reason = 'interrupted', finished_at = ? where status = 'running'",
-            (stamp(now),),
-        )
+        end_interrupted(conn, now)
         run_id = conn.execute("insert into run(started_at, mode) values (?, ?)", (stamp(now), mode)).lastrowid
     assert run_id is not None  # noqa: S101 - an insert always has one
     return run_id
+
+
+def end_interrupted(conn: sqlite3.Connection, now: datetime) -> bool:
+    """Whether there was a run that never finished; the caller holds the run lock."""
+    found = conn.execute(
+        "update run set status = 'failed', reason = 'interrupted', finished_at = ? where status = 'running'",
+        (stamp(now),),
+    )
+    return found.rowcount > 0
 
 
 def finish_run(
