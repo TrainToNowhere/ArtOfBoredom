@@ -37,7 +37,7 @@ MODES = {
         ),
         Mode(
             "balanced", 5, 0.25, 0.0, 3, False,
-            "Earn with ideas that worked so far, and keep learning with small experiments.",
+            "Earn with ideas that worked so far (see `experiments`), and keep learning with small experiments.",
         ),
         Mode(
             "defensive", 5, 0.10, 0.5, 1, False,
