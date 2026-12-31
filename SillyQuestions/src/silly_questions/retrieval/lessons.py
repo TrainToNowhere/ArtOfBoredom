@@ -47,6 +47,11 @@ class LessonRecord:
                 return "refuted"
         return "open"
 
+    @property
+    def summary(self) -> str:
+        """The standing with the cases it rests on."""
+        return f"{self.standing}, {self.supports} of {self.cases} support" if self.cases else self.standing
+
 
 def lesson_record(conn: sqlite3.Connection, lesson_id: str) -> LessonRecord:
     row = conn.execute(_RECORD, (lesson_id,)).fetchone()
