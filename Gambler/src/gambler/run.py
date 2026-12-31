@@ -1,0 +1,234 @@
+"""One run: prices, settlements, then the agent. Every way it can end is recorded in the book."""
+
+import contextlib
+import fcntl
+import json
+import os
+import re
+import signal
+import sqlite3
+import subprocess
+import sys
+import uuid
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from silly_questions.daemon.client import DaemonClient, DaemonUnavailable
+from silly_questions.launcher import agents_json, command, scrubbed_env
+
+from gambler.book import RunStatus, finish_run, open_book, save_prices, stamp, start_run
+from gambler.briefing import latest_bids
+from gambler.forecasts import mark_offered, next_evidence, settle_due
+from gambler.kraken import Kraken, KrakenError
+from gambler.markets import allowed, load_excluded
+from gambler.memory import TIMEOUT_S, Client, available, reported_in
+from gambler.server import RUN_ENV, SERVER_NAME
+from gambler.settings import REPO, Settings
+from gambler.trading import AGENT, HOLD, portfolio_value, recover_pending
+
+AGENT_TIMEOUT_S = 20 * 60
+MAX_FAILURES = 5
+SETTINGS_FILE = REPO / "config" / "trader-settings.json"
+PROFILE = REPO / "agents" / "trader.md"
+_LIMIT = re.compile(r"\b(session|weekly|usage|opus|sonnet|\d+-hour) limit\b|limit reached", re.IGNORECASE)
+_TOKENS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
+
+
+@dataclass(frozen=True)
+class RunResult:
+    status: RunStatus
+    reason: str | None = None
+    session_id: str | None = None
+    tokens: int | None = None
+    cost_usd: float | None = None
+
+
+def run_once(
+    settings: Settings,
+    kraken: Kraken,
+    memory: Client | None = None,
+    *,
+    clock: Callable[[], datetime],
+    env: Mapping[str, str],
+    claude: str = "claude",
+    model: str | None = None,
+    timeout_s: float = AGENT_TIMEOUT_S,
+) -> RunResult:
+    memory = DaemonClient(settings.memory_socket, TIMEOUT_S) if memory is None else memory
+    with _lock(settings.data_dir / "run.lock") as free, closing(open_book(settings.book)) as conn:
+        if not free:
+            return RunResult("skipped", "another run is active")
+        run_id = start_run(conn, clock())
+        result = RunResult("failed", "interrupted")
+        try:
+            result = _run(conn, settings, kraken, memory, run_id, clock, env, claude, model, timeout_s)
+        except (KrakenError, DaemonUnavailable, OSError, ValueError) as exc:
+            result = RunResult("failed", f"{type(exc).__name__}: {exc}")
+        finally:
+            finish_run(
+                conn,
+                run_id,
+                clock(),
+                result.status,
+                result.reason,
+                session_id=result.session_id,
+                tokens=result.tokens,
+                cost_usd=result.cost_usd,
+            )
+    return result
+
+
+def failures_in_a_row(conn: sqlite3.Connection) -> int:
+    """Runs that failed since the last one that worked; skipped runs and usage limits say nothing."""
+    count = 0
+    for (status,) in conn.execute("select status from run where status in ('done', 'failed') order by id desc"):
+        if status == "done":
+            break
+        count += 1
+    return count
+
+
+def _run(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    kraken: Kraken,
+    memory: Client,
+    run_id: int,
+    clock: Callable[[], datetime],
+    env: Mapping[str, str],
+    claude: str,
+    model: str | None,
+    timeout_s: float,
+) -> RunResult:
+    recover_pending(conn, kraken)
+    markets = allowed(kraken.pairs(), load_excluded(settings.markets_file))
+    save_prices(conn, run_id, kraken.tickers(list(markets)))
+    settle_due(conn, kraken, run_id, clock())
+    _save_values(conn, kraken, run_id)
+    if not available(memory):  # without its memory the agent would learn nothing
+        return RunResult("skipped", "the memory daemon does not answer; start it with `make daemon-start`")
+    reported = reported_in(memory)
+    offered = next_evidence(conn, reported)
+    result = _ask_agent(settings, run_id, clock(), env, claude, model, timeout_s)
+    if result.status == "done":
+        still_missing = set(next_evidence(conn, reported))
+        mark_offered(conn, [item for item in offered if item in still_missing])
+    return result
+
+
+def _save_values(conn: sqlite3.Connection, kraken: Kraken, run_id: int) -> None:
+    bids = latest_bids(conn)
+    for portfolio in (AGENT, HOLD):
+        value = portfolio_value(kraken.balance(portfolio), bids)
+        conn.execute(
+            "insert into value(run_id, portfolio, total, largest_share, other_share) values (?, ?, ?, ?, ?)",
+            (run_id, portfolio, value.total, value.largest_share, value.other_share),
+        )
+
+
+def agent_command(
+    settings: Settings, run_id: int, now: datetime, session_id: str, claude: str, model: str | None
+) -> list[str]:
+    agents = agents_json(
+        {"reasoner": PROFILE, "memory": settings.memory_repo / "agents" / "memory.md"},
+        python=settings.memory_repo / ".venv" / "bin" / "python",
+        data_dir=settings.memory_data_dir,
+    )
+    prompt = (
+        f"Run {run_id} of the trading system, {stamp(now)}: observe the market, forecast, trade if it is worth it, and "
+        "learn from what was settled."
+    )
+    argv = ["-p", prompt, "--session-id", session_id, "--permission-mode", "dontAsk", "--output-format", "json"]
+    if model:
+        argv += ["--model", model]
+    config = settings.data_dir / "mcp.json"
+    config.write_text(json.dumps(_mcp_config(settings, run_id)), encoding="utf-8")
+    return [claude, *command(argv, agents=agents, settings_file=SETTINGS_FILE, mcp_config=config)[1:]]
+
+
+def _mcp_config(settings: Settings, run_id: int) -> dict[str, Any]:
+    server = {
+        "type": "stdio",
+        "command": sys.executable,
+        "args": ["-I", "-m", "gambler.server"],
+        "env": {
+            RUN_ENV: str(run_id),
+            "GAMBLER_DATA_DIR": str(settings.data_dir),
+            "SQ_DATA_DIR": str(settings.memory_data_dir),
+        },
+        "alwaysLoad": True,
+    }
+    return {"mcpServers": {SERVER_NAME: server}}
+
+
+def _ask_agent(
+    settings: Settings,
+    run_id: int,
+    now: datetime,
+    env: Mapping[str, str],
+    claude: str,
+    model: str | None,
+    timeout_s: float,
+) -> RunResult:
+    session_id = str(uuid.uuid4())
+    workdir = settings.data_dir / "work"  # empty: nothing of the project is in the agent's sight
+    workdir.mkdir(exist_ok=True)
+    process = subprocess.Popen(  # noqa: S603 - argv is built here; no shell
+        agent_command(settings, run_id, now, session_id, claude, model),
+        cwd=workdir,
+        env=scrubbed_env(env, data_dir=settings.memory_data_dir),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        _end_group(process)
+        return RunResult("failed", f"the agent took longer than {timeout_s:g} s", session_id)
+    finally:
+        _end_group(process)
+    return _result(stdout, stderr, process.returncode, session_id)
+
+
+def _end_group(process: subprocess.Popen[str]) -> None:
+    """End the agent and everything it started, such as its tool server."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(process.pid, signal.SIGKILL)
+    process.communicate()
+
+
+def _result(stdout: str, stderr: str, code: int, session_id: str) -> RunResult:
+    try:
+        answer = json.loads(stdout)
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict):
+        message = (stderr.strip() or stdout.strip() or "no output")[-300:]
+        return RunResult("limit" if _LIMIT.search(message) else "failed", f"exit code {code}: {message}", session_id)
+    usage = answer.get("modelUsage")
+    models = usage.values() if isinstance(usage, dict) else ()  # unlike `usage`, it includes the memory subagent
+    tokens = sum(int(model.get(kind, 0)) for model in models for kind in _TOKENS)
+    text = str(answer.get("result") or answer.get("subtype") or "")
+    status: RunStatus = "done"
+    if answer.get("is_error") or answer.get("subtype") != "success" or code != 0:
+        status = "limit" if _LIMIT.search(text) else "failed"
+    return RunResult(status, text[:2000], session_id, tokens, answer.get("total_cost_usd"))
+
+
+@contextlib.contextmanager
+def _lock(path: Path) -> Iterator[bool]:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with path.open("w") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
