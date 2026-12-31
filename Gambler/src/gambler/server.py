@@ -323,25 +323,36 @@ class Desk:
         follows: str,
         forecasts: list[NewForecast],
     ) -> str:
-        """The experiment and what belongs to it. What is refused is named and does not undo the rest."""
+        """The experiment and what belongs to it. What is refused is named and does not undo the rest.
+
+        If the exchange fails, the rest is not tried: each failure can take half a minute.
+        """
         experiment_id = start_experiment(
             conn, self._run_id, question, hypothesis, idea, _optional(follows), self._clock()
         )
-        lines = [experiment_id]
+        lines, outage = [experiment_id], False
         for number, new in enumerate(forecasts, 1):
+            if outage:
+                lines.append(f"forecast {number} NOT TRIED: the exchange failed before")
+                continue
             try:
                 made = self.forecast(conn, experiment_id, **new.model_dump(exclude={"positions"}))
             except (*_REFUSALS, DaemonUnavailable, ToolError) as exc:
                 without = ", so its positions were not opened" if new.positions else ""
                 lines.append(f"forecast {number} REFUSED{without}: {_why(exc)}")
+                outage = _is_outage(exc)
                 continue
             lines.append(f"forecast {number}: {made}")
             forecast_id = json.loads(made)["forecast_id"]
             for position in new.positions:
+                if outage:
+                    lines.append(f"{position.direction} {position.market} NOT TRIED: the exchange failed before")
+                    continue
                 try:
                     lines.append(self.open_position(conn, forecast_id, position.market, position.order))
                 except (*_REFUSALS, DaemonUnavailable, ToolError) as exc:
                     lines.append(f"{position.direction} {position.market} REFUSED: {_why(exc)}")
+                    outage = _is_outage(exc)
         return "\n".join(lines)
 
     def conclude(self, conn: sqlite3.Connection, experiment_id: str, verdict: Verdict, learned: str) -> str:
@@ -568,7 +579,8 @@ def build_server(desk: Desk) -> MCPServer:
         ],
     ) -> str:
         """Start an experiment, with its forecasts and positions in the same call. Returns the ids, and what was refused
-        and why: add that with `forecast` or `open_position`, never with a second experiment."""
+        and why: add that with `forecast` or `open_position`, never with a second experiment. After an error without
+        ids, look at `experiments` before you try again."""
         return await run(lambda conn: desk.experiment(conn, question, hypothesis, idea, follows, forecasts))
 
     @server.tool()
@@ -628,9 +640,8 @@ def build_server(desk: Desk) -> MCPServer:
         trailing_pct: TrailingPct,
         reasoning: WhyOrder,
     ) -> str:
-        """Open a position on a forecast that exists, with simulated money, or leave an order that waits.
-        Several on one forecast are possible: two coins against each other, a ladder of limit
-        orders, parts with different targets."""
+        """Open a position on a forecast that exists, with simulated money, or leave an order that waits. Several on one
+        forecast are possible: two coins against each other, a ladder of limit orders, parts with different targets."""
         order = Order(direction, usd, leverage, entry, entry_price, stop_pct, target_pct, trailing_pct, reasoning)
         return await run(lambda conn: desk.open_position(conn, forecast_id, market, order))
 
@@ -668,6 +679,10 @@ def utc_now() -> datetime:
 
 def _why(exc: Exception) -> str:
     return "the memory does not answer" if isinstance(exc, DaemonUnavailable) else str(exc)
+
+
+def _is_outage(exc: Exception) -> bool:
+    return isinstance(exc, KrakenError) and not exc.unknown_market
 
 
 def _optional(value: str) -> str | None:
