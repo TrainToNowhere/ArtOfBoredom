@@ -202,14 +202,13 @@ def _rules(conn: sqlite3.Connection, run_id: int, mode: str, now: datetime, stan
         "where f.run_id > ? and f.by_rule and f.due_at > ? order by f.made_at desc, f.id",
         (_last_run(conn, run_id, mode), stamp(now)),
     ).fetchall()
-    lines = []
-    for row in rows:
-        try:
-            state = standing(row["lesson_id"])
-        except DaemonUnavailable:
-            state = "unknown, the memory does not answer"
-        if state not in (None, "untested", "open", "refuted"):
-            lines.append(f"{row['lesson_id']} ({state}): {_forecast_line(row)}")
+    states: dict[str, str | None] = {}
+    try:
+        for lesson_id in dict.fromkeys(row["lesson_id"] for row in rows):
+            states[lesson_id] = standing(lesson_id)
+    except DaemonUnavailable:  # not asked again for every rule, because each question can take ten seconds
+        return "CONFIRMED RULES THAT ARE MET\nunknown: the memory does not answer"
+    lines = [f"{row['lesson_id']}: {_forecast_line(row)}" for row in rows if states[row["lesson_id"]] == "confirmed"]
     return _section("CONFIRMED RULES THAT ARE MET (you can open positions on these forecasts)", lines[:MAX_LINES])
 
 
