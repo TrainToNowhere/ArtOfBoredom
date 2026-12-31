@@ -43,6 +43,20 @@ def test_stats_reports_subtasks(
     )
 
 
+def test_stats_can_show_a_category_and_the_rest_after_the_total(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed(tmp_path, monkeypatch)
+    assert main(["stats"]) == 0
+    total = capsys.readouterr().out
+    assert main(["stats", "--category", "trading"]) == 0
+    out = capsys.readouterr().out
+    numbers = total.partition("\n")[2].partition("threshold")[0]
+    nothing = "cases with a new entry: 0\nsubtasks: 0\nneeded again: 0 (from another session: 0)\nrate: 0.00\n"
+    nothing += "question answered before: 0\n"
+    assert out == f"{total}\ncategory 'trading':\n{nothing}\nall other cases:\n{numbers}"
+
+
 @pytest.mark.parametrize(("cases", "reached"), [(39, "no"), (40, "yes")])
 def test_stats_threshold_counts_cases_with_a_new_entry(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, cases: int, reached: str
