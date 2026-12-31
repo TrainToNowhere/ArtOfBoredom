@@ -1,0 +1,60 @@
+import json
+from pathlib import Path
+
+from gambler.run import agent_command
+from gambler.server import SERVER_NAME
+from gambler.settings import load_settings
+from tests.conftest import T0
+
+CONFIG = Path(__file__).parents[2] / "config" / "trader-settings.json"
+DOMAINS = {
+    "kraken.com", "coindesk.com", "cointelegraph.com", "federalreserve.gov", "wikipedia.org", "investopedia.com",
+}  # fmt: skip
+
+
+def options(tmp_path: Path, model: str | None = None) -> dict[str, str]:
+    settings = load_settings({"HOME": "/h", "GAMBLER_DATA_DIR": str(tmp_path), "SQ_DATA_DIR": "/memory"})
+    argv = agent_command(settings, 7, T0, "the-session", "/bin/claude", model)
+    assert argv[0] == "/bin/claude"
+    assert "--strict-mcp-config" in argv
+    assert "--chrome" not in argv
+    return {flag: value for flag, value in zip(argv, argv[1:], strict=False) if flag.startswith("-")}
+
+
+def test_the_agent_has_its_tools_the_memory_and_the_web_but_no_files_and_no_shell(tmp_path: Path) -> None:
+    agents = json.loads(options(tmp_path)["--agents"])
+    assert set(agents) == {"reasoner", "memory"}
+    assert agents["reasoner"]["tools"] == ["Agent(memory)", "WebSearch", "WebFetch", "mcp__gambler"]
+    assert agents["reasoner"]["disallowedTools"] == ["mcp__silly_questions__*"]
+    assert all(tool.startswith("mcp__silly_questions__") for tool in agents["memory"]["tools"])
+
+
+def test_everything_that_is_not_listed_is_refused(tmp_path: Path) -> None:
+    given = options(tmp_path)
+    assert given["--permission-mode"] == "dontAsk"
+    assert given["--settings"] == str(CONFIG)
+    rules = json.loads(CONFIG.read_text(encoding="utf-8"))
+    web = {f"WebFetch(domain:{prefix}{domain})" for domain in DOMAINS for prefix in ("", "*.")}
+    assert set(rules["permissions"]["allow"]) == {"mcp__gambler", "Agent", "mcp__silly_questions__*", "WebSearch"} | web
+    assert {"Bash", "Read", "Edit", "Write", "NotebookEdit"} <= set(rules["permissions"]["deny"])
+
+
+def test_opus_is_the_default_model(tmp_path: Path) -> None:
+    assert json.loads(CONFIG.read_text(encoding="utf-8"))["model"] == "opus"
+    assert "--model" not in options(tmp_path)
+    assert options(tmp_path, "sonnet")["--model"] == "sonnet"
+
+
+def test_the_tool_server_knows_its_run(tmp_path: Path) -> None:
+    config = json.loads(Path(options(tmp_path)["--mcp-config"]).read_text(encoding="utf-8"))
+    assert set(config["mcpServers"]) == {SERVER_NAME}
+    assert config["mcpServers"][SERVER_NAME]["env"] == {
+        "GAMBLER_RUN": "7", "GAMBLER_DATA_DIR": str(tmp_path), "SQ_DATA_DIR": "/memory",
+    }  # fmt: skip
+
+
+def test_the_profile_names_every_tool_it_talks_about(tmp_path: Path) -> None:
+    prompt = json.loads(options(tmp_path)["--agents"])["reasoner"]["prompt"]
+    for name in ("briefing", "markets", "candles", "activity", "forecast", "base_rate", "order"):
+        assert f"`{name}`" in prompt
+    assert "EVIDENCE TO REPORT" in prompt
