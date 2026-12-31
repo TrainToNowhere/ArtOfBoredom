@@ -445,7 +445,7 @@ Local Unix domain socket. Operations: `hint(prompt, session)`, `capture(session,
 | Transcript lags behind the turn | Picked up by the next capture (offset-based, idempotent). |
 | Ambiguous question mapping | Candidates returned; no silent decision. |
 | Contradiction | Both answers kept and flagged. |
-| Stop hook loop | `stop_hook_active` check; at most one reminder per turn; Claude Code additionally caps consecutive stop-hook continuations [R31]. |
+| Stop hook loop | `stop_hook_active` check; at most one reminder per turn; none if the last message contains the text that a profile passes with `--unless-said` (used by Gambler); Claude Code additionally caps consecutive stop-hook continuations [R31]. |
 | Database corruption | Daemon keeps periodic SQLite backups. |
 | Claude Code feature change | Adapters are thin; Claude Code version stored per session to correlate breakage. |
 
