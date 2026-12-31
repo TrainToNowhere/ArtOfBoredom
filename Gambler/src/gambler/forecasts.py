@@ -1,5 +1,7 @@
 """Forecasts: "in ``hours`` hours the price is at least ``move_pct`` % above (or below) now", with a probability.
 
+The price can also be the relation of two coins: ETH/USD versus BTC/USD rises if ETH does better than BTC.
+
 The script fixes price, time and base rate when a forecast is made, and settles it with the price at its due time, no
 matter when the settling run happens. A settled forecast is evidence for the lessons it named beforehand, but only if
 it does not overlap another one that already counts for the lesson, in any market: coins mostly move together, so
@@ -11,12 +13,13 @@ import re
 import sqlite3
 import uuid
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Literal, Protocol
+from typing import Literal
 
 from gambler.book import parse, stamp, transaction
+from gambler.history import History
 from gambler.kraken import Candle, Interval, KrakenError, Ticker
 
 MAX_HOURS = 30 * 24
@@ -26,12 +29,10 @@ MIN_WINDOWS = 30
 MAX_OFFERS = 3
 MAX_EVIDENCE = 10  # per run
 MAX_REASONING = 500  # characters; the briefing shows it again
-MAX_PER_RUN = 5
 MAX_SPREAD = Decimal("0.01")
 MAX_OFF_MARKET = Decimal("0.005")
 SAME_DUE = 4  # due times closer than this part of the horizon are the same time
 SAME_MOVE = 2  # targets closer than this part of the move are the same target
-_STALE = timedelta(hours=1)  # a market without a candle for so long before the due time has stopped
 _LESSON_ID = re.compile(r"lesson_\w+")
 
 Reported = Callable[[str], set[datetime] | None]  # situations already in the memory; None: it does not know the lesson
@@ -39,10 +40,6 @@ Reported = Callable[[str], set[datetime] | None]  # situations already in the me
 
 class ForecastRejected(Exception):
     """The forecast could not be measured later."""
-
-
-class CandleSource(Protocol):
-    def candles(self, name: str, interval: Interval) -> list[Candle]: ...
 
 
 @dataclass(frozen=True)
@@ -103,17 +100,29 @@ def check_price(ticker: Ticker) -> None:
 
 
 def check_new(
-    conn: sqlite3.Connection, run_id: int, market: str, move_pct: Decimal, hours: int, price: Decimal, now: datetime
+    conn: sqlite3.Connection,
+    run_id: int,
+    market: str,
+    versus: str | None,
+    move_pct: Decimal,
+    hours: int,
+    price: Decimal,
+    now: datetime,
+    *,
+    at_most: int,
 ) -> None:
-    """Refuse a forecast that says nearly the same as an open one, and more than a few in one run.
+    """Refuse a forecast that says nearly the same as an open one, and more than ``at_most`` of the agent in one run.
 
     Many equal forecasts would dominate the statistics without teaching more than one.
     """
-    if conn.execute("select count(*) from forecast where run_id = ?", (run_id,)).fetchone()[0] >= MAX_PER_RUN:
-        raise ForecastRejected(f"no more than {MAX_PER_RUN} forecasts in one run")
+    made = conn.execute("select count(*) from forecast where run_id = ? and not by_rule", (run_id,)).fetchone()[0]
+    if made >= at_most:
+        raise ForecastRejected(f"no more than {at_most} forecasts in one run")
     due = now + timedelta(hours=hours)
     target = price * (1 + move_pct / 100)
-    for row in conn.execute("select * from forecast where market = ? and due_at > ?", (market, stamp(now))):
+    for row in conn.execute(
+        "select * from forecast where market = ? and versus is ? and due_at > ?", (market, versus, stamp(now))
+    ):
         other_move = Decimal(row["move_pct"])
         other_target = Decimal(row["price"]) * (1 + other_move / 100)
         same_time = abs(parse(row["due_at"]) - due) <= timedelta(hours=max(hours, row["hours"])) / SAME_DUE
@@ -122,13 +131,22 @@ def check_new(
         if same_time and same_target:
             raise ForecastRejected(
                 f"nearly the same forecast is open already: {row['id']}, at least {float(other_move):+g} % from "
-                f"{float(row['price']):g}, due {row['due_at']}. An order can rest on it"
+                f"{float(row['price']):g}, due {row['due_at']}. A position can rest on it"
             )
+
+
+def relation(candles: Sequence[Candle], others: Sequence[Candle]) -> list[Candle]:
+    """The candles of one market divided by those of another one. Only the closing prices mean anything."""
+    prices = {other.start: other.close for other in others}
+    return [
+        replace(candle, close=candle.close / prices[candle.start]) for candle in candles if prices.get(candle.start)
+    ]
 
 
 def make_forecast(
     conn: sqlite3.Connection,
     run_id: int,
+    experiment_id: str,
     market: str,
     move_pct: Decimal,
     hours: int,
@@ -139,16 +157,18 @@ def make_forecast(
     price: Decimal,
     base_rate: float,
     now: datetime,
+    versus: str | None = None,
+    by_rule: bool = False,
 ) -> str:
     check_forecast(move_pct, hours, probability, reasoning, lessons)
     forecast_id = f"fc_{uuid.uuid4().hex}"
     due = now + timedelta(hours=hours)
     with transaction(conn):
         conn.execute(
-            "insert into forecast(id, run_id, market, move_pct, hours, probability, base_rate, price, made_at, "
-            "due_at, reasoning) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (forecast_id, run_id, market, f"{move_pct:f}", hours, probability, base_rate, f"{price:f}")
-            + (stamp(now), stamp(due), reasoning.strip()),
+            "insert into forecast(id, run_id, experiment_id, by_rule, market, versus, move_pct, hours, probability, "
+            "base_rate, price, made_at, due_at, reasoning) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (forecast_id, run_id, experiment_id, by_rule, market, versus, f"{move_pct:f}", hours, probability)
+            + (base_rate, f"{price:f}", stamp(now), stamp(due), reasoning.strip()),
         )
         conn.executemany(
             "insert into forecast_lesson(forecast_id, lesson_id) values (?, ?)",
@@ -157,17 +177,16 @@ def make_forecast(
     return forecast_id
 
 
-def settle_due(conn: sqlite3.Connection, kraken: CandleSource, run_id: int, now: datetime) -> None:
+def settle_due(conn: sqlite3.Connection, history: History, run_id: int, now: datetime) -> None:
     """Settle every forecast that is due. If ``kraken`` fails, a forecast stays open for the next run."""
     due = conn.execute(
-        "select id, market, move_pct, hours, price, due_at from forecast "
-        "where due_at <= ? and id not in (select forecast_id from settlement) order by due_at, made_at, id",
+        "select * from forecast where due_at <= ? and id not in (select forecast_id from settlement) "
+        "order by due_at, made_at, id",
         (stamp(now),),
     ).fetchall()
-    known: dict[tuple[str, Interval], list[Candle]] = {}
     for row in due:
         try:
-            price = _price_at(kraken, known, row["market"], parse(row["due_at"]), row["hours"])
+            price = _price_at_due(history, row)
         except KrakenError as exc:
             if not exc.unknown_market:
                 continue
@@ -180,6 +199,15 @@ def settle_due(conn: sqlite3.Connection, kraken: CandleSource, run_id: int, now:
             )
             if came_true is not None:
                 _add_evidence(conn, row["id"])
+
+
+def _price_at_due(history: History, row: sqlite3.Row) -> Decimal | None:
+    due, hours = parse(row["due_at"]), row["hours"]
+    price = history.price_at(row["market"], due, hours)
+    if row["versus"] is None or price is None:
+        return price
+    other = history.price_at(row["versus"], due, hours)
+    return price / other if other else None
 
 
 def next_evidence(conn: sqlite3.Connection, reported: Reported) -> list[Evidence]:
@@ -233,26 +261,6 @@ def _add_evidence(conn: sqlite3.Connection, forecast_id: str) -> None:
         "where e.lesson_id = l.lesson_id and g.due_at > f.made_at and g.made_at < f.due_at)",
         (forecast_id,),
     )
-
-
-def _price_at(
-    kraken: CandleSource, known: dict[tuple[str, Interval], list[Candle]], market: str, due: datetime, hours: int
-) -> Decimal | None:
-    """The closing price of the last candle that ended by ``due``, from the finest candles that reach back so far:
-    minutes for 12 hours, 15 minutes for 7 days, hours for 30 days.
-
-    None if that candle ended too long before: a market has stopped, or the candles are too coarse for the horizon.
-    """
-    intervals: tuple[Interval, ...] = (1, 15, 60)
-    for interval in intervals:
-        if (market, interval) not in known:
-            known[market, interval] = kraken.candles(market, interval)
-        length = timedelta(minutes=interval)
-        ended = [candle for candle in known[market, interval] if candle.start + length <= due]
-        if ended:
-            gap = due - (ended[-1].start + length)
-            return ended[-1].close if gap <= min(_STALE, timedelta(hours=hours) / 4) else None
-    return None
 
 
 def _reached(before: Decimal, after: Decimal, move_pct: Decimal) -> bool:
