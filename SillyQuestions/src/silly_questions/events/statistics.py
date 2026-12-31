@@ -56,7 +56,7 @@ class SubtaskStats:
 
     cases: int  # with at least one subtask
     subtasks: int
-    needed_again: int  # an answer found was used by any later report
+    needed_again: int  # an answer or lesson found was used by any later report
     needed_elsewhere: int  # of these: used from another session than the one that found the answer
     answered_before: int  # an earlier step or case had already found an answer to the same question
 
@@ -65,20 +65,23 @@ class SubtaskStats:
         return self.needed_again / self.subtasks if self.subtasks else 0.0
 
 
-# found: answers that supersede nothing, with the case and step they solved (cases from before schema version 3 have no
-# steps: there the question stands for the step); version: such an answer and the
-# answers that later superseded it; found_use: their uses; subtask: one row per case and step.
+# entry: answers and lessons; found: entries that supersede nothing, with the case and step they solved (cases from
+# before schema version 3 have no steps: there the question stands for the step); version: such an entry and the
+# entries that later superseded it; found_use: their uses; subtask: one row per case and step.
 _SUBTASKS = """
-with recursive found(answer_id, question_id, session_id, case_id, recorded_at, position) as (
+with recursive entry(id, question_id, supersedes) as (
+    select id, question_id, supersedes from answer
+    union all select id, question_id, supersedes from lesson
+), found(answer_id, question_id, session_id, case_id, recorded_at, position) as (
     select a.id, a.question_id, p.session_id, c.id, c.recorded_at, coalesce(s.position, 0)
-    from answer a
+    from entry a
     join protocol p on p.target_id = a.id and p.operation = 'create'
     join task_case c on p.occasion = 'case:' || c.id
     left join case_solution s on s.case_id = c.id and s.item_id = a.id and s.new = 1
     where a.supersedes is null and c.run_kind = :run_kind
 ), version(found_id, answer_id) as (
     select answer_id, answer_id from found
-    union select version.found_id, a.id from version join answer a on a.supersedes = version.answer_id
+    union select version.found_id, a.id from version join entry a on a.supersedes = version.answer_id
 ), found_use(found_id, session_id) as (
     select version.found_id, e.session_id
     from version join event e on e.item_id = version.answer_id
@@ -90,7 +93,9 @@ with recursive found(answer_id, question_id, session_id, case_id, recorded_at, p
         max(exists (select 1 from found o where o.question_id = f.question_id
             and (o.recorded_at, o.case_id, o.position) < (f.recorded_at, f.case_id, f.position)))
     from found f
-    where f.recorded_at >= :since
+    where f.recorded_at >= :since and (:category is null or :exclude <> exists (
+        select 1 from item_category i join category k on k.id = i.category_id
+        where i.item_id = f.case_id and lower(k.name) = lower(:category)))
     group by f.case_id, f.position, f.question_id
 )
 select count(distinct case_id), count(*), coalesce(sum(again), 0), coalesce(sum(elsewhere), 0),
@@ -177,10 +182,19 @@ class Statistics:
             mapping_corrections=corrections,
         )
 
-    def subtasks(self, *, since: datetime, run_kind: RunKind = "real") -> SubtaskStats:
+    def subtasks(
+        self, *, since: datetime, run_kind: RunKind = "real", category: str | None = None, exclude: bool = False
+    ) -> SubtaskStats:
         """Subtasks of the cases of one run kind recorded from ``since`` on, and how many of them were needed again.
 
-        Looking up an entry only shows that it was needed again, and an answer that supersedes another one updates an
-        entry; neither is a subtask."""
-        row = self._conn.execute(_SUBTASKS, {"run_kind": run_kind, "since": format_timestamp(since)}).fetchone()
+        Looking up an entry only shows that it was needed again, and an entry that supersedes another one updates it;
+        neither is a subtask. ``category`` limits the count to cases with that category, with ``exclude`` to all others;
+        ``answered_before`` always looks at the earlier cases of every category."""
+        params = {
+            "run_kind": run_kind,
+            "since": format_timestamp(since),
+            "category": category,
+            "exclude": exclude,
+        }
+        row = self._conn.execute(_SUBTASKS, params).fetchone()
         return SubtaskStats(*row)
