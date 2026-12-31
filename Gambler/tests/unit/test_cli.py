@@ -24,9 +24,13 @@ class FakeTimer(Timer):
         self.command: list[str] | None = None
         self.env: dict[str, str] = {}
         self.starts = 0
+        self.running = False
 
     def active(self) -> bool:
         return self.command is not None
+
+    def run_active(self) -> bool:
+        return self.running
 
     def next_run(self) -> str:
         return "soon"
@@ -91,6 +95,13 @@ def test_without_the_memory_nothing_starts(system: Setup, capsys: pytest.Capture
     assert system.timer.starts == 0
 
 
+def test_a_start_waits_for_a_run_that_outlived_the_stop(system: Setup, capsys: pytest.CaptureFixture[str]) -> None:
+    system.timer.running = True
+    assert system("start") == 1
+    assert "a run is still active" in capsys.readouterr().err
+    assert system.timer.starts == 0
+
+
 def test_stopping_a_stopped_system(system: Setup, capsys: pytest.CaptureFixture[str]) -> None:
     assert system("stop") == 0
     assert "not running" in capsys.readouterr().out
@@ -119,14 +130,17 @@ def test_five_failures_in_a_row_stop_the_system_and_a_new_start_gives_five_more(
     assert "the last 10 runs failed" in capsys.readouterr().out
 
 
-def test_status(system: Setup, book: sqlite3.Connection, capsys: pytest.CaptureFixture[str]) -> None:
+def test_status(
+    system: Setup, book: sqlite3.Connection, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "unmarked_cases", lambda path, sessions: [f"case of {sessions}"])
     forecast_id = make_forecast(
         book, 1, "BTC/USD", Decimal(-1), 1, 0.5, "r", ["lesson_a"], price=Decimal(60000), base_rate=0.5, now=T0
     )
     later = T0 + timedelta(hours=2)
     system.kraken.now = later
     settle_due(book, system.kraken, 1, later)
-    finish_run(book, 1, T0 + timedelta(seconds=90), "done", "I waited.\n" + "x" * 300, tokens=1500)
+    finish_run(book, 1, T0 + timedelta(seconds=90), "done", "I waited.\n" + "x" * 300, session_id="s", tokens=1500)
     start_run(book, later)
     system("start")
     capsys.readouterr()
@@ -137,6 +151,7 @@ def test_status(system: Setup, book: sqlite3.Connection, capsys: pytest.CaptureF
     assert "running, …" in out
     assert "forecasts: 1, of these settled: 1; trades: 0" in out
     assert f"lesson_a  2027-01-01T00:00:00Z  supports  {forecast_id}" in out
+    assert "without the category 'gambler', which SillyQuestions counts for H1: case of ['s']" in out
     system.memory.up = False
     system.timer.command = None
     assert system("status") == 0
