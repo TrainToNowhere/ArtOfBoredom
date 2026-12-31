@@ -193,6 +193,27 @@ def test_a_promising_pattern_is_not_forgotten_before_it_is_watched(book: sqlite3
     )
 
 
+def test_a_rule_whose_lesson_was_replaced_asks_for_a_new_watch(book: sqlite3.Connection) -> None:
+    prepare(book, 1)
+    patterns = [Pattern("BTC/USD", 60, (Term("change", 1, "at_least", 5),), 2, hours) for hours in range(1, 9)]
+    for i, p in enumerate(patterns):
+        pattern_id = store(book, 1, p, Finding(40, 30, 0.7, 0.4, (0.3, 0.3), 1.5, T0), T0 + timedelta(hours=i))
+        if i < 2:
+            ended = ("replaced or unknown", "refuted")[i]
+            book.execute("insert into watch values (?, 'exp_1', ?, 'x', ?)", (pattern_id, f"lesson_{i}", ended))
+    lines = section(text(book, 1), "PROMISING PATTERNS").splitlines()[1:]
+    assert "in 1 h" in lines[0] and lines[0].endswith("its lesson was replaced: watch it again for the new version")
+    assert len(lines) == 5 and not any("in 2 h" in line or "replaced" in line for line in lines[1:])
+
+
+def test_only_the_latest_check_of_a_pattern_says_whether_it_is_promising(book: sqlite3.Connection) -> None:
+    prepare(book, 1)
+    p = Pattern("BTC/USD", 60, (Term("change", 1, "at_least", 5),), 2, 3)
+    for hour, share in enumerate((0.8, 0.3)):
+        store(book, 1, p, Finding(40, 30, share, 0.4, (0.3, 0.3), 1.5, T0), T0 + timedelta(hours=hour))
+    assert section(text(book, 1), "PROMISING PATTERNS").splitlines()[1:] == ["none"]
+
+
 def test_a_stop_that_was_found_late_is_shown(book: sqlite3.Connection) -> None:
     prepare(book, 1)
     position_id = place(book, forecast(book, T0))
