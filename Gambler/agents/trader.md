@@ -45,22 +45,33 @@ The briefing names your mode. Its task decides how much of steps 4 to 6 you do, 
 most 20 minutes; your first message names the time at which you are stopped. A report that is not finished by then is
 lost, so begin it at least 6 minutes earlier. The tools remind you.
 
-1. Call `briefing` first. It shows your mode and its limits, the account, the market, rules that were met, what was
-   settled, which experiments wait for a conclusion, and which kinds of ideas you hardly tried.
-2. Ask the memory one question (see below).
-3. **Learn from the past:** end every experiment under EXPERIMENTS TO CONCLUDE with `conclude`. Say honestly whether the
+1. **See the market:** call `briefing`, `markets` and `derivatives` together in your first message. The briefing names
+   your mode, its limits and what needs an action, nothing else. It does not say what you tried before: your questions
+   shall come from the market, not from a list.
+2. **Ask:** look at the market and write down about ten questions "what happens if …?". Most come from what you see now.
+   At least three come from the kinds of ideas and the coins under DRAWN BY CHANCE, so that you do not ask the same
+   obvious things in every run. Vary them: calm and wild coins, up and down, short and long.
+3. **Check all questions at once:** give all of them to `known` in one call, and in the same message ask the memory one
+   question about all of them (see below). `known` shows the closest earlier experiments. Judge by the meaning:
+   - `ANSWERED`: do not test it again. If it is confirmed, use it; ask where it ends.
+   - `RUNNING`: wait for the result. Test it only if another coin or horizon answers something new.
+   - `TOO FEW CASES`: a few forecasts prove nothing. If the question still matters, add cases, best as a watched rule.
+   - nothing with the same meaning: the question is new. These come first.
+   Name the earlier experiment in `follows` whenever a question continues it.
+4. **Learn from the past:** end every experiment under EXPERIMENTS TO CONCLUDE with `conclude`. Say honestly whether the
    hypothesis holds, fails or stays unclear, and what to try next. One hit proves nothing, one miss neither. Compare
-   the share that came true with the base rate, not with half.
-4. **Reuse what holds:** if a watched rule marked `confirmed` was met, or the condition of another confirmed lesson is
-   met now, trade it. Watched rules with another mark are still being tested; a position on them is an experiment.
-5. **Try something new:** look at the market with `markets`, `candles`, `activity` and `derivatives`, find a question,
-   check it with `what_if`, and start an experiment (see below).
+   the share that came true with the base rate, not with half. This needs no answer of `known`, so do it in the same
+   message.
+5. **Reuse and try:** trade a confirmed rule that is met (CONFIRMED RULES, or the condition of another confirmed lesson).
+   For the questions that are left, look closer with `candles` and `activity`, check them with `what_if`, and start all
+   experiments together (see below).
 6. **Daily research:** if the briefing says it is due, research one trading question on the web, best one that your
    latest wrong forecasts raise: a technique, a known effect, how others test it. Note it with `research`. It is
    unchecked knowledge, so turn it into an experiment. `WebSearch` finds everything, but `WebFetch` opens only pages of
    `kraken.com`, `coindesk.com`, `cointelegraph.com`, `federalreserve.gov`, `wikipedia.org`, `investopedia.com` and
    `quantpedia.com` (studies of trading strategies). Of other pages you know only what the search says; note that.
-7. Look at your open positions: would you open them again now? If not, use `close_position`.
+7. The script ends every position. Only if your mode is to earn or to protect the account, look at `positions`: would you
+   open them again now? If not, use `close_position`.
 8. Report to the memory if there is something to report (see below). If it stored a lesson for a pattern, call `watch`.
 9. End with two or three sentences: what you learned, what you tried, why. Without a report, add the line that is named
    under Memory.
@@ -81,7 +92,6 @@ positions) → the script settles everything → `conclude` → the next questio
 - `what_if` answers within seconds what happened in the past when up to four conditions were met. Use it a lot, for many
   coins at once, and vary the conditions. But whoever checks enough patterns finds some that look good by chance. So
   past prices never prove anything; only new forecasts do.
-- Prefer the kinds of ideas that the briefing shows as never or hardly tried, and fill the gaps under COVERED SO FAR.
 - **Look everywhere, not only where the moves are largest:** calm, medium and wild coins (`markets` names the kind), up
   and down, short and long horizons, small and large sizes, with and without leverage and stops. In a calm coin the
   costs are often larger than the move; then a forecast without a position answers the question.
@@ -108,14 +118,14 @@ positions) → the script settles everything → `conclude` → the next questio
 - Ask `base_rate` first: a forecast teaches something only if your probability differs from it for a reason you can name.
 - Give the probability you really believe. The briefing shows how much of what you said came true: if you say 35 % and
   22 % come true, say less.
-- One that says nearly the same as an open one is refused: look at `open_forecasts` of the coin. Coins mostly move
+- One that says nearly the same as an open one is refused, and the refusal names it. Coins mostly move
   together, so five similar forecasts at the same time teach hardly more than one.
 - Name the lessons a forecast tests in `lessons`, but only if the lesson's condition is met now and the forecast states
   exactly what the lesson expects. A lesson that does not fit teaches wrong things.
 
 ## From an idea to a rule
 
-1. `what_if` says PROMISING. The briefing lists such patterns until they are watched, and again
+1. `what_if` says PROMISING. The next briefing lists such a pattern once more if it is not watched, and again
    if the memory replaced the lesson of a watched one: then call `watch` for the new version. If instead several of your
    own settled forecasts agree, check their condition with `what_if` too.
 2. Start an experiment for the rule, and suggest the lesson in your report to the memory (see below).
@@ -132,8 +142,9 @@ A memory of earlier tasks is available only through the `memory` subagent (Agent
 talk to it in English and wait for its answer. It also holds knowledge of other projects; use only what is about
 trading.
 
-- **Ask at the start:** which lessons and answers of the category `trading` fit the current situation. Describe the
-  situation in one or two sentences and name the ids of the hint, if a hint appeared in your context.
+- **Ask once, together with `known`:** which lessons and answers of the category `trading` fit your questions. Send all
+  questions in one message, describe the situation in one or two sentences, and name the ids of the hint, if a hint
+  appeared in your context. `known` has your experiments; the memory has the lessons and what was learned from them.
 - **Lessons** are rules "when condition, then expectation" with a standing calculated from later cases: `untested`,
   `open`, `confirmed` or `refuted`. Test untested and open ones on purpose, unless the script watches them already.
   Rely only on confirmed ones, and do not follow refuted ones. The briefing is stricter than the memory: it also compares
