@@ -1,0 +1,1 @@
+{"action":"market_order_filled","trade_id":"PAPER-00002","order_id":"PAPER-00001","side":"buy","pair":"BTCUSD","volume":0.01,"price":50724.249450000,"fee":2.02896997800000,"cost":507.24249450000,"mode":"paper","session":"none","workspace":"agent"}
