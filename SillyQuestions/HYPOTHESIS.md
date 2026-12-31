@@ -48,8 +48,9 @@ question of a case counts once.
 lesson existed then, so no number counted so far changed. `make stats CATEGORY=<name>` also shows one area separately,
 because many similar cases of one area could lift the rate alone.
 
-**Limited on 2026-12-31:** cases with the category `gambler` do not count for H1; `make stats` shows them separately. The
-sibling project Gambler runs by itself every 30 minutes and shares this memory. It could deliver the 40 cases within a
+**Limited on 2026-12-31:** cases with the category `gambler` do not count for H1, and neither does their use of other
+entries; `make stats` shows them separately. The sibling project Gambler runs by itself every 30 minutes and shares this
+memory. It could deliver the 40 cases within a
 few days, and H1 would then be decided by one kind of task that nobody gave. This was fixed before its first run: no
 case had this category, so no number counted so far changed. Cases in which a user researched trading count as before.
 
