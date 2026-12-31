@@ -31,10 +31,10 @@ def env(tmp_path: Path) -> Iterator[tuple[dict[str, str], DaemonHandle]]:
     h.stop()
 
 
-def run(name: str, payload: dict[str, Any] | str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+def run(name: str, payload: dict[str, Any] | str, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
     stdin = payload if isinstance(payload, str) else json.dumps(payload)
     return subprocess.run(
-        [sys.executable, "-m", f"silly_questions.hooks.{name}"],
+        [sys.executable, "-m", f"silly_questions.hooks.{name}", *args],
         input=stdin,
         capture_output=True,
         text=True,
@@ -125,6 +125,25 @@ def test_stop_blocks_once_when_report_is_due(env: tuple[dict[str, str], DaemonHa
     again = run("stop", base(tmp_path, stop_hook_active=True, last_assistant_message="done"), e)
     assert again.stdout == ""
     assert run("stop", base(tmp_path, last_assistant_message="done"), e).stdout == ""  # reminder already issued
+
+
+def test_stop_does_not_remind_a_reasoner_that_said_it_has_nothing_to_report(
+    env: tuple[dict[str, str], DaemonHandle], tmp_path: Path
+) -> None:
+    e, h = env
+    make_due(h)
+    option = ("--unless-said", "Nothing to report.")
+    said = base(tmp_path, last_assistant_message="I waited.\nNothing to report.")
+    assert run("stop", said, e, *option).stdout == ""
+    for payload, args in (
+        (base(tmp_path, last_assistant_message="I waited."), option),
+        (base(tmp_path), option),
+        (said, ()),
+        (said, ("--unless-said", "")),
+        (said, ("--unknown", "Nothing to report.")),
+    ):
+        make_due(h)
+        assert json.loads(run("stop", payload, e, *args).stdout)["decision"] == "block"
 
 
 def test_stop_without_memory_use_does_not_block_and_captures(
