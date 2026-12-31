@@ -1,11 +1,18 @@
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import pytest
 from silly_questions.daemon.client import DaemonError, DaemonUnavailable
+from silly_questions.store.db import open_store
 
-from gambler.memory import available, reported_in
+from gambler.memory import available, reported_in, unmarked_cases
 from tests.conftest import T0
+
+PROTOCOL = (
+    "insert into protocol(id, at, actor, session_id, operation, target_id, occasion, justification, run_kind) "
+    "values (?1, 't', 'memory', ?3, 'create', ?2, 'case:' || ?2, 'x', 'real')"
+)
 
 
 class FakeDaemon:
@@ -42,3 +49,23 @@ def test_a_missing_daemon_is_not_an_unknown_lesson() -> None:
 )
 def test_availability(answer: Any, expected: bool) -> None:
     assert available(FakeDaemon(answer)) is expected
+
+
+def test_cases_without_the_mark_are_found(tmp_path: Path) -> None:
+    path = tmp_path / "memory.db"
+    assert unmarked_cases(path, ["s1"]) == []
+    conn = open_store(path, tmp_path / "quarantine.db", vector_dim=4)
+    conn.execute("insert into task_family(id, created_at) values ('f', 't')")
+    conn.execute("insert into category values ('cat', 'Gambler', 't')")
+    for case, session in (("marked", "s1"), ("unmarked", "s2"), ("foreign", "s3")):
+        conn.execute("insert into memory_item(id, kind, created_at) values (?, 'case', 't')", (case,))
+        conn.execute(
+            "insert into task_case(id, task, language, success_criterion, criterion_set_at, verifiability, outcome, "
+            "verification, family_id, run_kind, recorded_at) "
+            "values (?, 'x', 'en', 'x', 't', 'human', 'open', 'none', 'f', 'real', 't')",
+            (case,),
+        )
+        conn.execute(PROTOCOL, (f"p_{case}", case, session))
+    conn.execute("insert into item_category(item_id, category_id) values ('marked', 'cat')")
+    conn.close()
+    assert unmarked_cases(path, ["s1", "s2"]) == ["unmarked"]
