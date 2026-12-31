@@ -13,7 +13,7 @@ import pytest
 from mcp.server.mcpserver import MCPServer
 from silly_questions.daemon.client import DaemonUnavailable
 
-from gambler import server
+from gambler import run, server
 from gambler.book import finish_run, start_run
 from gambler.forecasts import make_forecast
 from gambler.kraken import Kraken, KrakenError
@@ -136,6 +136,10 @@ def test_without_the_memory_the_agent_does_not_start_but_forecasts_are_settled(w
         ("echo oops >&2; exit 3", "failed", "exit code 3: oops"),
         ("exit 0", "failed", "exit code 0: no output"),
         ("echo \"You've hit your weekly limit\"; exit 1", "limit", "weekly limit"),
+        ("echo \"You've hit your limit · resets 3pm\"; exit 1", "limit", "3pm"),
+        ("echo \"You've hit your org's monthly spend limit\"; exit 1", "limit", "spend"),
+        ("echo \"You're out of extra usage\"; exit 1", "limit", "extra"),
+        ("echo 'Concurrent subagent limit reached'; exit 1", "failed", "subagent"),
         (f"echo '{json.dumps({**GOOD, 'is_error': True, 'result': 'Your session limit is hit'})}'", "limit", "hit"),
         (f"echo '{json.dumps({**GOOD, 'is_error': True, 'result': 'Not logged in'})}'", "failed", "Not logged in"),
         (f"echo '{json.dumps({'subtype': 'error_max_turns'})}'", "failed", "error_max_turns"),
@@ -165,6 +169,33 @@ def test_an_agent_that_takes_too_long_is_ended_with_its_children(world: World) -
     pytest.fail("the child still runs")
 
 
+def test_a_descendant_that_left_the_group_does_not_hold_up_the_run(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(run, "END_TIMEOUT_S", 0.1)
+    world.script("setsid sleep 3 & wait")
+    began = time.monotonic()
+    assert "longer than" in (world.run(timeout_s=0.3).reason or "")
+    assert time.monotonic() - began < 2
+
+
+def test_a_memory_that_ends_during_the_run_does_not_spoil_its_result(world: World) -> None:
+    make_forecast(
+        world.book, 1, "BTC/USD", Decimal(-1), 1, 0.5, "r", ["lesson_a"], price=Decimal(60000), base_rate=0.5, now=T0
+    )
+    world.kraken.now = T0 + timedelta(hours=2)
+    answers = iter([True, True, False])
+    call = world.memory.call
+
+    def ending(op: str, args: Mapping[str, Any]) -> Any:
+        world.memory.up = next(answers, False)
+        return call(op, args)
+
+    world.memory.call = ending  # type: ignore[method-assign]
+    assert (world.run().status, world.last()["tokens"]) == ("done", 10)
+    assert world.book.execute("select offered from evidence").fetchone()[0] == 0
+
+
 def test_a_failing_exchange_fails_the_run(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     def broken() -> None:
         raise KrakenError("no answer")
@@ -174,12 +205,24 @@ def test_a_failing_exchange_fails_the_run(world: World, monkeypatch: pytest.Monk
     assert world.last()["status"] == "failed"
 
 
-def test_an_unexpected_error_is_not_hidden_but_the_run_is_closed(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_unexpected_error_counts_as_a_failure_and_names_its_place(
+    world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     def broken() -> None:
-        raise RuntimeError
+        raise KeyError("ordermin")
 
     monkeypatch.setattr(world.kraken, "pairs", broken)
-    with pytest.raises(RuntimeError):
+    assert world.run() == RunResult("failed", "KeyError: 'ordermin'")
+    assert world.last()["reason"] == "KeyError: 'ordermin'"
+    assert "in broken" in capsys.readouterr().err
+
+
+def test_an_interrupted_run_is_closed(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    def interrupted() -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(world.kraken, "pairs", interrupted)
+    with pytest.raises(KeyboardInterrupt):
         world.run()
     assert (world.last()["status"], world.last()["reason"]) == ("failed", "interrupted")
 
