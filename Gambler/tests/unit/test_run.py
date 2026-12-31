@@ -235,6 +235,30 @@ def test_a_memory_that_ends_during_the_run_does_not_spoil_its_result(world: Worl
     assert world.book.execute("select offered from evidence").fetchone()[0] == 0
 
 
+def test_a_memory_that_fails_after_the_check_does_not_cost_the_run(world: World) -> None:
+    forecast(world.book, T0, move_pct=-1, hours=1, price=60000)
+    world.kraken.now = T0 + timedelta(hours=2)
+    call = world.memory.call
+
+    def only_health(op: str, args: Mapping[str, Any]) -> Any:
+        world.memory.up = op == "health"
+        return call(op, args)
+
+    world.memory.call = only_health  # type: ignore[method-assign]
+    assert world.run().status == "done"
+
+
+def test_a_rule_can_be_tested_in_every_run_although_runs_begin_a_little_late(world: World) -> None:
+    pattern = Pattern("BTC/USD", 60, (Term("change", 1, "at_least", 0),), 1.0, 1)
+    pattern_id = store(world.book, 1, pattern, Finding(9, 30, 0.6, 0.4, (0.1, 0.1), 1, T0), T0)
+    watch(world.book, pattern_id, "exp_1", "lesson_a", "untested", T0)
+    for hours, seconds in enumerate((9, 2, 5)):
+        world.kraken.now = T0 + timedelta(hours=hours, seconds=seconds)
+        world.run()
+    made = [row[0] for row in world.book.execute("select made_at from forecast order by made_at")]
+    assert made == [f"2027-01-01T0{hour}:00:00Z" for hour in range(3)]
+
+
 def test_a_failing_exchange_fails_the_run(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     def broken() -> None:
         raise KrakenError("no answer")
