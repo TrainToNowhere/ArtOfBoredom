@@ -1839,6 +1839,9 @@ def test_a_lesson_is_tested_by_a_later_report_and_read_with_its_evidence(
     items = ops.handle("search", {"question": "the api changes", "context": {}, "limit": 10}, None)["items"]
     [found] = [item for item in items if item["id"] == lesson_id]
     assert (found["kind"], found["standing"]) == ("lesson", "untested")
+    assert (found["supports"], found["contradicts"], found["base_rate"]) == (0, 0, 0.4)
+    assert found["refuted_versions"] == 0
+    assert ops.handle("get", {"id": lesson["question_id"]}, None)["active_lesson_ids"] == [lesson_id]
     assert all("standing" not in item for item in items if item["kind"] != "lesson")
     prompt = {"session_id": "s", "prompt": "the api changes, old logins fail"}
     ops._settings = replace(ops._settings, hint_threshold=0.0)
@@ -1869,10 +1872,64 @@ def test_a_lesson_is_tested_by_a_later_report_and_read_with_its_evidence(
                 "stance": "contradicts",
                 "began_at": "2026-01-01T01:00:00Z",
                 "verification": "self",
+                "raw_capture_ids": [],
             }
         ],
+        "previous_versions": [],
         "evidence": [first["case"]],
     }
+
+
+def test_a_replaced_lesson_keeps_its_refutation_visible(make_ops: Callable[..., MemoryOperations]) -> None:
+    ops, start = make_ops([0.0]), datetime(2026, 1, 1, tzinfo=UTC)
+    first = ops_write(ops, "record_report", report_args(lessons=[LESSON]), REPORT_CTX)
+    [old] = first["lessons"]
+    ops._write._clock = lambda: start + timedelta(hours=2)
+    capture = ops._write.append_raw_capture(
+        WriteContext("hook", "s1", None, "session:s1", "automatic raw capture"),
+        session_id="s1",
+        kind="transcript",
+        byte_start=0,
+        byte_end=5,
+        content="old logins work",
+        language="en",
+        redactions=[],
+    )
+    for minute in range(20):
+        evidence = {
+            "lesson": old,
+            "stance": "contradicts",
+            "began_at": f"2026-01-01T01:{minute:02}:00Z",
+            "verification": "logic",
+            "raw_capture_ids": [capture],
+            "justification": "tested in this case",
+        }
+        ops_write(ops, "record_report", report_args(lesson_evidence=[evidence]), REPORT_CTX)
+    assert ops.handle("get", {"id": old}, None)["evidence_cases"][0]["raw_capture_ids"] == [capture]
+    question = first["questions"]["new:q1"]
+    step = {**STEP, "question": question}
+    args = report_args(lessons=[{**LESSON, "content": "tokens fail", "supersedes": old}], questions=[], answers=[])
+    args |= {"sources": [], "aliases": [], "hypotheses": [], "case": {**args["case"], "questions": [step]}}
+    second = ops_write(ops, "record_report", args, REPORT_CTX)
+    [new] = second["lessons"]
+    lesson = ops.handle("get", {"id": new}, None)
+    assert (lesson["version"], lesson["standing"], lesson["supersedes"]) == (2, "untested", old)
+    assert lesson["previous_versions"] == [
+        {
+            "id": old,
+            "condition": "the api changes",
+            "content": "old logins fail",
+            "standing": "refuted",
+            "supports": 0,
+            "contradicts": 20,
+            "base_rate": 0.4,
+        }
+    ]
+    items = ops.handle("search", {"question": "the api changes", "context": {}, "limit": 50}, None)["items"]
+    assert [(i["id"], i["refuted_versions"]) for i in items if i["kind"] == "lesson"] == [(new, 1)]
+    assert ops.handle("get", {"id": question}, None)["active_lesson_ids"] == [new]
+    [solved] = ops.handle("get", {"id": second["case"]}, None)["decomposition"]
+    assert [(s["id"], s["status"]) for s in solved["solutions"]] == [(new, "active")]
 
 
 def test_a_lesson_stays_stored_when_it_cannot_be_indexed(make_daemon: Callable[..., DaemonHandle]) -> None:
