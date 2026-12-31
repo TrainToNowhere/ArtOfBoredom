@@ -1,4 +1,4 @@
-"""One run: prices, settlements, then the agent. Every way it can end is recorded in the book."""
+"""One run: prices, settlements, then the agent. The book records how it ended, unless another run was active."""
 
 import contextlib
 import fcntl
@@ -9,6 +9,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import traceback
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing
@@ -20,10 +21,9 @@ from typing import Any
 from silly_questions.daemon.client import DaemonClient, DaemonUnavailable
 from silly_questions.launcher import agents_json, command, scrubbed_env
 
-from gambler.book import RunStatus, finish_run, open_book, save_prices, stamp, start_run
-from gambler.briefing import latest_bids
+from gambler.book import RunStatus, finish_run, latest_bids, open_book, save_prices, stamp, start_run
 from gambler.forecasts import mark_offered, next_evidence, settle_due
-from gambler.kraken import Kraken, KrakenError
+from gambler.kraken import Kraken
 from gambler.markets import allowed, load_excluded
 from gambler.memory import TIMEOUT_S, Client, available, reported_in
 from gambler.server import RUN_ENV, SERVER_NAME
@@ -31,10 +31,12 @@ from gambler.settings import REPO, Settings
 from gambler.trading import AGENT, HOLD, portfolio_value, recover_pending
 
 AGENT_TIMEOUT_S = 20 * 60
+END_TIMEOUT_S = 5
 MAX_FAILURES = 5
 SETTINGS_FILE = REPO / "config" / "trader-settings.json"
 PROFILE = REPO / "agents" / "trader.md"
-_LIMIT = re.compile(r"\b(session|weekly|usage|opus|sonnet|\d+-hour) limit\b|limit reached", re.IGNORECASE)
+# Not just "limit reached": other limits, such as that of concurrent subagents, are no reason to wait.
+_LIMIT = re.compile(r"\b(session|weekly|usage|opus|sonnet|\d+-hour) limit\b|hit your .*limit|out of .*usage", re.I)
 _TOKENS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
 
 
@@ -66,7 +68,8 @@ def run_once(
         result = RunResult("failed", "interrupted")
         try:
             result = _run(conn, settings, kraken, memory, run_id, clock, env, claude, model, timeout_s)
-        except (KrakenError, DaemonUnavailable, OSError, ValueError) as exc:
+        except Exception as exc:  # whatever it was: it must count as a failure, so that the system can stop itself
+            traceback.print_exc()
             result = RunResult("failed", f"{type(exc).__name__}: {exc}")
         finally:
             finish_run(
@@ -115,8 +118,9 @@ def _run(
     offered = next_evidence(conn, reported)
     result = _ask_agent(settings, run_id, clock(), env, claude, model, timeout_s)
     if result.status == "done":
-        still_missing = set(next_evidence(conn, reported))
-        mark_offered(conn, [item for item in offered if item in still_missing])
+        with contextlib.suppress(DaemonUnavailable):  # then it is offered once more; the run itself went well
+            still_missing = set(next_evidence(conn, reported))
+            mark_offered(conn, [item for item in offered if item in still_missing])
     return result
 
 
@@ -201,7 +205,11 @@ def _end_group(process: subprocess.Popen[str]) -> None:
     """End the agent and everything it started, such as its tool server."""
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(process.pid, signal.SIGKILL)
-    process.communicate()
+    try:
+        process.communicate(timeout=END_TIMEOUT_S)
+    except subprocess.TimeoutExpired:  # a descendant in a session of its own still holds the pipes
+        for pipe in filter(None, (process.stdout, process.stderr)):
+            pipe.close()
 
 
 def _result(stdout: str, stderr: str, code: int, session_id: str) -> RunResult:
