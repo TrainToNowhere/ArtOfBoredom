@@ -10,7 +10,7 @@ import sqlite3
 import threading
 from collections.abc import Callable
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -22,13 +22,14 @@ from silly_questions.daemon.client import DaemonClient, DaemonUnavailable
 
 from gambler import briefing as text
 from gambler import patterns, positions
-from gambler.book import latest_prices, open_book
+from gambler.book import latest_prices, open_book, parse
 from gambler.experiments import (
     ExperimentRejected,
     Idea,
     Verdict,
     conclude,
     note_research,
+    require_open,
     start_experiment,
 )
 from gambler.forecasts import (
@@ -53,6 +54,8 @@ from gambler.settings import Settings, load_settings
 
 SERVER_NAME = "gambler"
 RUN_ENV = "GAMBLER_RUN"
+DEADLINE_ENV = "GAMBLER_DEADLINE"
+HURRY = timedelta(minutes=6)  # what a report to the memory needs, with some room
 ALL = "all"
 NONE = "none"
 _INTERVALS: dict[str, Interval] = {"1m": 1, "15m": 15, "1h": 60, "1d": 1440}
@@ -108,6 +111,7 @@ class Desk:
         reported: Reported,
         standing: Standing,
         clock: Callable[[], datetime],
+        deadline: datetime,
     ) -> None:
         self._settings = settings
         self._run_id = run_id
@@ -116,6 +120,7 @@ class Desk:
         self._reported = reported
         self._standing = standing
         self._clock = clock
+        self._deadline = deadline
         self._mode: Mode = MODES[DEFAULT]
         self._pairs: dict[str, Pair] | None = None
         self._lock = threading.Lock()
@@ -127,11 +132,17 @@ class Desk:
                 raise ToolError("this run is over")
             self._mode = MODES[run["mode"]]
             try:
-                return action(conn)
+                return action(conn) + self._hurry()
             except _REFUSALS as exc:
                 raise ToolError(str(exc)) from exc
             except DaemonUnavailable as exc:
                 raise ToolError("the memory does not answer") from exc
+
+    def _hurry(self) -> str:
+        left = self._deadline - self._clock()
+        if left > HURRY:
+            return ""
+        return f"\n\n{left // timedelta(minutes=1)} minutes left: report to the memory now, then end"
 
     def briefing(self, conn: sqlite3.Connection) -> str:
         return text.briefing(conn, self._run_id, self._mode, self._clock(), self._reported, self._standing)
@@ -186,7 +197,7 @@ class Desk:
     def base_rate(self, conn: sqlite3.Connection, market: str, versus: str, move_pct: float, hours: int) -> str:
         rate = self._base_rate(market, _optional(versus), _decimal(move_pct), hours)
         name = market if versus == NONE else f"{market} versus {versus}"
-        return f"{name} moved at least {move_pct:+g} % within {hours} h in {rate:.0%} of the past windows"
+        return f"{name} moved at least {move_pct:+g} % within {hours} h in {rate:.1%} of the past windows"
 
     def what_if(
         self, conn: sqlite3.Connection, scope: str, interval: str, when: list[Condition], move_pct: float, hours: int
@@ -217,7 +228,7 @@ class Desk:
         return (
             f"{pattern_id} {pattern.text}\n"
             f"since {finding.since:%Y-%m-%d}: {finding.hits} hits in {finding.windows} separate windows; it came true "
-            f"in {finding.share:.0%}, without the condition in {finding.base_rate:.0%}; mean move "
+            f"in {finding.share:.1%}, without the condition in {finding.base_rate:.1%}; mean move "
             f"{finding.mean_move:+.2f} %; advantage in the older half {finding.halves[0]:+.0%}, in the newer half "
             f"{finding.halves[1]:+.0%}\n{verdict}. Past prices are no proof."
         )
@@ -254,8 +265,7 @@ class Desk:
     ) -> str:
         move, other = _decimal(move_pct), _optional(versus)
         check_forecast(move, hours, probability, reasoning, lessons)
-        if conn.execute("select 1 from experiment where id = ?", (experiment_id,)).fetchone() is None:
-            raise ForecastRejected(f"unknown experiment {experiment_id!r}; start one first")
+        require_open(conn, experiment_id)
         if other == market:
             raise ForecastRejected("a market cannot be compared with itself")
         ticker = self._ticker(market)
@@ -265,7 +275,7 @@ class Desk:
             against = self._ticker(other)
             check_price(against)
             price /= against.last
-        check_new(conn, self._run_id, market, other, move, hours, price, now, at_most=self._mode.max_forecasts)
+        check_new(conn, self._run_id, market, other, move, hours, price, now, lessons, at_most=self._mode.max_forecasts)
         rate = self._base_rate(market, other, move, hours)
         forecast_id = make_forecast(
             conn,
@@ -315,11 +325,13 @@ class Desk:
             raise OrderRejected(f"there is no position {position_id}")
         ticker = self._kraken.tickers([row["market"]])[row["market"]]
         fresh = History(self._kraken)  # a stop may have been reached a minute ago
-        closed = positions.close_position(conn, fresh, self._mode.name, position_id, ticker, self._clock())
+        closed = positions.close_position(
+            conn, self._run_id, fresh, self._mode.name, position_id, ticker, self._clock()
+        )
         return f"position {position_id}: {closed.exit_reason}, {closed.pnl:+.2f} USD"
 
     def positions(self, conn: sqlite3.Connection) -> str:
-        return text.positions(conn, self._mode.name, self._clock())
+        return text.positions(conn, self._mode.name, self._clock(), text.MAX_POSITIONS)
 
     def limits(self, conn: sqlite3.Connection, market: str) -> str:
         pair, now = self._pair(market), self._clock()
@@ -570,7 +582,8 @@ def main() -> None:
     settings = load_settings()
     memory = DaemonClient(settings.memory_socket, TIMEOUT_S)
     run_id = int(os.environ[RUN_ENV])
-    desk = Desk(settings, run_id, settings.kraken(), reported_in(memory), standing_in(memory), utc_now)
+    deadline = parse(os.environ[DEADLINE_ENV])
+    desk = Desk(settings, run_id, settings.kraken(), reported_in(memory), standing_in(memory), utc_now, deadline)
     build_server(desk).run("stdio")  # stdout carries the protocol: nothing else may print to it
 
 
