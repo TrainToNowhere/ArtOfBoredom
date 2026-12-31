@@ -1,0 +1,103 @@
+"""The book: runs, prices, forecasts, settlements and trades in one SQLite file."""
+
+import sqlite3
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+
+from gambler.kraken import Ticker
+
+SCHEMA_VERSION = 1
+BUSY_TIMEOUT_S = 10
+RunStatus = Literal["done", "skipped", "limit", "failed"]
+_SCHEMA = Path(__file__).with_name("schema.sql")
+_TIME = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def stamp(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime(_TIME)
+
+
+def parse(text: str) -> datetime:
+    return datetime.fromisoformat(text)
+
+
+def open_book(path: Path) -> sqlite3.Connection:
+    """Open the book, created if missing. Several processes may use it: the run and the agent's tool server."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, timeout=BUSY_TIMEOUT_S, autocommit=True)
+    conn.row_factory = sqlite3.Row
+    conn.execute("pragma journal_mode = wal")
+    conn.execute("pragma foreign_keys = on")
+    with transaction(conn):
+        version = conn.execute("pragma user_version").fetchone()[0]
+        if version == 0:
+            for statement in _statements(_SCHEMA.read_text(encoding="utf-8")):
+                conn.execute(statement)
+            conn.execute(f"pragma user_version = {SCHEMA_VERSION}")
+        elif version != SCHEMA_VERSION:
+            raise ValueError(f"{path} has version {version}, this code needs {SCHEMA_VERSION}")
+    return conn
+
+
+@contextmanager
+def transaction(conn: sqlite3.Connection) -> Iterator[None]:
+    conn.execute("begin immediate")
+    try:
+        yield
+    except BaseException:
+        conn.execute("rollback")
+        raise
+    conn.execute("commit")
+
+
+def start_run(conn: sqlite3.Connection, now: datetime) -> int:
+    """A new run. A run that never finished (crash, power cut) is closed as failed; the caller holds the run lock."""
+    with transaction(conn):
+        conn.execute(
+            "update run set status = 'failed', reason = 'interrupted', finished_at = ? where status = 'running'",
+            (stamp(now),),
+        )
+        run_id = conn.execute("insert into run(started_at) values (?)", (stamp(now),)).lastrowid
+    assert run_id is not None  # noqa: S101 - an insert always has one
+    return run_id
+
+
+def finish_run(
+    conn: sqlite3.Connection,
+    run_id: int,
+    now: datetime,
+    status: RunStatus,
+    reason: str | None = None,
+    *,
+    session_id: str | None = None,
+    tokens: int | None = None,
+    cost_usd: float | None = None,
+) -> None:
+    conn.execute(
+        "update run set finished_at = ?, status = ?, reason = ?, session_id = ?, tokens = ?, cost_usd = ? where id = ?",
+        (stamp(now), status, reason, session_id, tokens, cost_usd, run_id),
+    )
+
+
+def save_prices(conn: sqlite3.Connection, run_id: int, tickers: Mapping[str, Ticker]) -> None:
+    with transaction(conn):
+        conn.executemany(
+            "insert into price(run_id, market, ask, bid, last, volume_usd) values (?, ?, ?, ?, ?, ?)",
+            [
+                (run_id, market, float(t.ask), float(t.bid), float(t.last), float(t.volume_usd))
+                for market, t in tickers.items()
+            ],
+        )
+
+
+def _statements(script: str) -> Iterator[str]:
+    """The statements of ``script``. Not ``executescript``: it would commit the surrounding transaction."""
+    statement = ""
+    for line in script.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            yield statement
+            statement = ""
