@@ -103,6 +103,8 @@ erDiagram
 - **Question:** the index. Aliases hold other phrasings of it.
 - **Answer:** the knowledge, with its source and verification: `logic` (a check covered exactly this), `human` (the user
   confirmed it), `self` (own judgement) or `none`. An answer is never overwritten, only replaced by a newer one.
+- **Lesson:** a rule "when condition, then expectation". Only cases that began after it was written count for or against
+  it; from 20 of them on it can be confirmed or refuted.
 - **Case:** a finished task with its outcome and solution path: every question with all that raised it (the user's
   input, solutions of earlier questions) and what solved it. Similar cases form a task family.
 - **Hypothesis:** what was tried, including refuted attempts with their suspected cause.
@@ -124,5 +126,5 @@ erDiagram
 
 - The benefit is not proven yet; the full evaluation has not been run yet.
 - Write authorization raises the bar but is no isolation: a local process could open the database files directly.
-- There is no curator yet (merging questions, reviewing the quarantine) and no lessons from several cases. Both are
-  planned for stages 2 and 3.
+- There is no curator yet (merging questions, reviewing the quarantine); it is planned for stage 2. So nothing looks
+  for lessons across cases on its own: a lesson only comes from a report.
