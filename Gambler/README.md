@@ -75,6 +75,7 @@ Profit over a few weeks is mostly luck. The output says so until there are 20 se
   web pages of the domains in `config/trader-settings.json`. Everything else is refused.
 - **Remaining risk:** the memory is shared and also holds knowledge of other projects. A prepared web page could try to
   make the agent put some of it into a web search. The prompt forbids it; that is an instruction, not a barrier.
+  Claude Code also tells the agent the e-mail address of the account, and has no documented setting against it.
 
 ## Structure
 
