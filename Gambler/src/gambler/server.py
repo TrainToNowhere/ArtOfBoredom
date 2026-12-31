@@ -155,7 +155,7 @@ class Desk:
             f"select * from price where run_id = ? order by {_SORTS[sort]} limit ?",  # noqa: S608 - fixed words
             (self._run_id, limit),
         )
-        kinds = swings(conn, self._clock())
+        kinds = swings(conn)
         return "\n".join(text.market_line(row, kinds) for row in rows)
 
     def candles(self, conn: sqlite3.Connection, market: str, interval: str, limit: int) -> str:
