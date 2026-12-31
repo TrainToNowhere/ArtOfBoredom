@@ -28,6 +28,15 @@ def open_book(path: Path) -> sqlite3.Connection:
     """Open the book, created if missing. Several processes may use it: the run and the agent's tool server."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     conn = sqlite3.connect(path, timeout=BUSY_TIMEOUT_S, autocommit=True)
+    try:
+        _prepare(conn, path)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def _prepare(conn: sqlite3.Connection, path: Path) -> None:
     conn.row_factory = sqlite3.Row
     conn.execute("pragma journal_mode = wal")
     conn.execute("pragma foreign_keys = on")
@@ -39,7 +48,6 @@ def open_book(path: Path) -> sqlite3.Connection:
             conn.execute(f"pragma user_version = {SCHEMA_VERSION}")
         elif version != SCHEMA_VERSION:
             raise ValueError(f"{path} has version {version}, this code needs {SCHEMA_VERSION}")
-    return conn
 
 
 @contextmanager
