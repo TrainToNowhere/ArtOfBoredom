@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 RUN_SECONDS = 30 * 60
+DAY_SECONDS = 24 * 60 * 60
 
 
 @dataclass(frozen=True)
@@ -61,7 +62,8 @@ def parse_modes(text: str) -> list[Mode]:
 def whose_turn(modes: Sequence[Mode], now: datetime) -> Mode:
     """The modes take turns with every half hour, so that they see the same market.
 
-    Every round begins with another mode: hourly candles end at the full hour, and no mode shall always come later.
+    Every round begins with another mode, and so does every day: candles end at the full hour and at midnight, and no
+    mode shall always come later.
     """
-    turn = int(now.timestamp() // RUN_SECONDS)
-    return modes[(turn + turn // len(modes)) % len(modes)]
+    turn, day = int(now.timestamp() // RUN_SECONDS), int(now.timestamp() // DAY_SECONDS)
+    return modes[(turn + turn // len(modes) + day) % len(modes)]
