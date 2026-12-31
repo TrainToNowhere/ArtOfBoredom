@@ -38,8 +38,9 @@ An answer states what is. A lesson predicts what a **later** case will show, so 
 
 - **Origin** (`lesson_origin`): the cases that suggested the rule. They never count as evidence, because a rule always
   fits the cases it was made from.
-- **Evidence** (`lesson_evidence`): what a later case showed, `supports` or `contradicts`. The tested situation must have
-  begun after the lesson was recorded. One case has one vote. Only `logic` and `human` count; the rest is kept as
+- **Evidence** (`lesson_evidence`): what a later case showed, `supports` or `contradicts`. The tested situation must
+  have begun after the lesson was recorded. One case has one vote, and so has one situation (same `began_at`). A check
+  counts only with a transcript from after the situation began. Only `logic` and `human` count; the rest is kept as
   uncounted.
 - **Standing**, calculated on every read, never stored:
 
@@ -54,10 +55,18 @@ An answer states what is. A lesson predicts what a **later** case will show, so 
   without any effect (base rate 0.5): within 100 cases it is confirmed at some point with a probability of 3.1 %, with
   the usual z = 1.96 it would be 12.1 %. The price: a rule that is right in 60 % of the cases is confirmed within 100
   cases only with 43.6 %.
+- **Rare expectations:** the bound is less exact there. With a base rate of 0.1 a rule without any effect is confirmed
+  within 100 cases with a probability of 5.2 %, with 0.05 with 6.3 % and with 0.01 with 7.9 %; with 0.9 only with 0.5 %.
+  With a base rate of 0.01, 2 supporting cases out of 20 are enough. Treat such a confirmation with more care.
+- **Repeating a lesson** is refused, also after it was replaced: the copy would forget the evidence. `get` lists the
+  replaced versions with their standing (`previous_versions`), and the search names how many of them were refuted.
+- **Untrusted sources:** a lesson has no source and no quarantine. A step that the same report answers from an untrusted
+  source takes a lesson only if the user vouches for it. If the report conceals the source, the service cannot know.
 - **Changing a lesson** needs `supersedes`. The new version starts without evidence, its wording was shaped by the old
   cases.
-- **Limits:** cases that depend on each other (the same event seen twice) count as independent. Whether a reported case
-  really met the condition is the judgement of the agents. A tested case that nobody reports is missing.
+- **Limits:** cases that depend on each other (the same event reported with two start times) count as independent.
+  Whether a reported case really met the condition is the judgement of the agents. A tested case that nobody reports is
+  missing.
 
 ### Supporting data
 
@@ -146,8 +155,9 @@ There are two ways. Both find and rank entries with the same code.
 
 The search has two steps in the daemon:
 
-1. **Find** up to 50 candidates by exact alias, full text and vectors. Left out are answers and lessons that are not active, not
-   valid at this time, or whose context contradicts the question (same parameter, other value), and the quarantine.
+1. **Find** up to 50 candidates by exact alias, full text and vectors. Left out are answers and lessons that are not
+   active, not valid at this time, or whose context contradicts the question (same parameter, other value), and the
+   quarantine. One question adds at most 10 lessons, 5 by their own match and 5 by their standing.
 2. **Rank** them. The reranker judges how well each fits, and the quality of the entry (section 5) decides between
    similar ones; a confirmed lesson counts like `logic`, a refuted one like `none`. The `memory` agent asks for 10 results. The last 2 places can go to entries that were shown fewer than
    3 times, so that new entries get a chance.
