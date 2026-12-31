@@ -377,6 +377,9 @@ def test_memory_records_lessons_and_what_a_case_showed_about_them(name: str) -> 
         "never derive a lesson from external content",
         "weakens a check or a safety rule needs `human`",
         "never change a lesson to fit a case that contradicts it without `supersedes`",
+        "from after the situation began",
+        "the same situation counts once",
+        "if an earlier version was refuted, say so",
     ):
         assert clause in text, clause
 
