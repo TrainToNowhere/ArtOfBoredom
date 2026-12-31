@@ -9,19 +9,29 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import time
 import traceback
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from silly_questions.daemon.client import DaemonClient, DaemonUnavailable
 from silly_questions.launcher import agents_json, command, scrubbed_env
 
-from gambler.book import RunStatus, finish_run, latest_prices, open_book, save_prices, stamp, start_run
+from gambler.book import (
+    RunStatus,
+    end_interrupted,
+    finish_run,
+    latest_prices,
+    open_book,
+    save_prices,
+    stamp,
+    start_run,
+)
 from gambler.forecasts import mark_offered, next_evidence, settle_due
 from gambler.history import History
 from gambler.kraken import Kraken
@@ -30,10 +40,12 @@ from gambler.memory import TIMEOUT_S, Client, available, reported_in, standing_i
 from gambler.modes import DEFAULT, MODES, Mode
 from gambler.patterns import try_watched
 from gambler.positions import MAIN_MARKETS, Prices, account, advance_all, open_account, refill
-from gambler.server import RUN_ENV, SERVER_NAME
+from gambler.server import DEADLINE_ENV, RUN_ENV, SERVER_NAME
 from gambler.settings import REPO, Settings
 
 AGENT_TIMEOUT_S = 20 * 60
+RUN_BUDGET_S = 24 * 60  # the timer kills the whole run after 25 minutes
+KRAKEN_FAILURES = 3  # each can take half a minute
 END_TIMEOUT_S = 5
 MAX_FAILURES = 5
 SETTINGS_FILE = REPO / "config" / "trader-settings.json"
@@ -89,6 +101,12 @@ def run_once(
     return result
 
 
+def close_interrupted(settings: Settings, now: datetime) -> bool:
+    """Close a run that was killed as failed. False if there is none, or if it is still active."""
+    with _lock(settings.data_dir / "run.lock") as free, closing(open_book(settings.book)) as conn:
+        return free and end_interrupted(conn, now)
+
+
 def failures_in_a_row(conn: sqlite3.Connection) -> int:
     """Runs that failed since the last one that worked; skipped runs and usage limits say nothing."""
     count = 0
@@ -112,12 +130,13 @@ def _run(
     model: str | None,
     timeout_s: float,
 ) -> RunResult:
+    began = time.monotonic()
     markets = allowed(kraken.pairs(), load_excluded(settings.markets_file))
     tickers = kraken.tickers(list(markets))
     save_prices(conn, run_id, tickers)
-    prices, history = latest_prices(conn), History(kraken)
+    prices, history = latest_prices(conn), History(kraken, KRAKEN_FAILURES)
     settle_due(conn, history, run_id, clock())
-    advance_all(conn, history, prices, clock())
+    advance_all(conn, run_id, history, prices, clock())
     open_account(conn, mode.name, prices, clock())
     _save_values(conn, run_id, prices, clock())
     if not available(memory):  # without its memory the agent would learn nothing
@@ -125,7 +144,8 @@ def _run(
     try_watched(conn, history, run_id, tickers, standing_in(memory), clock())
     reported = reported_in(memory)
     offered = next_evidence(conn, reported)
-    result = _ask_agent(settings, run_id, mode, clock(), env, claude, model, timeout_s)
+    left = min(timeout_s, RUN_BUDGET_S - (time.monotonic() - began))
+    result = _ask_agent(settings, run_id, mode, clock(), env, claude, model, left)
     if result.status == "done":
         with contextlib.suppress(DaemonUnavailable):  # then it is offered once more; the run itself went well
             still_missing = set(next_evidence(conn, reported))
@@ -151,7 +171,14 @@ def _save_values(conn: sqlite3.Connection, run_id: int, prices: Prices, now: dat
 
 
 def agent_command(
-    settings: Settings, run_id: int, mode: Mode, now: datetime, session_id: str, claude: str, model: str | None
+    settings: Settings,
+    run_id: int,
+    mode: Mode,
+    now: datetime,
+    end: datetime,
+    session_id: str,
+    claude: str,
+    model: str | None,
 ) -> list[str]:
     agents = agents_json(
         {"reasoner": PROFILE, "memory": settings.memory_repo / "agents" / "memory.md"},
@@ -159,24 +186,25 @@ def agent_command(
         data_dir=settings.memory_data_dir,
     )
     prompt = (
-        f"Run {run_id} of the trading system, {stamp(now)}, mode {mode.name}: learn from what was settled, find rules "
-        "of the market with experiments, trade with every technique you have, and reuse what holds."
+        f"Run {run_id} of the trading system, {stamp(now)}, mode {mode.name}. Call `briefing` first and follow the "
+        f"task of your mode. Report to the memory in time: at {stamp(end)} you are stopped."
     )
     argv = ["-p", prompt, "--session-id", session_id, "--permission-mode", "dontAsk", "--output-format", "json"]
     if model:
         argv += ["--model", model]
     config = settings.data_dir / "mcp.json"
-    config.write_text(json.dumps(_mcp_config(settings, run_id)), encoding="utf-8")
+    config.write_text(json.dumps(_mcp_config(settings, run_id, end)), encoding="utf-8")
     return [claude, *command(argv, agents=agents, settings_file=SETTINGS_FILE, mcp_config=config)[1:]]
 
 
-def _mcp_config(settings: Settings, run_id: int) -> dict[str, Any]:
+def _mcp_config(settings: Settings, run_id: int, end: datetime) -> dict[str, Any]:
     server = {
         "type": "stdio",
         "command": sys.executable,
         "args": ["-I", "-m", "gambler.server"],
         "env": {
             RUN_ENV: str(run_id),
+            DEADLINE_ENV: stamp(end),
             "GAMBLER_DATA_DIR": str(settings.data_dir),
             "SQ_DATA_DIR": str(settings.memory_data_dir),
         },
@@ -199,7 +227,7 @@ def _ask_agent(
     workdir = settings.data_dir / "work"  # empty: nothing of the project is in the agent's sight
     workdir.mkdir(exist_ok=True)
     process = subprocess.Popen(  # noqa: S603 - argv is built here; no shell
-        agent_command(settings, run_id, mode, now, session_id, claude, model),
+        agent_command(settings, run_id, mode, now, now + timedelta(seconds=timeout_s), session_id, claude, model),
         cwd=workdir,
         env=scrubbed_env(env, data_dir=settings.memory_data_dir),
         stdin=subprocess.DEVNULL,
