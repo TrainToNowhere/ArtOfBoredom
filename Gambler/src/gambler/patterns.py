@@ -11,7 +11,7 @@ import random
 import sqlite3
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, astuple, dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Literal
@@ -32,6 +32,7 @@ from gambler.forecasts import (
 )
 from gambler.history import History
 from gambler.kraken import Candle, Interval, KrakenError, Ticker
+from gambler.memory import LessonUnreadable
 
 BTC = "BTC/USD"
 MOST_TRADED = "top20"
@@ -46,6 +47,7 @@ Signal = Literal[
     "hour", "weekday",
 ]  # fmt: skip
 _CLOCK = frozenset({"hour", "weekday"})
+_WITHOUT_CANDLES = _CLOCK | {"streak"}
 Hit = tuple[datetime, bool, float, float]  # when, came true, base rate of the coin, move in percent
 
 
@@ -60,6 +62,10 @@ class Term:
     op: Literal["at_least", "at_most"]
     value: float
 
+    def __post_init__(self) -> None:
+        if self.signal in _WITHOUT_CANDLES:
+            object.__setattr__(self, "candles", 1)
+
 
 @dataclass(frozen=True)
 class Pattern:
@@ -68,6 +74,10 @@ class Pattern:
     when: tuple[Term, ...]
     move_pct: float
     hours: int
+
+    def __post_init__(self) -> None:
+        """One spelling for the same pattern, so that a refuted one is known in any order of its conditions."""
+        object.__setattr__(self, "when", tuple(sorted(set(self.when), key=astuple)))
 
     @property
     def text(self) -> str:
@@ -230,6 +240,8 @@ def try_watched(
     ).fetchall():
         try:
             state = standing(row["lesson_id"])
+        except LessonUnreadable:
+            continue
         except DaemonUnavailable:
             return  # the next run tries again
         if state in (None, "refuted"):
