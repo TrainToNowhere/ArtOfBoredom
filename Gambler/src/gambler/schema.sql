@@ -131,9 +131,11 @@ create table position (
     exit_price real,
     exit_reason text,
     pnl real,
+    ended_in integer references run(id),  -- the run that found it closed or cancelled
     check ((entry = 'market') = (entry_level is null)),
     check ((status in ('open', 'closed')) = (entry_price is not null)),
-    check ((status in ('closed', 'cancelled')) = (pnl is not null))
+    check ((status in ('closed', 'cancelled')) = (pnl is not null)),
+    check ((pnl is null) = (ended_in is null))
 ) strict;
 create index position_forecast on position(forecast_id);
 
