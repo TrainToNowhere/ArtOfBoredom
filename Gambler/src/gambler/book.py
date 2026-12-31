@@ -101,6 +101,15 @@ def save_prices(conn: sqlite3.Connection, run_id: int, tickers: Mapping[str, Tic
         )
 
 
+def latest_bids(conn: sqlite3.Connection) -> dict[str, float]:
+    """The last known bid of every market, also of one that has closed since."""
+    rows = conn.execute(
+        "select market, bid from price where (market, run_id) in "
+        "(select market, max(run_id) from price group by market)"
+    )
+    return dict(tuple(row) for row in rows)
+
+
 def _statements(script: str) -> Iterator[str]:
     """The statements of ``script``. Not ``executescript``: it would commit the surrounding transaction."""
     statement = ""
