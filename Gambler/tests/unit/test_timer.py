@@ -28,6 +28,7 @@ def test_the_timer_starts_a_run_at_minute_0_and_30() -> None:
     [argv] = systemd.calls
     assert argv[:3] == ["systemd-run", "--user", "--unit=gambler"]
     assert "--on-calendar=*:0/30" in argv
+    assert "--property=RuntimeMaxSec=25min" in argv
     assert "--setenv=PATH=/bin" in argv
     assert argv[-4:] == ["--", "/python", "-m", "gambler.cli"]
 
@@ -41,6 +42,9 @@ def test_stopping_ends_the_timer_but_not_a_running_run() -> None:
 def test_state_and_next_run() -> None:
     assert Timer(FakeSystemd(active=True)).active()
     assert not Timer(FakeSystemd()).active()
+    systemd = FakeSystemd(active=True)
+    assert Timer(systemd).run_active()
+    assert systemd.calls[0][-1] == "gambler.service"
     assert Timer(FakeSystemd()).next_run() == "Fri 2027-01-01 12:30:00 CET"
 
 
