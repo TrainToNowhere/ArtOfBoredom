@@ -12,6 +12,7 @@ from tests.unit.test_server import TOOLS
 CONFIG = Path(__file__).parents[2] / "config" / "trader-settings.json"
 DOMAINS = {
     "kraken.com", "coindesk.com", "cointelegraph.com", "federalreserve.gov", "wikipedia.org", "investopedia.com",
+    "quantpedia.com",
 }  # fmt: skip
 
 
