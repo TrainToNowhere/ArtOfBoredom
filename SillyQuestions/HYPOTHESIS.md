@@ -50,7 +50,7 @@ because many similar cases of one area could lift the rate alone. The total stay
 
 ## Decision rule
 
-- **Go** (continue with stage 2: curator, lessons, ranking calibration from statistics): B − A ≥ 20 pp on the variants
+- **Go** (continue with stage 2: curator, lessons found across cases, ranking calibration from statistics): B − A ≥ 20 pp on the variants
   **and** B − D ≥ 10 pp on the variants **and** the 95 % lower bounds of both > 0 **and** cost ratio ≤ 1.5 **and**
   harm rate ≤ 5 % **and** D active.
 - **No-go** (hypothesis refuted or not worth it): B − A ≤ 0 on the variants, or D active and B − D ≤ 0 on the variants,
@@ -113,4 +113,5 @@ without the fact (at most 1 of 3 runs solved) and succeed when the fact is given
 
 ## Out of scope for stage 1
 
-Curator and memory maintenance, lessons, calibrated ranking weights (stage 2/3 of the design).
+Curator and memory maintenance, lessons, calibrated ranking weights (stage 2/3 of the design). Lessons written with a
+report were added on 2026-12-31, ahead of the curator.
