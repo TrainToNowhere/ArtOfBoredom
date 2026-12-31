@@ -7,6 +7,8 @@ from pathlib import Path
 
 from gambler.kraken import Pair, Ticker
 
+FEE = Decimal("0.004")
+SLIPPAGE = Decimal("0.0005")
 MIN_ORDER_USD = Decimal(10)
 MAX_SHARE_OF_VOLUME = Decimal("0.01")  # paper trading fills any amount at the best price; thin markets would not
 
@@ -20,7 +22,11 @@ def allowed(pairs: Mapping[str, Pair], excluded: Collection[str]) -> dict[str, P
     return {name: pair for name, pair in pairs.items() if pair.online and pair.base not in excluded}
 
 
-def order_limits(pair: Pair, ticker: Ticker) -> tuple[Decimal, Decimal]:
-    """The smallest and the largest order in USD. The largest can be below the smallest: the market is too thin."""
-    smallest = max(MIN_ORDER_USD, pair.cost_min, pair.order_min * ticker.ask)
-    return smallest, ticker.volume_usd * MAX_SHARE_OF_VOLUME
+def order_limits(pair: Pair, ticker: Ticker, traded_usd: Decimal) -> tuple[Decimal, Decimal]:
+    """The smallest and the largest order in USD, costs included.
+
+    ``traded_usd`` is what the agent already traded in this market within 24 hours: otherwise many small orders would
+    get around the limit. The largest order can be below the smallest: then the market allows none now.
+    """
+    smallest = max(MIN_ORDER_USD, pair.cost_min, pair.order_min * ticker.ask * (1 + SLIPPAGE) * (1 + FEE))
+    return smallest, max(ticker.volume_usd * MAX_SHARE_OF_VOLUME - traded_usd, Decimal(0))
