@@ -13,7 +13,7 @@ and why), `2026-12-22-silly-questions-memory-design.md` (reasons and decisions).
    it answers**.
 3. In a later task the same or a similar question finds the entry again.
 4. Every search, every display and every reported use leaves an event. The statistics per entry are calculated from
-   these events; `make stats` also reads the answers, cases and protocol. No counter is stored.
+   these events; `make stats` also reads the answers, lessons, cases and protocol. No counter is stored.
 
 ## 1. What is stored
 
@@ -114,8 +114,8 @@ flowchart TB
    existing piece of evidence, not that the evidence shows the claim.
 4. **Mapping.** For each question the agent searches first. A known question is reused, and a new phrasing becomes an
    alias. A new question needs a reason why none of the existing ones fits.
-5. **Solution path.** The report lists every question as a numbered step, with what raised it, and every answer and
-   hypothesis names its step (section 3). The service rejects a report with a gap in the path.
+5. **Solution path.** The report lists every question as a numbered step, with what raised it, and every answer,
+   hypothesis and lesson names its step (section 3). The service rejects a report with a gap in the path.
 6. **New or updated?** If the memory has no answer for this context, a new answer is created. If an active answer is
    outdated or incomplete, the new one supersedes it.
 7. **Writing.** `record_report` writes all knowledge in one transaction, each entry with its justification. An invalid
@@ -124,7 +124,7 @@ flowchart TB
    is `low` or `unknown`, and its answers go to the quarantine. They are not searched (only their number is shown at the
    question), and nothing can release them yet; `make quarantine-ls` lists them. Their question and source are in the
    main store.
-9. **After the write.** New questions, aliases and the case are indexed for the search, the case joins a similar task
+9. **After the write.** New questions, aliases, lessons and the case are indexed for the search, the case joins a similar task
    family, and the reported uses are recorded as events. A use with an unknown id gives only a warning and is missing
    from the statistics.
 
@@ -240,7 +240,7 @@ task: 'Fix the login of the billing page'
 
 ## 5. Statistics per entry
 
-`get` on an answer or case returns them (`Statistics.item_stats`):
+`get` on an answer, case or lesson returns them (`Statistics.item_stats`):
 
 | Value | Calculation |
 |---|---|
