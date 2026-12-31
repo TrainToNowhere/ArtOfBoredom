@@ -49,7 +49,7 @@ flowchart LR
 1. **Script:** it stores the prices, settles what is due, plays stops and targets, and makes a forecast for every watched
    rule whose condition is met.
 2. **Market:** the agent calls `briefing`, `markets` and `derivatives` in one message. The briefing names the mode, the
-   limits and what needs an action: experiments to conclude, evidence to report, confirmed rules that are met. It does
+   limits, the account, the quality of the forecasts, what chance has drawn, and what needs an action: experiments to conclude, evidence to report, confirmed rules that are met. It does
    not show what was tried before, because that would steer the questions.
 3. **Questions:** most come from the market. At least three come from kinds of ideas and coins that chance has drawn.
 4. **Check:** `known` shows the closest earlier experiments for all questions in one call. In the same message the agent
