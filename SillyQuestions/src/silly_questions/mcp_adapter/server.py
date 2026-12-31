@@ -201,7 +201,8 @@ class ReportLessonEvidence(_ReportEntry):
         description="ISO 8601 time with zone when the tested situation began; must be later than the lesson."
     )
     verification: Verification = Field(
-        description="How the outcome was verified. Only logic and human count; they need raw_capture_ids."
+        description="How the outcome was verified. Only logic and human count; they need a raw capture from after "
+        "began_at."
     )
     raw_capture_ids: list[str] = Field(description="Raw capture ids that show the outcome; [] if none.")
     justification: Justification
