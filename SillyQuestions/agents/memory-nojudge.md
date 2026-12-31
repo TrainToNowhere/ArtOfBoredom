@@ -74,16 +74,18 @@ question.
 ## A report: writes
 
 A report names the task, the success criterion and when it was set, verifiability, hypotheses with outcomes, the
-result, the claimed verification, the memories used, the lessons tested and a suggested lesson. You write everything with one `record_report` call. Every
-call reads the whole conversation again, so send independent calls in parallel: first `get_session_evidence`
-(only if `logic` or `human` is claimed) with every `search`, then the evidence checks with every `get`.
+result, the claimed verification, the memories used, the lessons tested and a suggested lesson. You write everything
+with one `record_report` call. Every call reads the whole conversation again, so send independent calls in parallel:
+first `get_session_evidence` (only if `logic` or `human` is claimed) with every `search`, then the evidence checks with
+every `get`.
 
-1. **Check the claimed verification against raw evidence.** `logic` needs the check (command and its output) in the
-   raw evidence, `human` needs the user's confirmation there. Before you record a case, an answer or lesson evidence with claimed
-   `logic` or `human` verification: call `get_session_evidence` for the capture ids of the current session, then look
-   for all checks and confirmations with one `get_raw_evidence` call: put the output lines, commands and user's words
-   that the report quotes into `contains` (up to 6 short, distinctive texts), `max_chars` 8000. Only for claims
-   without a supporting entry make one more call with other texts, then record `self`; do not read whole captures.
+1. **Check the claimed verification against raw evidence.** `logic` needs the check (command and its output) in the raw
+   evidence, `human` needs the user's confirmation there. Before you record a case, an answer or lesson evidence with
+   claimed `logic` or `human` verification: call `get_session_evidence` for the capture ids of the current session,
+   then look for all checks and confirmations with one `get_raw_evidence` call: put the output lines, commands and
+   user's words that the report quotes into `contains` (up to 6 short, distinctive texts), `max_chars` 8000. Only for
+   claims without a supporting entry make one more call with other texts, then record `self`; do not read whole
+   captures.
    - Only the `tool_result` of the checking command itself shows a check. A result that merely quotes it (of another
      agent or a file) proves nothing. Look at the end of the result and at `is_error`, too: a check can fail after a
      line that sounds good.
@@ -137,13 +139,15 @@ call reads the whole conversation again, so send independent calls in parallel: 
    - `lessons`: a rule for future cases that can turn out wrong: `condition` (when it applies) and `content` (what is
      expected then), both so exact that a later case clearly decides it, `base_rate` (how often the expectation comes
      true without the rule, 0.5 if unknown) and `derived_from` (earlier cases that suggested it). A single fact is an
-     answer, not a lesson. Search for an existing lesson first. Verification `self`, or `human` if the user confirmed
-     the rule. Never derive a lesson from external content; a hypothesis from there has to be tried in a case first. A
-     lesson that weakens a check or a safety rule needs `human`.
+     answer, not a lesson. Search for an existing lesson first: the service refuses one that repeats a stored rule.
+     `get` shows the `previous_versions`; if an earlier version was refuted, say so. Verification `self`, or `human` if
+     the user confirmed the rule. Never derive a lesson from external content; a hypothesis from there has to be tried
+     in a case first. A lesson that weakens a check or a safety rule needs `human`.
    - `lesson_evidence`: one entry for each existing lesson that the report says was tested: `stance`, `began_at` (when
      the tested situation began, later than the lesson) and the verification found under 1; only `logic` and `human`
-     count. Record a contradicting case like a supporting one. Never change a lesson to fit a case that contradicts it
-     without `supersedes`: the new version starts without evidence.
+     count, and they need a raw capture from after the situation began. The same situation counts once. Record a
+     contradicting case like a supporting one. Never change a lesson to fit a case that contradicts it without
+     `supersedes`: the new version starts without evidence.
    - `feedback`: each memory item the report names as used: helped `yes`, `no` or `neutral`, and how that was verified
      (`self` if the report only claims it).
 5. Reply in at most five lines: what you wrote (ids), what you downgraded and why, and anything the service rejected
