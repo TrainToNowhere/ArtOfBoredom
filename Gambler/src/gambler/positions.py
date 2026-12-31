@@ -150,6 +150,15 @@ def closed(position: Position, price: float, at: datetime, reason: str, *, maker
     )  # fmt: skip
 
 
+def paid(position: Position, at: datetime) -> float:
+    """The fees and margin costs of an opened position until ``at``."""
+    if position.closed_at is None or position.exit_price is None:
+        return position.entry_costs + _margin_costs(position, at)
+    fee = position.maker if position.exit_reason == "target" else position.taker
+    closing = position.volume * position.exit_price * fee
+    return position.entry_costs + _margin_costs(position, position.closed_at) + closing
+
+
 def cancelled(position: Position, at: datetime, reason: str) -> Position:
     return replace(position, status="cancelled", closed_at=at, exit_reason=reason, pnl=0.0)
 
@@ -158,12 +167,12 @@ def play(position: Position, candles: Sequence[Candle], length: timedelta) -> Po
     """What became of a waiting or open position during ``candles``."""
     for candle in candles:
         end = candle.start + length
-        low, high, first = float(candle.low), float(candle.high), float(candle.open)
+        low, high, first, last = (float(p) for p in (candle.low, candle.high, candle.open, candle.close))
         just_opened = position.status == "waiting"
         if just_opened:
             position = _entered(position, low, high, first, candle.start)
         if position.status == "open":
-            position = _left(position, low, high, first, end, just_opened)
+            position = _left(position, low, high, first, last, end, just_opened)
         position = replace(position, checked_until=end)
         if position.status == "closed":
             break
@@ -181,7 +190,9 @@ def _entered(position: Position, low: float, high: float, first: float, at: date
     return opened(position, _worse(position, price, opening=True), at) if reached else position
 
 
-def _left(position: Position, low: float, high: float, first: float, at: datetime, just_opened: bool) -> Position:
+def _left(
+    position: Position, low: float, high: float, first: float, last: float, at: datetime, just_opened: bool
+) -> Position:
     long, entry = position.sign > 0, position.price
     worst, best = (low, high) if long else (high, low)
     stops = [(level, reason) for level, reason in _stops(position, at) if (worst <= level if long else worst >= level)]
@@ -194,6 +205,8 @@ def _left(position: Position, low: float, high: float, first: float, at: datetim
         target = entry * (1 + position.sign * position.target_pct / 100)
         if best > target if long else best < target:
             return closed(position, target, at, "target", maker=True)
+    if just_opened:
+        best = last  # the only price of this candle that surely came after the opening
     peak = position.peak or entry
     return replace(position, peak=max(peak, best) if long else min(peak, best))
 
@@ -278,6 +291,12 @@ def load(conn: sqlite3.Connection, mode: str | None = None) -> list[Position]:
     rows = conn.execute(
         "select * from position where status in ('waiting', 'open') and (?1 is null or mode = ?1) order by id", (mode,)
     )
+    return [_position(row) for row in rows]
+
+
+def all_opened(conn: sqlite3.Connection, mode: str) -> list[Position]:
+    """Every position that was really opened, also those that have ended."""
+    rows = conn.execute("select * from position where mode = ? and entry_price is not null order by id", (mode,))
     return [_position(row) for row in rows]
 
 
