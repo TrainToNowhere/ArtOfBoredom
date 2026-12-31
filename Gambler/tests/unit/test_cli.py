@@ -167,3 +167,8 @@ def test_main_uses_the_real_places(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     monkeypatch.setattr(cli, "run_command", record)
     assert cli.main(["status"]) == 0
     assert seen[0].settings.data_dir == tmp_path
+
+
+def test_the_result_of_a_new_book(system: Setup, capsys: pytest.CaptureFixture[str]) -> None:
+    assert system("result") == 0
+    assert capsys.readouterr().out == "no run yet\n"
