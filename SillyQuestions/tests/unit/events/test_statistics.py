@@ -254,6 +254,18 @@ def test_a_lesson_counts_like_an_answer(conn: sqlite3.Connection) -> None:
     assert (s.cases, s.subtasks, s.needed_again, s.needed_elsewhere, s.answered_before) == (1, 2, 1, 1, 0)
 
 
+def test_a_category_name_ignores_case_in_every_alphabet(conn: sqlite3.Connection) -> None:
+    conn.execute("insert into category(id, name, created_at) values ('k1','Börse','2026-01-01T00:00:00Z')")
+    seed_case(conn, "c1", family_id="f1", task="t")
+    seed_lesson(conn, "l1", case_id="c1", question_id="q1")
+    conn.execute("insert into item_category(item_id, category_id) values ('c1','k1')")
+    since = datetime(2025, 1, 1, tzinfo=UTC)
+    assert stats(conn).subtasks(since=since, category="BÖRSE").subtasks == 1
+    assert stats(conn).subtasks(since=since, category="BÖRSE", exclude=True).subtasks == 0
+    assert stats(conn).subtasks(since=since, category="unknown").subtasks == 0
+    assert stats(conn).subtasks(since=since, category="unknown", exclude=True).subtasks == 1
+
+
 def test_a_category_and_the_rest_add_up_to_the_total(conn: sqlite3.Connection) -> None:
     conn.execute("insert into category(id, name, created_at) values ('k1','Trading','2026-01-01T00:00:00Z')")
     conn.execute("insert into category(id, name, created_at) values ('k2','other','2026-01-01T00:00:00Z')")
