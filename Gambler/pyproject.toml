@@ -1,0 +1,65 @@
+[project]
+name = "gambler"
+version = "0.1.0"
+description = "An agent that teaches itself to trade crypto coins with simulated money"
+requires-python = ">=3.14"
+dependencies = [
+    "mcp",
+    "silly-questions",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-cov",
+    "coverage>=7.10",
+    "pytest-asyncio",
+    "ruff",
+    "mypy",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gambler"]
+
+[tool.uv]
+# Only the launcher and the daemon client are imported here; the models run in the daemon's own environment.
+override-dependencies = ["sentence-transformers ; sys_platform == 'never'"]
+
+[tool.uv.sources]
+silly-questions = { path = "../SillyQuestions", editable = true }
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["live: tests that ask the real Kraken for prices"]
+
+[tool.coverage.run]
+source = ["gambler"]
+branch = true
+omit = ["*/__main__.py"]
+
+[tool.coverage.report]
+exclude_also = ['if __name__ == "__main__":']
+
+[tool.ruff]
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "S", "RUF100"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S108", "S603", "S607", "S608"]
+
+[tool.mypy]
+strict = true
+
+[[tool.mypy.overrides]]
+module = "silly_questions.*"
+ignore_missing_imports = true
