@@ -68,19 +68,20 @@ flowchart TB
 - **Lost evidence:** a line that was offered in 3 finished runs without being reported is no longer offered.
   `make trade-status` shows what is missing in the memory.
 - **Confirmed twice:** the memory compares a rule with the base rate it was made with. Gambler also compares it with the
-  base rates of the days of its tests. Until both agree, the tools call it `open`.
+  base rates of the days of its tests. Until both agree, `known` calls it `open`, and the briefing does not list it as confirmed.
 
 ## 4. How a question is checked with `known`
 
 1. A language model turns each question into a vector. It is `BAAI/bge-m3`, run by the daemon of SillyQuestions
    (operation `embed`, which stores nothing). Experiments are compared by question and hypothesis, research notes by
    their question.
-2. For each question the five closest are listed. Each one is described once, with its state:
+2. For each question the five closest are listed. Each one is described once, with the coins and horizons of its
+   forecasts and its state:
 
 | State | Meaning | What the agent should do |
 |---|---|---|
-| `ANSWERED` | its rule is confirmed or refuted, or it has a conclusion and at least 20 settled forecasts | not test it again; ask where it ends |
-| `RUNNING` | forecasts are open, or the script tests its rule | wait |
+| `ANSWERED` | all its rules are confirmed or refuted, or it has a conclusion and at least 20 settled forecasts | not test it again; ask where it ends |
+| `RUNNING` | forecasts are open, or the script still tests one of its rules | wait |
 | `TO CONCLUDE` | everything is settled | conclude it |
 | `TOO FEW CASES` | it has a conclusion, but fewer than 20 settled forecasts | add cases if it still matters, best as a watched rule |
 | `NEVER TESTED` | it has no forecast | test it |
@@ -91,7 +92,8 @@ flowchart TB
 
 A repeated question is not always a waste: a rule needs many independent cases. The state says whether more are needed.
 
-The vectors are kept in `data/vectors.db`, so that every text goes through the model only once. The file is only a cache
+The vectors are kept in `data/vectors.db`, under a hash of the text, so that every text
+goes through the model only once. The file is only a cache
 and can be deleted. If the daemon does not answer, `known` fails, but experiments are allowed then.
 
 ## 5. What the agent sees without asking
