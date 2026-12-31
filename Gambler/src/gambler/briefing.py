@@ -224,19 +224,25 @@ def _rules(conn: sqlite3.Connection, run_id: int, mode: str, now: datetime, stan
 
 
 def _promising(conn: sqlite3.Connection) -> str:
-    """Of earlier runs too, so that a rule is not lost if its lesson could not be stored in the same run."""
+    """The latest check of each, of earlier runs too, so that a rule is not lost if its lesson could not be stored.
+
+    First come rules that were watched until the memory replaced their lesson: the new version has no evidence yet.
+    """
     rows = conn.execute(
-        "select id, spec, share, windows, base_rate, max(made_at) from pattern where promising and spec not in "
-        "(select p.spec from pattern p join watch w on w.pattern_id = p.id) group by spec "
-        "order by max(made_at) desc limit ?",
+        "with watched as (select p.spec, w.ended from watch w join pattern p on p.id = w.pattern_id), "
+        "latest as (select *, max(made_at) from pattern group by spec) "
+        "select *, spec in (select spec from watched) replaced from latest where (promising or replaced) "
+        "and spec not in (select spec from watched where ended is null or ended = 'refuted') "
+        "order by replaced desc, made_at desc limit ?",
         (PATTERNS,),
     )
     lines = [
         f"{row['id']} {Pattern.load(row['spec']).text}: {row['share']:.1%} in {row['windows']} windows, "
         f"base rate {row['base_rate']:.1%}"
+        + ("; its lesson was replaced: watch it again for the new version" if row["replaced"] else "")
         for row in rows
     ]
-    return "PROMISING PATTERNS THAT NOBODY WATCHES (newest first)\n" + ("\n".join(lines) or "none")
+    return "PROMISING PATTERNS THAT ARE NOT WATCHED\n" + ("\n".join(lines) or "none")
 
 
 def _evidence(conn: sqlite3.Connection, reported: Reported) -> str:
