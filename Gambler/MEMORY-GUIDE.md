@@ -11,8 +11,8 @@ Related documents: `ARCHITECTURE.md` (the parts and a run), `README.md` (idea an
 1. There are two places. The **book** holds what happened: every question, forecast, trade and result. The **memory**
    (SillyQuestions) holds what was learned from it: lessons and answers.
 2. The script writes facts into the book. Only the `memory` agent writes into the memory, after checking a report.
-3. In every run the agent first asks its questions and then checks all of them against the book. Only what is still open goes to
-   the memory.
+3. In every run the agent first asks its questions and then checks all of them against the book. Only what is still open
+   goes to the memory.
 4. A rule is confirmed by counting, never by the judgement of the agent.
 
 ## 1. Which place holds what
@@ -71,7 +71,8 @@ flowchart TB
 - **Lost evidence:** a line that was offered in 3 finished runs without being reported is no longer offered.
   `make trade-status` shows what is missing in the memory.
 - **Confirmed twice:** the memory compares a rule with the base rate it was made with. Gambler also compares it with the
-  base rates of the days of its tests. Until both agree, `known` calls it `open`, and the briefing does not list it as confirmed.
+  base rates of the days of its tests. Until both agree, `known` calls it `open`, and the briefing does not list it as
+  confirmed.
 
 ## 4. How a question is checked with `known`
 
