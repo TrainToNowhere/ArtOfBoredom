@@ -32,7 +32,7 @@ from gambler.book import (
     stamp,
     start_run,
 )
-from gambler.forecasts import mark_offered, next_evidence, settle_due
+from gambler.forecasts import Evidence, mark_offered, next_evidence, settle_due
 from gambler.history import History
 from gambler.kraken import Kraken
 from gambler.markets import allowed, load_excluded
@@ -45,7 +45,7 @@ from gambler.settings import REPO, Settings
 
 AGENT_TIMEOUT_S = 20 * 60
 RUN_BUDGET_S = 24 * 60  # the timer kills the whole run after 25 minutes
-KRAKEN_FAILURES = 3  # each can take half a minute
+KRAKEN_PATIENCE_S = 90  # for failures of the exchange, each of which can take half a minute
 END_TIMEOUT_S = 5
 MAX_FAILURES = 5
 SETTINGS_FILE = REPO / "config" / "trader-settings.json"
@@ -130,20 +130,22 @@ def _run(
     model: str | None,
     timeout_s: float,
 ) -> RunResult:
-    began = time.monotonic()
+    began, start = time.monotonic(), clock()
     markets = allowed(kraken.pairs(), load_excluded(settings.markets_file))
     tickers = kraken.tickers(list(markets))
     save_prices(conn, run_id, tickers)
-    prices, history = latest_prices(conn), History(kraken, KRAKEN_FAILURES)
+    prices, history = latest_prices(conn), History(kraken, KRAKEN_PATIENCE_S)
     settle_due(conn, history, run_id, clock())
     advance_all(conn, run_id, history, prices, clock())
     open_account(conn, mode.name, prices, clock())
     _save_values(conn, run_id, prices, clock())
     if not available(memory):  # without its memory the agent would learn nothing
         return RunResult("skipped", "the memory daemon does not answer; start it with `make daemon-start`")
-    try_watched(conn, history, run_id, tickers, standing_in(memory), clock())
+    try_watched(conn, history, run_id, tickers, standing_in(memory), start.replace(second=0, microsecond=0))
     reported = reported_in(memory)
-    offered = next_evidence(conn, reported)
+    offered: list[Evidence] = []
+    with contextlib.suppress(DaemonUnavailable):  # it answered a moment ago; the briefing tries again
+        offered = next_evidence(conn, reported)
     left = min(timeout_s, RUN_BUDGET_S - (time.monotonic() - began))
     result = _ask_agent(settings, run_id, mode, clock(), env, claude, model, left)
     if result.status == "done":
