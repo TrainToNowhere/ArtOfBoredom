@@ -2,8 +2,10 @@
 
 import hashlib
 import json
+import math
 import sqlite3
 import subprocess
+import zlib
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -101,6 +103,18 @@ class FakeKraken:
 
     def derivatives(self) -> list[Derivative]:
         return [Derivative("ETH", -0.01, -0.2, 5e6), Derivative("BTC", 0.03, 0.1, 9e9)]
+
+
+def by_words(texts: Sequence[str]) -> tuple[str, list[list[float]]]:
+    """Instead of a language model: texts are close if they share words."""
+    vectors = []
+    for text in texts:
+        vector = [0.0] * 256
+        for word in text.lower().replace("?", " ").replace(".", " ").split():
+            vector[zlib.crc32(word.encode()) % 256] += 1
+        length = math.hypot(*vector)
+        vectors.append([value / length for value in vector])
+    return "words", vectors
 
 
 def forecast(book: sqlite3.Connection, now: datetime, **more: Any) -> str:
