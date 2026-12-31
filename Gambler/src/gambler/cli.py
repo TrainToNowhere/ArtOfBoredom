@@ -10,13 +10,13 @@ from datetime import datetime
 
 from silly_questions.daemon.client import DaemonClient, DaemonUnavailable
 
-from gambler.book import open_book, parse
+from gambler.book import BookError, open_book, parse
 from gambler.forecasts import unreported
 from gambler.kraken import Kraken, KrakenError
 from gambler.memory import TIMEOUT_S, Client, available, reported_in, standing_in, unmarked_cases
 from gambler.modes import DEFAULT, MODES, parse_modes, whose_turn
 from gambler.result import lessons_tested, report
-from gambler.run import MAX_FAILURES, RunResult, failures_in_a_row, run_once
+from gambler.run import MAX_FAILURES, RunResult, close_interrupted, failures_in_a_row, run_once
 from gambler.server import utc_now
 from gambler.settings import Settings, load_settings
 from gambler.timer import Timer, TimerError
@@ -73,7 +73,7 @@ def run_command(argv: Sequence[str], world: World) -> int:
         if args.command == "result":
             return _result(world)
         return _run(world, args.model, args.mode, args.timed)
-    except (KrakenError, TimerError) as exc:
+    except (BookError, KrakenError, TimerError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
@@ -88,7 +88,10 @@ def _modes(text: str) -> str:
 
 def _start(world: World, model: str | None, modes: str) -> int:
     if world.timer.active():
-        print(f"already running; next run: {world.timer.next_run()}")
+        print(
+            "already running; to change the mode or the model, run `make trade-stop` first; "
+            f"next run: {world.timer.next_run()}"
+        )
         return 0
     if world.timer.run_active():
         print("error: a run is still active; try again when it has finished (`make trade-status`)", file=sys.stderr)
@@ -96,7 +99,8 @@ def _start(world: World, model: str | None, modes: str) -> int:
     if not available(world.memory):
         print(f"error: {NO_MEMORY}", file=sys.stderr)
         return 1
-    world.kraken()  # fails now, not in every run, if the binary is missing
+    world.kraken()  # both fail now, not in every run
+    open_book(world.settings.book).close()
     command = [sys.executable, "-I", "-m", "gambler.cli", "run", "--timed", "--mode", modes]
     command += ["--model", model] if model else []
     world.timer.start(command, {key: world.env[key] for key in PASSED_ON if key in world.env})
@@ -125,6 +129,8 @@ def _result(world: World) -> int:
 
 
 def _run(world: World, model: str | None, modes: str, timed: bool) -> int:
+    if timed and _was_killed(world) and _stopped(world):
+        return 1
     result = run_once(
         world.settings,
         world.kraken(),
@@ -137,12 +143,28 @@ def _run(world: World, model: str | None, modes: str, timed: bool) -> int:
     )
     print(_outcome(result))
     if timed and result.status == "failed":
-        with closing(open_book(world.settings.book)) as conn:
-            failures = failures_in_a_row(conn)
-        if failures % MAX_FAILURES == 0:  # not `>=`: after a new start it gets as many tries again
-            world.timer.stop()
-            print(f"stopped the system: {failures} runs failed in a row")
+        _stopped(world)
     return 1 if result.status == "failed" else 0
+
+
+def _was_killed(world: World) -> bool:
+    """Whether the run before took too long and was killed; then it could not count its failure itself."""
+    try:
+        return close_interrupted(world.settings, world.clock())
+    except BookError:
+        world.timer.stop()  # no run could work
+        raise
+
+
+def _stopped(world: World) -> bool:
+    """After a failure: stop the system if there were too many in a row."""
+    with closing(open_book(world.settings.book)) as conn:
+        failures = failures_in_a_row(conn)
+    if failures % MAX_FAILURES:  # not `<`: after a new start it gets as many tries again
+        return False
+    world.timer.stop()
+    print(f"stopped the system: {failures} runs failed in a row")
+    return True
 
 
 def _status(world: World) -> int:
