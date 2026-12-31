@@ -254,11 +254,13 @@ def beats_fresh_rates(conn: sqlite3.Connection, lesson_id: str) -> bool:
     """Whether the evidence is also better than the base rates of the days on which it was collected.
 
     The memory compares it with the one base rate that a lesson got when it was made. If the market becomes livelier,
-    large moves happen more often, with the rule or without it.
+    large moves happen more often, with the rule or without it. Of a watched rule only the tests of the script count,
+    also if the agent tested it before.
     """
     cases, came_true, rate = conn.execute(
         "select count(*), sum(s.came_true), avg(f.base_rate) from evidence e join forecast f on f.id = e.forecast_id "
-        "join settlement s on s.forecast_id = f.id where e.lesson_id = ?",
+        "join settlement s on s.forecast_id = f.id where e.lesson_id = ? "
+        "and (f.by_rule or e.lesson_id not in (select lesson_id from watch))",
         (lesson_id,),
     ).fetchone()
     return bool(cases >= MIN_CASES and wilson_lower_bound(came_true, cases, Z) > rate)
