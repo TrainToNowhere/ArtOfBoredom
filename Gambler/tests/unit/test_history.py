@@ -3,6 +3,7 @@ from datetime import timedelta
 import pytest
 
 from gambler.history import History
+from gambler.kraken import KrakenError
 from tests.conftest import T0
 from tests.helpers import FakeKraken
 
@@ -29,3 +30,21 @@ def test_a_candle_that_began_before_the_position_does_not_count() -> None:
     start = T0 - timedelta(hours=1, seconds=-30)
     candles, _ = History(FakeKraken(T0)).since("BTC/USD", start, T0)
     assert candles[0].start == T0 - timedelta(minutes=59)
+
+
+def test_a_run_does_not_wait_for_an_exchange_that_keeps_failing() -> None:
+    kraken = FakeKraken(T0)
+    kraken.broken = {f"{name}/USD": KrakenError("no answer") for name in "ABCDE"}
+    kraken.broken["GONE/USD"] = KrakenError("EQuery:Unknown asset pair")
+    history = History(kraken, give_up_after=2)
+    history.candles("BTC/USD", 60)
+    for name in ("GONE", "GONE", "GONE", "A", "B", "C", "D"):
+        with pytest.raises(KrakenError):
+            history.candles(f"{name}/USD", 60)
+    assert [name for name, _ in kraken.asked] == ["BTC/USD"] + ["GONE/USD"] * 3 + ["A/USD", "B/USD"]
+    assert history.candles("BTC/USD", 60)
+    patient = History(kraken)
+    for _ in range(9):
+        with pytest.raises(KrakenError):
+            patient.candles("A/USD", 60)
+    assert len(kraken.asked) == 15
