@@ -27,7 +27,7 @@ Profit over a few weeks is mostly luck.
 
 ```
 every 30 minutes:  prices → settle forecasts, play stops and targets → test watched rules → agent
-agent:             market → questions → known and memory → what_if → experiments with forecasts and positions → report
+agent:             market → questions → known → memory and what_if → experiments with forecasts and positions → report
 ```
 
 1. **Experiment:** a question, a hypothesis, a kind of idea. `what_if` checks an idea against past prices first.
