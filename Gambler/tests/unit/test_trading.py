@@ -1,4 +1,5 @@
 import sqlite3
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
@@ -71,6 +72,7 @@ def test_selling_nearly_everything_leaves_no_rest(book: sqlite3.Connection, usd:
         ("buy", "NaN", {}, "usd"),
         ("sell", "2000", {}, "hold 1000"),
         ("buy", "100", {"reasoning": " "}, "reasoning"),
+        ("buy", "100", {"reasoning": "x" * 501}, "longer than 500"),
         ("buy", "100", {"forecast_id": "fc_unknown"}, "forecast"),
         ("buy", "100", {"pair": Pair("BTC/USD", "BTC", Decimal(1), Decimal(1), 8, True)}, "too thin"),
     ],
@@ -85,17 +87,37 @@ def test_refused_orders_never_reach_the_exchange(
     assert statuses(book) == []
 
 
-def test_a_forecast_of_another_run_or_market_does_not_allow_an_order(book: sqlite3.Connection) -> None:
+def test_an_order_rests_on_an_open_forecast_for_its_market_also_of_an_earlier_run(book: sqlite3.Connection) -> None:
     exchange = FakeExchange(USD="5000")
-    old = new_forecast(book)
-    other_market = new_forecast(book, market="ETH/USD")
+    earlier, other_market = new_forecast(book), new_forecast(book, market="ETH/USD")
     run_id = start_run(book, T0 + timedelta(minutes=30))
-    for forecast_id in (old, other_market):
-        with pytest.raises(OrderRejected, match="forecast"):
-            place_order(
-                book, exchange, run_id, pair=BTC, side="buy", usd=Decimal(100), forecast_id=forecast_id,
-                reasoning="why", ticker=PRICE, now=T0,
-            )  # fmt: skip
+
+    def place(forecast_id: str, after: timedelta) -> None:
+        place_order(
+            book, exchange, run_id, pair=BTC, side="buy", usd=Decimal(100), forecast_id=forecast_id,
+            reasoning="why", ticker=PRICE, now=T0 + after,
+        )  # fmt: skip
+
+    place(earlier, timedelta(minutes=30))
+    for forecast_id, after in ((other_market, timedelta(minutes=30)), (earlier, timedelta(hours=4))):
+        with pytest.raises(OrderRejected, match="not due yet"):
+            place(forecast_id, after)
+
+
+def test_many_small_orders_do_not_get_around_the_largest_order(book: sqlite3.Connection) -> None:
+    exchange = FakeExchange(USD="50000")
+    thin = replace(PRICE, volume_usd=Decimal(100_000))
+    values: dict[str, Any] = {"pair": BTC, "forecast_id": new_forecast(book), "reasoning": "why", "ticker": thin}
+    place_order(book, exchange, 1, side="buy", usd=Decimal(600), now=T0, **values)
+    with pytest.raises(OrderRejected, match="at most 400"):
+        place_order(book, exchange, 1, side="sell", usd=Decimal(500), now=T0, **values)
+    place_order(book, exchange, 1, side="sell", usd=Decimal(400), now=T0, **values)
+    with pytest.raises(OrderRejected, match="too thin"):
+        place_order(book, exchange, 1, side="buy", usd=Decimal(10), now=T0, **values)
+    values["forecast_id"] = make_forecast(
+        book, 1, "BTC/USD", Decimal(1), 48, 0.6, "why", [], price=PRICE.last, base_rate=0.3, now=T0
+    )
+    place_order(book, exchange, 1, side="buy", usd=Decimal(1000), now=T0 + timedelta(hours=25), **values)
 
 
 def test_a_refusal_of_the_exchange_is_recorded_as_failed(book: sqlite3.Connection) -> None:
