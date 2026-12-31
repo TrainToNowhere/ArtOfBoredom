@@ -12,6 +12,7 @@ from gambler.experiments import (
     concluded,
     ideas,
     note_research,
+    require_open,
     running,
     start_experiment,
     to_conclude,
@@ -42,12 +43,16 @@ def test_an_experiment_goes_from_the_question_to_the_next_one(book: sqlite3.Conn
     settle(book, second, False)
     [row] = to_conclude(book, 9)
     assert (row["settled"], row["came_true"], running(book, 9)) == (2, 1, [])
+    assert (row["probability"], row["base_rate"]) == (0.6, 0.25)
+    require_open(book, "exp_1")
     conclude(book, 1, "exp_1", "holds", " It works. ", T0)
     assert to_conclude(book, 9) == []
     [row] = concluded(book, 9)
     assert (row["verdict"], row["learned"], row["question"]) == ("holds", "It works.", "What if?")
     with pytest.raises(ExperimentRejected, match="conclusion already"):
         conclude(book, 1, "exp_1", "fails", "No.", T0)
+    with pytest.raises(ExperimentRejected, match="conclusion already"):
+        require_open(book, "exp_1")
     following = start_experiment(book, 1, " Where does it end? ", "At 5 %.", "reversal", "exp_1", T0)
     row = book.execute("select question, follows from experiment where id = ?", (following,)).fetchone()
     assert tuple(row) == ("Where does it end?", "exp_1")
@@ -65,6 +70,8 @@ def test_the_experiment_of_a_watched_rule_never_waits_for_a_conclusion(book: sql
     book.execute("insert into pattern values ('pat_1', 1, '{}', 20, 0.6, 0.5, 1, 'x')")
     book.execute("insert into watch values ('pat_1', 'exp_1', 'lesson_a', 'x', null)")
     assert (to_conclude(book, 9), running(book, 9)) == ([], [])
+    with pytest.raises(ExperimentRejected, match="watched rule"):
+        conclude(book, 1, "exp_1", "holds", "x", T0)
     book.execute("update watch set ended = 'refuted'")
     assert ids(to_conclude(book, 9)) == ["exp_1"]
 
@@ -96,7 +103,9 @@ def test_every_kind_of_idea_has_a_record_also_without_an_experiment(book: sqlite
             book, 1, MODES["explorative"], first, order, pair=pair(), ticker=PRICE, prices=PRICES,
             standing=lambda _: None, now=T0,
         )  # fmt: skip
-    book.execute("update position set status = 'closed', closed_at = 'x', exit_price = 1, pnl = -7.5 where id = 1")
+    book.execute(
+        "update position set status = 'closed', closed_at = 'x', exit_price = 1, pnl = -7.5, ended_in = 1 where id = 1"
+    )
     found = {item.idea: item for item in ideas(book)}
     assert list(found) == list(get_args(Idea))
     assert found["unusual"] == IdeaRecord("unusual", 0, 0, 0, 0, 0, 0, 0)
