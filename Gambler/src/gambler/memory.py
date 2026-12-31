@@ -1,7 +1,11 @@
 """Read-only questions to the memory daemon of SillyQuestions."""
 
-from collections.abc import Mapping
+import json
+import sqlite3
+from collections.abc import Mapping, Sequence
+from contextlib import closing
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Protocol
 
 from silly_questions.daemon.client import DaemonError, DaemonUnavailable
@@ -10,6 +14,7 @@ from gambler.book import parse
 from gambler.forecasts import Reported
 
 TIMEOUT_S = 10.0
+CATEGORY = "gambler"  # SillyQuestions counts cases with it separately
 _CHECKED = frozenset({"logic", "human"})  # the memory counts nothing else
 
 
@@ -40,3 +45,17 @@ def reported_in(client: Client) -> Reported:
         }
 
     return reported
+
+
+def unmarked_cases(memory_db: Path, sessions: Sequence[str]) -> list[str]:
+    """Cases reported in these sessions that lack ``CATEGORY``: the category is written by a language model."""
+    if not memory_db.exists():
+        return []
+    with closing(sqlite3.connect(f"{memory_db.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+        rows = conn.execute(
+            "select distinct c.id from task_case c join protocol p on p.target_id = c.id and p.operation = 'create' "
+            "where p.session_id in (select value from json_each(?)) and not exists (select 1 from item_category i "
+            "join category k on k.id = i.category_id where i.item_id = c.id and lower(k.name) = ?) order by c.id",
+            (json.dumps(sessions), CATEGORY),
+        ).fetchall()
+    return [row[0] for row in rows]
