@@ -21,14 +21,17 @@ from typing import Any
 from silly_questions.daemon.client import DaemonClient, DaemonUnavailable
 from silly_questions.launcher import agents_json, command, scrubbed_env
 
-from gambler.book import RunStatus, finish_run, latest_bids, open_book, save_prices, stamp, start_run
+from gambler.book import RunStatus, finish_run, latest_prices, open_book, save_prices, stamp, start_run
 from gambler.forecasts import mark_offered, next_evidence, settle_due
+from gambler.history import History
 from gambler.kraken import Kraken
 from gambler.markets import allowed, load_excluded
-from gambler.memory import TIMEOUT_S, Client, available, reported_in
+from gambler.memory import TIMEOUT_S, Client, available, reported_in, standing_in
+from gambler.modes import DEFAULT, MODES, Mode
+from gambler.patterns import try_watched
+from gambler.positions import MAIN_MARKETS, Prices, account, advance_all, open_account, refill
 from gambler.server import RUN_ENV, SERVER_NAME
 from gambler.settings import REPO, Settings
-from gambler.trading import AGENT, HOLD, portfolio_value, recover_pending
 
 AGENT_TIMEOUT_S = 20 * 60
 END_TIMEOUT_S = 5
@@ -56,6 +59,7 @@ def run_once(
     *,
     clock: Callable[[], datetime],
     env: Mapping[str, str],
+    mode: Mode = MODES[DEFAULT],
     claude: str = "claude",
     model: str | None = None,
     timeout_s: float = AGENT_TIMEOUT_S,
@@ -64,10 +68,10 @@ def run_once(
     with _lock(settings.data_dir / "run.lock") as free, closing(open_book(settings.book)) as conn:
         if not free:
             return RunResult("skipped", "another run is active")
-        run_id = start_run(conn, clock())
+        run_id = start_run(conn, clock(), mode.name)
         result = RunResult("failed", "interrupted")
         try:
-            result = _run(conn, settings, kraken, memory, run_id, clock, env, claude, model, timeout_s)
+            result = _run(conn, settings, kraken, memory, run_id, mode, clock, env, claude, model, timeout_s)
         except Exception as exc:  # whatever it was: it must count as a failure, so that the system can stop itself
             traceback.print_exc()
             result = RunResult("failed", f"{type(exc).__name__}: {exc}")
@@ -101,22 +105,27 @@ def _run(
     kraken: Kraken,
     memory: Client,
     run_id: int,
+    mode: Mode,
     clock: Callable[[], datetime],
     env: Mapping[str, str],
     claude: str,
     model: str | None,
     timeout_s: float,
 ) -> RunResult:
-    recover_pending(conn, kraken)
     markets = allowed(kraken.pairs(), load_excluded(settings.markets_file))
-    save_prices(conn, run_id, kraken.tickers(list(markets)))
-    settle_due(conn, kraken, run_id, clock())
-    _save_values(conn, kraken, run_id)
+    tickers = kraken.tickers(list(markets))
+    save_prices(conn, run_id, tickers)
+    prices, history = latest_prices(conn), History(kraken)
+    settle_due(conn, history, run_id, clock())
+    advance_all(conn, history, prices, clock())
+    open_account(conn, mode.name, prices, clock())
+    _save_values(conn, run_id, prices, clock())
     if not available(memory):  # without its memory the agent would learn nothing
         return RunResult("skipped", "the memory daemon does not answer; start it with `make daemon-start`")
+    try_watched(conn, history, run_id, tickers, standing_in(memory), clock())
     reported = reported_in(memory)
     offered = next_evidence(conn, reported)
-    result = _ask_agent(settings, run_id, clock(), env, claude, model, timeout_s)
+    result = _ask_agent(settings, run_id, mode, clock(), env, claude, model, timeout_s)
     if result.status == "done":
         with contextlib.suppress(DaemonUnavailable):  # then it is offered once more; the run itself went well
             still_missing = set(next_evidence(conn, reported))
@@ -124,18 +133,25 @@ def _run(
     return result
 
 
-def _save_values(conn: sqlite3.Connection, kraken: Kraken, run_id: int) -> None:
-    bids = latest_bids(conn)
-    for portfolio in (AGENT, HOLD):
-        value = portfolio_value(kraken.balance(portfolio), bids)
+def _save_values(conn: sqlite3.Connection, run_id: int, prices: Prices, now: datetime) -> None:
+    """Of all accounts, also of the modes that do not run now, so that they can be compared."""
+    for mode, hold_btc, hold_eth in conn.execute("select mode, hold_btc, hold_eth from account").fetchall():
+        state = account(conn, mode, prices, now)
+        while refill(conn, state):
+            state = account(conn, mode, prices, now)
+        in_coins = state.in_coins
+        others = sum(usd for market, usd in in_coins.items() if market not in MAIN_MARKETS)
+        hold = hold_btc * prices[MAIN_MARKETS[0]][0] + hold_eth * prices[MAIN_MARKETS[1]][0]
         conn.execute(
-            "insert into value(run_id, portfolio, total, largest_share, other_share) values (?, ?, ?, ?, ?)",
-            (run_id, portfolio, value.total, value.largest_share, value.other_share),
+            "insert into value(run_id, mode, total, hold, largest_share, exposure, other_share) "
+            "values (?, ?, ?, ?, ?, ?, ?)",
+            (run_id, mode, state.net, hold, max(in_coins.values(), default=0.0) / state.total)
+            + (state.exposure / state.total, others / state.total),
         )
 
 
 def agent_command(
-    settings: Settings, run_id: int, now: datetime, session_id: str, claude: str, model: str | None
+    settings: Settings, run_id: int, mode: Mode, now: datetime, session_id: str, claude: str, model: str | None
 ) -> list[str]:
     agents = agents_json(
         {"reasoner": PROFILE, "memory": settings.memory_repo / "agents" / "memory.md"},
@@ -143,8 +159,8 @@ def agent_command(
         data_dir=settings.memory_data_dir,
     )
     prompt = (
-        f"Run {run_id} of the trading system, {stamp(now)}: observe the market, forecast, trade if it is worth it, and "
-        "learn from what was settled."
+        f"Run {run_id} of the trading system, {stamp(now)}, mode {mode.name}: learn from what was settled, find rules "
+        "of the market with experiments, trade with every technique you have, and reuse what holds."
     )
     argv = ["-p", prompt, "--session-id", session_id, "--permission-mode", "dontAsk", "--output-format", "json"]
     if model:
@@ -172,6 +188,7 @@ def _mcp_config(settings: Settings, run_id: int) -> dict[str, Any]:
 def _ask_agent(
     settings: Settings,
     run_id: int,
+    mode: Mode,
     now: datetime,
     env: Mapping[str, str],
     claude: str,
@@ -182,7 +199,7 @@ def _ask_agent(
     workdir = settings.data_dir / "work"  # empty: nothing of the project is in the agent's sight
     workdir.mkdir(exist_ok=True)
     process = subprocess.Popen(  # noqa: S603 - argv is built here; no shell
-        agent_command(settings, run_id, now, session_id, claude, model),
+        agent_command(settings, run_id, mode, now, session_id, claude, model),
         cwd=workdir,
         env=scrubbed_env(env, data_dir=settings.memory_data_dir),
         stdin=subprocess.DEVNULL,
