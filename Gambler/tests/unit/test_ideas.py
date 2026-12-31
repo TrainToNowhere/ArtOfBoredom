@@ -79,7 +79,33 @@ def test_only_the_newest_are_shown_and_a_rule_does_not_flood_the_list(book: sqli
     lines = part(whole, rule)
     assert lines[0].endswith("became a rule: the script tests it whenever its condition is met")
     assert sum(line.startswith("  forecast") for line in lines) == 4
-    assert lines[-1].strip() == "and 3 earlier forecasts"
+    assert lines[-1].strip() == "and 3 more forecasts without a trade"
+
+
+def test_every_trade_is_shown_however_many_forecasts_follow(book: sqlite3.Connection) -> None:
+    prepare(book, 1)
+    place(book, forecast(book, T0, hours=9), usd=5000.0, reasoning="the first")
+    for hours in range(1, 7):
+        forecast(book, T0 + timedelta(minutes=hours), hours=hours)
+    lines = part(ideas_report(book, T0, 1), "exp_1")
+    assert "    because   the first" in lines
+    assert sum(line.startswith("  forecast") for line in lines) == 5
+    assert lines[-1].strip() == "and 2 more forecasts without a trade"
+
+
+def test_an_order_that_never_became_a_position_is_no_trade_with_a_result(book: sqlite3.Connection) -> None:
+    prepare(book, 1)
+    place(book, forecast(book, T0), entry="limit", entry_level=40000.0)
+    close_position(book, 1, History(FakeKraken(T0)), "explorative", 1, ticker(50000), T0)
+    lines = part(ideas_report(book, T0, 1), "exp_1")
+    assert any(line.endswith("no stop; cancelled (cancelled by the agent)") for line in lines)
+    assert not any(line.startswith("  result") for line in lines)
+
+
+def test_coins_keep_their_kind_while_the_system_is_stopped(book: sqlite3.Connection) -> None:
+    prepare(book, 1)
+    forecast(book, T0)
+    assert "BTC/USD (calm)" in ideas_report(book, T0 + timedelta(days=30), 1)
 
 
 def test_long_texts_are_wrapped_and_cannot_control_the_terminal(book: sqlite3.Connection) -> None:
