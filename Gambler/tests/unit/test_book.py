@@ -79,7 +79,7 @@ def test_prices_are_saved_for_the_run(opened: Opener, path: Path) -> None:
     conn = opened(path)
     run_id = start_run(conn, NOW)
     save_prices(conn, run_id, {"BTC/USD": Ticker(Decimal(3), Decimal(1), Decimal(2), Decimal(9), Decimal(0))})
-    assert tuple(conn.execute("select * from price").fetchone()) == (run_id, "BTC/USD", 3.0, 1.0, 2.0, 9.0)
+    assert tuple(conn.execute("select * from price").fetchone()) == (run_id, "BTC/USD", 3.0, 1.0, 2.0, 9.0, 0.0)
 
 
 def test_a_failed_transaction_leaves_nothing(opened: Opener, path: Path) -> None:
