@@ -22,7 +22,7 @@ from typing import Any, Literal
 PINNED_SHA256 = "51793841f51a7690c511d5198a0974ff6addd8bd50b5c6d48d15316372b548e1"
 TICKERS_PER_CALL = 100
 Side = Literal["buy", "sell"]
-Interval = Literal[1, 60, 1440]  # minutes
+Interval = Literal[1, 15, 60, 1440]  # minutes
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 
 _MARKET = re.compile(r"[A-Z0-9.]+/USD")
