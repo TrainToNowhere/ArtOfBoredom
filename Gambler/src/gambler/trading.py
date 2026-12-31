@@ -3,18 +3,17 @@
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 from typing import Protocol
 
 from gambler.book import stamp
+from gambler.forecasts import MAX_REASONING
 from gambler.kraken import Fill, KrakenError, Pair, Side, Ticker
-from gambler.markets import order_limits
+from gambler.markets import FEE, SLIPPAGE, order_limits
 
 AGENT, HOLD = "agent", "hold"  # paper workspaces
 CAPITAL = Decimal(10_000)
-FEE = Decimal("0.004")
-SLIPPAGE = Decimal("0.0005")
 HOLD_MARKETS = ("BTC/USD", "ETH/USD")
 MAIN_COINS = frozenset({"BTC", "ETH"})
 _WHOLE_POSITION = Decimal("0.01")  # a sale within 1 % of the position's value means all of it
@@ -52,19 +51,21 @@ def place_order(
     ticker: Ticker,
     now: datetime,
 ) -> Fill:
-    """Buy for ``usd`` including costs, or sell coins worth ``usd``. Needs a forecast of this run for this market.
+    """Buy for ``usd`` including costs, or sell coins worth ``usd``. Needs an open forecast for this market.
 
     The order is stored before it is sent, so that one without an answer is neither lost nor placed twice.
     """
     if not reasoning.strip():
         raise OrderRejected("an order needs its reasoning")
+    if len(reasoning) > MAX_REASONING:
+        raise OrderRejected(f"the reasoning must not be longer than {MAX_REASONING} characters")
     if not conn.execute(
-        "select 1 from forecast where id = ? and run_id = ? and market = ?", (forecast_id, run_id, pair.name)
+        "select 1 from forecast where id = ? and market = ? and due_at > ?", (forecast_id, pair.name, stamp(now))
     ).fetchone():
-        raise OrderRejected(f"an order needs a forecast made in this run for {pair.name}; make one first")
+        raise OrderRejected(f"an order needs a forecast for {pair.name} that is not due yet; make one first")
     if conn.execute("select 1 from trade where status = 'pending'").fetchone():
         raise OrderRejected("the result of an earlier order is not known yet; it is looked up before the next run")
-    _check_limits(pair, ticker, usd)
+    _check_limits(pair, usd, *order_limits(pair, ticker, traded_usd(conn, pair.name, now)))
     volume = _volume(exchange.balance(AGENT), pair, side, usd, ticker)
     trade_id = conn.execute(
         "insert into trade(run_id, forecast_id, market, side, usd, volume, reasoning, placed_at) "
@@ -80,6 +81,15 @@ def place_order(
         raise OrderRejected(str(exc)) from exc
     _store_fill(conn, trade_id, fill)
     return fill
+
+
+def traded_usd(conn: sqlite3.Connection, market: str, now: datetime) -> Decimal:
+    """What the agent bought and sold in this market within the last 24 hours."""
+    rows = conn.execute(
+        "select usd from trade where market = ? and status <> 'failed' and placed_at > ?",
+        (market, stamp(now - timedelta(days=1))),
+    )
+    return sum((Decimal(usd) for (usd,) in rows), Decimal(0))
 
 
 def recover_pending(conn: sqlite3.Connection, exchange: Exchange) -> None:
@@ -124,10 +134,11 @@ def portfolio_value(balance: Mapping[str, Decimal], bids: Mapping[str, float]) -
     return Value(total, max(coins.values(), default=0.0) / total, other / total)
 
 
-def _check_limits(pair: Pair, ticker: Ticker, usd: Decimal) -> None:
-    smallest, largest = order_limits(pair, ticker)
+def _check_limits(pair: Pair, usd: Decimal, smallest: Decimal, largest: Decimal) -> None:
     if largest < smallest:
-        raise OrderRejected(f"{pair.name} is too thin: 1 % of its daily volume is less than the smallest order")
+        raise OrderRejected(
+            f"{pair.name} is too thin for more orders now: at most 1 % of its daily volume within 24 hours"
+        )
     if not usd.is_finite() or not smallest <= usd <= largest:
         raise OrderRejected(f"usd for {pair.name} must be at least {smallest:.2f} and at most {largest:.2f}")
 
