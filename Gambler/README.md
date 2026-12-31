@@ -27,7 +27,7 @@ Profit over a few weeks is mostly luck.
 
 ```
 every 30 minutes:  prices → settle forecasts, play stops and targets → test watched rules → agent
-agent:             briefing → memory → conclude → what_if → experiment → forecast → position → report
+agent:             briefing → memory → conclude → what_if → experiment with forecasts and positions → report
 ```
 
 1. **Experiment:** a question, a hypothesis, a kind of idea. `what_if` checks an idea against past prices first.
@@ -40,6 +40,10 @@ agent:             briefing → memory → conclude → what_if → experiment �
 
 **Decisions**
 
+- **One call for an idea:** `experiment` takes the forecasts and positions along, because every further call of the model
+  reads the whole conversation again. What is refused is named and does not undo the rest.
+- **No reminder without news:** the Stop hook of SillyQuestions reminds the agent of its report, unless its last message
+  says `Nothing to report to the memory.` (option `--unless-said` in `agents/trader.md`).
 - **Exploring is not the same as high risk.** Rules can be anywhere, but the largest moves catch the eye. So the agent
   also sees the calmest coins, and a table of what it covered so far: calm, medium and wild coins, directions, horizons,
   sizes, leverage, orders and exits. `make trade-ideas` shows the same table.
