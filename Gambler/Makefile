@@ -1,5 +1,9 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup lint beautify typecheck test test-live coverage all
+.PHONY: help setup lint beautify typecheck test test-live coverage all trade-start trade-stop trade-status trade-run
+
+MODEL ?=
+CLI = uv run python -m gambler.cli
+MODEL_ARG = $(if $(MODEL),--model $(MODEL))
 
 KRAKEN_VERSION := 0.6.0
 KRAKEN_ARCHIVE := kraken-cli-x86_64-unknown-linux-gnu
@@ -41,3 +45,15 @@ coverage: ## Unit tests with 100 % branch coverage
 	uv run pytest -m "not live" --cov=gambler --cov-branch --cov-fail-under=100
 
 all: lint typecheck coverage ## lint + typecheck + coverage
+
+trade-start: ## Start the system: the agent runs every 30 minutes (spends quota; MODEL=<name>, default opus)
+	@$(CLI) start $(MODEL_ARG)
+
+trade-stop: ## Stop the system; an active run finishes
+	@$(CLI) stop
+
+trade-status: ## Is it running, what did the last runs do, which evidence is missing in the memory
+	@$(CLI) status
+
+trade-run: ## One run now (spends quota; MODEL=<name>, default opus)
+	@$(CLI) run $(MODEL_ARG)
