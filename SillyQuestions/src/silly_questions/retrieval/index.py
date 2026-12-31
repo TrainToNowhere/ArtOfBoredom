@@ -9,11 +9,11 @@ from silly_questions.store.db import VecTable, vec_upsert
 _QUESTION_TEXT = "select template from question where id = ?"
 _ALIAS_TEXT = "select phrasing from alias where id = ?"
 _CASE_TEXT = "select task from task_case where id = ?"
-_LESSON_TEXT = "select content from lesson where id = ?"
+_LESSON_TEXT = "select condition || ' ' || content from lesson where id = ?"
 
 
 class Indexer:
-    """Writes the embedding of a question template, alias phrasing, case task or lesson content."""
+    """Writes the embedding of a question template, alias phrasing, case task or lesson."""
 
     def __init__(self, conn: sqlite3.Connection, embedder: Embedder) -> None:
         self._conn = conn
