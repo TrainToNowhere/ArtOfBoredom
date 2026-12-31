@@ -35,10 +35,9 @@ def reported_in(client: Client) -> Reported:
     """Which situations the memory already has as checked evidence of a lesson."""
 
     def reported(lesson_id: str) -> set[datetime] | None:
-        try:
-            lesson = client.call("get", {"id": lesson_id})
-        except DaemonError:
-            return None  # no such lesson
+        lesson = _lesson(client, lesson_id)
+        if lesson is None:
+            return None
         return {
             parse(case["began_at"]).replace(microsecond=0)
             for case in lesson["evidence_cases"]
@@ -52,13 +51,21 @@ def standing_in(client: Client) -> Standing:
     """What the cases say about a lesson: untested, open, confirmed or refuted; None: no such lesson."""
 
     def standing(lesson_id: str) -> str | None:
-        try:
-            found = client.call("get", {"id": lesson_id}).get("standing")
-        except DaemonError:
-            return None
-        return None if found is None else str(found)
+        lesson = _lesson(client, lesson_id) or {}
+        return None if lesson.get("standing") is None else str(lesson["standing"])
 
     return standing
+
+
+def _lesson(client: Client, lesson_id: str) -> Mapping[str, Any] | None:
+    """None: there is no such lesson, or another version replaced it. Any other error says nothing about the lesson."""
+    try:
+        lesson: Mapping[str, Any] = client.call("get", {"id": lesson_id})
+    except DaemonError as exc:
+        if exc.code != "invalid":
+            raise DaemonUnavailable(str(exc)) from exc
+        return None
+    return lesson if lesson.get("status") == "active" else None
 
 
 def unmarked_cases(memory_db: Path, sessions: Sequence[str]) -> list[str]:
