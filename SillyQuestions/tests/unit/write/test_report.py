@@ -360,8 +360,8 @@ def test_the_reported_case_is_an_origin_of_its_lesson(svc: WriteService) -> None
 
 def test_the_reported_case_tests_a_lesson_recorded_before(svc: WriteService) -> None:
     [lesson_id] = record_report(svc, IDENTITY, replace(FULL, lessons=[LESSON])).lessons
-    capture = raw(svc)
     later = WriteService(svc.conn, clock=lambda: NOW + timedelta(hours=1), new_id=lambda prefix: f"{prefix}{uuid4()}")
+    capture = raw(later)
     evidence = replace(EVIDENCE, lesson=lesson_id, verification="logic", raw_capture_ids=[capture])
     result = record_report(later, IDENTITY, replace(FULL, lesson_evidence=[evidence]))
     assert svc.conn.execute("select lesson_id, case_id, stance, verification from lesson_evidence").fetchall() == [
@@ -386,6 +386,22 @@ def test_a_refused_lesson_or_evidence_discards_the_whole_report(
     with pytest.raises(WriteRejected, match=match):
         record_report(svc, IDENTITY, replace(FULL, **change))
     assert stored(svc) == before
+
+
+def test_a_lesson_from_an_untrusted_source_needs_the_user(svc: WriteService) -> None:
+    untrusted = replace(FULL, sources=[replace(SOURCE, kind="web_page", trust="low")])
+    before = stored(svc)
+    with pytest.raises(WriteRejected, match=r"lessons\[0\]: step 1 was answered from an untrusted source"):
+        record_report(svc, IDENTITY, replace(untrusted, lessons=[LESSON]))
+    assert stored(svc) == before
+    confirmed = replace(LESSON, verification="human", raw_capture_ids=[raw(svc)])
+    assert len(record_report(svc, IDENTITY, replace(untrusted, lessons=[confirmed])).lessons) == 1
+
+
+def test_a_lesson_of_another_step_is_not_affected_by_an_untrusted_source(svc: WriteService) -> None:
+    case = replace(CASE, questions=[CASE.questions[0], replace(CASE.questions[0], step=2)])
+    report = replace(FULL, case=case, sources=[replace(SOURCE, kind="web_page", trust="low")])
+    assert len(record_report(svc, IDENTITY, replace(report, lessons=[replace(LESSON, step=2)])).lessons) == 1
 
 
 def test_a_solution_in_quarantine_is_named_but_not_shown(svc: WriteService) -> None:
