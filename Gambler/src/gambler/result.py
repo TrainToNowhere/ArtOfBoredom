@@ -3,16 +3,18 @@
 import random
 import sqlite3
 import statistics
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import accumulate, groupby
 
-from gambler.book import latest_prices, parse
+from silly_questions.retrieval.lessons import MIN_CASES
+
+from gambler.book import latest_prices, parse, stamp
 from gambler.experiments import ideas
-from gambler.markets import SLIPPAGE, fees
-from gambler.positions import CAPITAL, account
+from gambler.markets import SLIPPAGE
+from gambler.positions import CAPITAL, Position, account, all_opened, paid
 
 RANDOM_TRADERS = 1000
 RANDOM_MIN_VOLUME = 1_000_000  # USD a day; random traders do not draw thinner markets
@@ -45,12 +47,14 @@ class Bin:
 
 @dataclass(frozen=True)
 class Bet:
-    """What a random trader copies from a position: when, how much and how long, but not the coin and the direction."""
+    """What a random trader copies from a position: everything but the coin and the direction."""
 
-    opened: int  # the run whose prices are nearest before
+    opened: int  # runs, for their prices
     closed: int
     usd: float
-    leverage: int
+    size: float
+    costs: float  # fees, margin and slippage in USD, as the position paid them
+    spreads: int  # how often half the spread was lost
 
 
 Forecast = tuple[str, float, float, bool]  # due time, probability, base rate, came true
@@ -107,11 +111,11 @@ def random_traders(
 ) -> list[float]:
     """The profits of traders who bet when the agent does, as much and as long, but on any coin and any direction.
 
-    Coins are drawn by their trading volume. The traders pay the same costs and cannot lose more than a bet.
+    Coins are drawn by their trading volume at the opening. The traders pay what the agent paid, otherwise its lower
+    fees would look like skill, and cannot lose more than a bet.
     """
     rng = random.Random(seed)  # noqa: S311 - a simulation
     draws = {run: _by_volume(prices[run]) for run in {bet.opened for bet in bets}}
-    costs = fees(0)[1] + SLIPPAGE
     results = []
     for _ in range(count):
         profit = 0.0
@@ -120,8 +124,10 @@ def random_traders(
             market = markets[bisect_right(weights, rng.random() * weights[-1])]
             before = prices[bet.opened][market]
             after = prices[bet.closed].get(market, before)
-            move = after["bid"] / before["ask"] - 1 if rng.random() < 0.5 else 1 - after["ask"] / before["bid"]
-            profit += max(bet.usd * bet.leverage * (move - 2 * costs), -bet.usd)
+            move = (after["bid"] + after["ask"]) / (before["bid"] + before["ask"]) - 1
+            half_spread = (before["ask"] / before["bid"] - 1) / 2
+            gain = move if rng.random() < 0.5 else -move
+            profit += max(bet.size * (gain - bet.spreads * half_spread) - bet.costs, -bet.usd)
         results.append(profit)
     return results
 
@@ -148,91 +154,103 @@ def report(conn: sqlite3.Connection, standings: Mapping[str, str | None]) -> str
 
 
 def _account_lines(conn: sqlite3.Connection, now: datetime) -> list[str]:
-    head = (
-        "mode",
-        "value USD",
-        "change",
-        "buy+hold",
-        "max loss",
-        "per day",
-        "exposure",
-        "closed",
-        "won",
-        "beats chance",
-    )
-    widths = (13, 11, 9, 10, 10, 9, 10, 8, 6, 14)
-    lines = [
-        "".join(
-            f"{text:<{w}}" if i == 0 else f"{text:>{w}}" for i, (text, w) in enumerate(zip(head, widths, strict=True))
-        )
+    results: list[tuple[str, ...]] = [("mode", "value USD", "change", "buy+hold", "closed", "won", "beats chance")]
+    risks: list[tuple[str, ...]] = [
+        ("mode", "max loss", "buy+hold", "per day", "buy+hold", "exposure", "largest coin", "not BTC/ETH")
     ]
     refilled = []
     for mode, refills in conn.execute("select mode, refills from account order by started_at, mode").fetchall():
-        values = [
-            (parse(started_at), total, hold)
-            for started_at, total, hold in conn.execute(
-                "select r.started_at, v.total, v.hold from value v join run r on r.id = v.run_id where v.mode = ? "
-                "order by r.id",
-                (mode,),
-            )
-        ]
-        exposure = conn.execute("select avg(exposure) from value where mode = ?", (mode,)).fetchone()[0]
+        rows = conn.execute(
+            "select r.started_at, v.* from value v join run r on r.id = v.run_id where v.mode = ? order by r.id",
+            (mode,),
+        ).fetchall()
         closed, won = conn.execute(
             "select count(*), coalesce(avg(pnl > 0), 0) from position where mode = ? and status = 'closed'", (mode,)
         ).fetchone()
-        cells = [
-            f"{values[-1][1]:,.2f}",
-            f"{values[-1][1] / CAPITAL - 1:+.2%}",
-            f"{values[-1][2] / CAPITAL - 1:+.2%}",
-            f"{max_drawdown([CAPITAL, *(total for _, total, _ in values)]):.1%}",
-            f"{daily_fluctuation([(at, total) for at, total, _ in values]):.2%}",
-            f"{exposure:.0%}",
-            str(closed),
-            f"{won:.0%}" if closed else "-",
-            _against_chance(conn, mode, now),
-        ]
-        lines.append(f"{mode:<13}" + "".join(f"{cell:>{w}}" for cell, w in zip(cells, widths[1:], strict=True)))
-        refilled += [f"{mode} lost nearly everything {refills} times and got new money; the value is without it"] * (
-            refills > 0
+        results.append(
+            (
+                mode,
+                f"{rows[-1]['total']:,.2f}",
+                f"{rows[-1]['total'] / CAPITAL - 1:+.2%}",
+                f"{rows[-1]['hold'] / CAPITAL - 1:+.2%}",
+                str(closed),
+                f"{won:.0%}" if closed else "-",
+                _against_chance(conn, mode, now),
+            )
         )
-    lines += [
+        risks.append(
+            (
+                mode,
+                *(f"{max_drawdown([CAPITAL, *(row[of] for row in rows)]):.1%}" for of in ("total", "hold")),
+                *(
+                    f"{daily_fluctuation([(parse(row['started_at']), row[of]) for row in rows]):.2%}"
+                    for of in ("total", "hold")
+                ),
+                *(
+                    f"{statistics.mean(row[share] for row in rows):.0%}"
+                    for share in ("exposure", "largest_share", "other_share")
+                ),
+            )
+        )
+        if refills:
+            refilled.append(f"{mode} lost nearly everything {refills} times and got new money; the value is without it")
+    return [
+        "Result",
+        *_table(results),
         *refilled,
-        "buy+hold: half BTC, half ETH since the first run of the mode. max loss: from an earlier peak. exposure: size "
-        "of all positions with leverage, mean.",
-        f"beats chance: share of {RANDOM_TRADERS:,} random traders with the same times, amounts and leverage that did "
+        "buy+hold: half BTC, half ETH since the first run of the mode.",
+        f"beats chance: share of {RANDOM_TRADERS:,} random traders with the same times, amounts and costs that did "
         "worse.",
+        "",
+        "Risk",
+        *_table(risks),
+        "max loss: from an earlier peak. per day: how much the value fluctuates. exposure: size of all positions with "
+        "leverage. The last three are means, as shares of the account.",
     ]
-    return lines
+
+
+def _table(rows: Sequence[Sequence[str]]) -> list[str]:
+    return [f"{row[0]:<13}" + "".join(f"{cell:>14}" for cell in row[1:]) for row in rows]
 
 
 def _against_chance(conn: sqlite3.Connection, mode: str, now: datetime) -> str:
+    results = chance_profits(conn, mode, now)
+    if not results:
+        return "-"
+    profit = account(conn, mode, latest_prices(conn), now).net - CAPITAL
+    return f"{sum(profit > other for other in results) / len(results):.0%}"
+
+
+def chance_profits(
+    conn: sqlite3.Connection, mode: str, now: datetime, *, seed: int = SEED, count: int = RANDOM_TRADERS
+) -> list[float]:
+    """What random traders would have earned in place of this mode; empty if it has no position."""
     runs = conn.execute(
         "select id, started_at from run where id in (select run_id from price) order by started_at"
     ).fetchall()
     starts = [row["started_at"] for row in runs]
 
-    def nearest(at: str | None) -> int:
-        """The last run with prices before that time."""
-        index = len(runs) if at is None else max(bisect_right(starts, at), 1)
-        return int(runs[index - 1]["id"])
+    def bet(position: Position) -> Bet:
+        """Closed with the prices of the next run: without a run in between, the one before would be the opening."""
+        ended = position.closed_at
+        opened = max(bisect_right(starts, stamp(position.opened_at or now)), 1) - 1
+        closed = len(runs) - 1 if ended is None else min(bisect_left(starts, stamp(ended)), len(runs) - 1)
+        sides = [position.entry != "limit"]  # at the market: with half the spread and slippage
+        if ended is not None:
+            sides.append(position.exit_reason != "target")
+        costs = paid(position, now) + sum(sides) * SLIPPAGE * position.size
+        spreads = sum(sides) + (ended is None)  # an open position counts with the price of closing it
+        return Bet(runs[opened]["id"], runs[closed]["id"], position.usd, position.size, costs, spreads)
 
-    bets = [
-        Bet(nearest(row["opened_at"]), nearest(row["closed_at"]), row["usd"], row["leverage"])
-        for row in conn.execute(
-            "select * from position where mode = ? and status in ('open', 'closed') order by id", (mode,)
-        )
-    ]
-    if not bets:
-        return "-"
+    bets = [bet(position) for position in all_opened(conn, mode)]
+    liquid = {
+        row[0] for row in conn.execute("select distinct market from price where volume_usd >= ?", (RANDOM_MIN_VOLUME,))
+    }
     prices: dict[int, dict[str, sqlite3.Row]] = {}
     for run in {run for bet in bets for run in (bet.opened, bet.closed)}:
-        rows = conn.execute(
-            "select * from price where run_id = ? and volume_usd >= ? and bid > 0", (run, RANDOM_MIN_VOLUME)
-        )
-        prices[run] = {row["market"]: row for row in rows}
-    profit = account(conn, mode, latest_prices(conn), now).net - CAPITAL
-    results = random_traders(bets, prices, seed=SEED)
-    return f"{sum(profit > other for other in results) / len(results):.0%}"
+        rows = conn.execute("select * from price where run_id = ? and bid > 0", (run,))
+        prices[run] = {row["market"]: row for row in rows if row["market"] in liquid}
+    return random_traders(bets, prices, seed=seed, count=count) if bets else []
 
 
 def _forecast_lines(conn: sqlite3.Connection, settled: Sequence[Forecast]) -> list[str]:
@@ -274,29 +292,34 @@ def _idea_lines(conn: sqlite3.Connection) -> list[str]:
     return lines
 
 
-def lessons_tested(conn: sqlite3.Connection) -> list[str]:
-    return [row[0] for row in conn.execute("select distinct lesson_id from evidence order by lesson_id")]
+def lessons_tested(conn: sqlite3.Connection) -> dict[str, int]:
+    """The number of independent cases of every lesson that has any."""
+    return dict(conn.execute("select lesson_id, count(*) from evidence group by lesson_id order by lesson_id"))
 
 
 def _rule_lines(conn: sqlite3.Connection, standings: Mapping[str, str | None]) -> list[str]:
     checked, promising, watched = conn.execute(
-        "select (select count(*) from pattern), (select count(*) from pattern where promising), "
+        "select (select count(distinct spec) from pattern), "
+        "(select count(distinct spec) from pattern where promising), "
         "(select count(*) from watch where ended is null)"
     ).fetchone()
-    tested = len(lessons_tested(conn))
+    tested = lessons_tested(conn)
+    enough = sum(count >= MIN_CASES for count in tested.values())
     confirmed = sum(standing == "confirmed" for standing in standings.values())
     refuted = sum(standing == "refuted" for standing in standings.values())
     rules = settled_forecasts(conn, by_rule=True)
-    low, high = (share * tested for share in CONFIRMED_BY_CHANCE)
+    low, high = (share * enough for share in CONFIRMED_BY_CHANCE)
     known = f"{confirmed} confirmed, {refuted} refuted" if standings or not tested else "the memory does not answer"
     return [
         f"Patterns checked against the past: {checked}, promising: {promising} (chance alone: about "
         f"{checked * PROMISING_BY_CHANCE:.1f})",
-        f"Rules tested with new forecasts: {tested} ({known}; chance alone would confirm {low:.1f} to {high:.1f})",
+        f"Rules tested with new forecasts: {len(tested)} ({known}), of these {enough} with at least {MIN_CASES} "
+        f"independent cases; chance alone would confirm {low:.1f} to {high:.1f}",
         f"Rules watched now: {watched}; their forecasts: {len(rules)} settled, "
         f"{sum(true for *_, true in rules)} came true",
     ]
 
 
 def _by_volume(prices: Mapping[str, sqlite3.Row]) -> tuple[list[str], list[float]]:
-    return list(prices), list(accumulate(row["volume_usd"] for row in prices.values()))
+    liquid = {market: row["volume_usd"] for market, row in prices.items() if row["volume_usd"] >= RANDOM_MIN_VOLUME}
+    return list(liquid), list(accumulate(liquid.values()))
