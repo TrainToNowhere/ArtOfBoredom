@@ -228,6 +228,14 @@ def test_the_result_of_a_new_book(system: Setup, capsys: pytest.CaptureFixture[s
     assert capsys.readouterr().out == "no run yet\n"
 
 
+def test_the_ideas_of_the_agent(system: Setup, book: sqlite3.Connection, capsys: pytest.CaptureFixture[str]) -> None:
+    forecast(book, T0, reasoning="It fell too far.")
+    assert system("ideas") == 0
+    assert "because   It fell too far." in capsys.readouterr().out
+    assert system("ideas", "--count", "0") == 0
+    assert capsys.readouterr().out.startswith("0 of 1 experiments")
+
+
 @pytest.mark.parametrize(
     ("up", "shown"), [(True, "1 (0 confirmed, 0 refuted"), (False, "1 (the memory does not answer")]
 )
