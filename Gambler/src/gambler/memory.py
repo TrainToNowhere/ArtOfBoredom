@@ -19,6 +19,10 @@ CATEGORY = "gambler"  # SillyQuestions counts cases with it separately
 _CHECKED = frozenset({"logic", "human"})  # the memory counts nothing else
 
 
+class LessonUnreadable(DaemonUnavailable):  # type: ignore[misc]  # silly_questions has no type information
+    """The daemon works, but it has a problem with this lesson."""
+
+
 class Client(Protocol):
     def call(self, op: str, args: Mapping[str, Any]) -> Any: ...
 
@@ -35,7 +39,10 @@ def reported_in(client: Client) -> Reported:
     """Which situations the memory already has as checked evidence of a lesson."""
 
     def reported(lesson_id: str) -> set[datetime] | None:
-        lesson = _lesson(client, lesson_id)
+        try:
+            lesson = _lesson(client, lesson_id)
+        except LessonUnreadable:
+            lesson = None  # passed over now; its evidence stays in the book for a later run
         if lesson is None:
             return None
         return {
@@ -73,7 +80,7 @@ def _lesson(client: Client, lesson_id: str) -> Mapping[str, Any] | None:
         lesson: Mapping[str, Any] = client.call("get", {"id": lesson_id})
     except DaemonError as exc:
         if exc.code != "invalid":
-            raise DaemonUnavailable(str(exc)) from exc
+            raise LessonUnreadable(str(exc)) from exc
         return None
     return lesson if lesson.get("status") == "active" else None
 
