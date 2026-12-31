@@ -60,7 +60,7 @@ question.
 
    ```
    Items (0 to 5, in the order returned by search):
-   1. <kind> <id> (verification: <status>)
+   1. <kind> <id> (verification: <status>; for a lesson the standing with its counts)
       Content: "<quoted content returned by get>"
    Terms: <source term> -> <target term>, or none
    ```
@@ -74,12 +74,12 @@ question.
 ## A report: writes
 
 A report names the task, the success criterion and when it was set, verifiability, hypotheses with outcomes, the
-result, the claimed verification and the memories used. You write everything with one `record_report` call. Every
+result, the claimed verification, the memories used, the lessons tested and a suggested lesson. You write everything with one `record_report` call. Every
 call reads the whole conversation again, so send independent calls in parallel: first `get_session_evidence`
 (only if `logic` or `human` is claimed) with every `search`, then the evidence checks with every `get`.
 
 1. **Check the claimed verification against raw evidence.** `logic` needs the check (command and its output) in the
-   raw evidence, `human` needs the user's confirmation there. Before you record a case or an answer with claimed
+   raw evidence, `human` needs the user's confirmation there. Before you record a case, an answer or lesson evidence with claimed
    `logic` or `human` verification: call `get_session_evidence` for the capture ids of the current session, then look
    for all checks and confirmations with one `get_raw_evidence` call: put the output lines, commands and user's words
    that the report quotes into `contains` (up to 6 short, distinctive texts), `max_chars` 8000. Only for claims
@@ -98,7 +98,7 @@ call reads the whole conversation again, so send independent calls in parallel: 
    - An entry whose deciding part is cut off (`[…]`) proves nothing until you have read it: start with its capture id
      and `offset`, continue with `next_offset`.
    - Pass the supporting capture ids as `raw_capture_ids` of each entry they support: the case, an answer, a
-     hypothesis. Without supporting raw evidence, record `self`. Never upgrade.
+     hypothesis, a lesson, lesson evidence. Without supporting raw evidence, record `self`. Never upgrade.
 2. **Map every question of the solution path**, also those that led nowhere: `search` the phrasing. An exact alias hit
    gives the question. If an existing question means the same, use it and add the new phrasing to `aliases` (with your
    confidence). Only if no existing question fits, add one to `questions` with a template that names its parameters, and
@@ -123,8 +123,8 @@ call reads the whole conversation again, so send independent calls in parallel: 
        when solutions of the case in `follows` led to it, `parent_questions` (the ids of those questions; `get` the
        case to find them). Never invent a link: if the report does not say what raised a question, use the user's
        input it serves and say so in your reply.
-     - The solution: the `answers` that name this `step`, and `known_items`, the ids of existing answers or cases that
-       solved it. With neither the question stays open.
+     - The solution: the `answers` and `lessons` that name this `step`, and `known_items`, the ids of existing answers,
+       cases or lessons that solved it. With neither the question stays open.
    - `sources`: the reasoner's own work: kind `own_execution`, `test` or `human`, trust `high`; web pages, files and
      mail: kind `web_page`, `file` or `mail`, only `low` or `unknown` trust, the service rejects anything higher.
    - `answers`: one for each piece of knowledge gained, with the `step` of the path it solves and the verification found
