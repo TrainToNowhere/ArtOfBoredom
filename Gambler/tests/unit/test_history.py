@@ -44,19 +44,35 @@ def test_a_candle_that_ended_after_it_was_asked_for_is_not_finished() -> None:
     assert history.price_at("BTC/USD", later, 4) == 50005
 
 
-def test_a_run_does_not_wait_for_an_exchange_that_keeps_failing() -> None:
+def test_a_failing_coin_does_not_stop_the_others() -> None:
     kraken = FakeKraken(T0)
-    kraken.broken = {f"{name}/USD": KrakenError("no answer") for name in "ABCDE"}
-    kraken.broken["GONE/USD"] = KrakenError("EQuery:Unknown asset pair")
-    history = History(kraken, give_up_after=2)
-    history.candles("BTC/USD", 60)
-    for name in ("GONE", "GONE", "GONE", "A", "B", "C", "D"):
-        with pytest.raises(KrakenError):
-            history.candles(f"{name}/USD", 60)
-    assert [name for name, _ in kraken.asked] == ["BTC/USD"] + ["GONE/USD"] * 3 + ["A/USD", "B/USD"]
-    assert history.candles("BTC/USD", 60)
-    patient = History(kraken)
+    kraken.broken["BAD/USD"] = KrakenError("EGeneral:Internal error")
+    history = History(kraken, patience_s=60, timer=lambda: 0)
     for _ in range(9):
-        with pytest.raises(KrakenError):
-            patient.candles("A/USD", 60)
-    assert len(kraken.asked) == 15
+        with pytest.raises(KrakenError, match="Internal error"):
+            history.candles("BAD/USD", 60)
+    assert history.candles("BTC/USD", 60)
+    assert len(kraken.asked) == 2  # the failure is remembered for this run
+
+
+def test_a_run_does_not_wait_for_an_exchange_that_hangs() -> None:
+    times = iter(range(0, 9000, 30))
+    kraken = FakeKraken(T0)
+    history = History(kraken, patience_s=60, timer=lambda: next(times))
+    history.candles("BTC/USD", 60)
+    kraken.broken = {f"{name}/USD": KrakenError("no answer") for name in "ABCDE"}
+    for name in "ABCDE":
+        with pytest.raises(KrakenError, match="no answer" if name in "AB" else "takes too long"):
+            history.candles(f"{name}/USD", 60)
+    assert [name for name, _ in kraken.asked] == ["BTC/USD", "A/USD", "B/USD"]
+    assert history.candles("BTC/USD", 60)
+
+
+def test_without_a_limit_a_failure_is_asked_for_again() -> None:
+    kraken = FakeKraken(T0)
+    kraken.broken["BTC/USD"] = KrakenError("no answer")
+    history = History(kraken)
+    with pytest.raises(KrakenError):
+        history.candles("BTC/USD", 60)
+    kraken.broken.clear()
+    assert history.candles("BTC/USD", 60)
