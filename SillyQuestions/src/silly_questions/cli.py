@@ -174,7 +174,7 @@ def _solution(solution: PathSolution) -> str:
 def _stats(category: str | None) -> int:
     with closing(_open_main_read_only(load_settings())) as conn:
         statistics = Statistics(conn, clock=lambda: datetime.now(UTC))
-        decisive = statistics.subtasks(since=COUNTING_FROM, category=AUTOMATIC, exclude=True)
+        decisive = statistics.subtasks(since=COUNTING_FROM, category=AUTOMATIC, exclude=True, exclude_uses=True)
         parts = {}
         automatic = statistics.subtasks(since=COUNTING_FROM, category=AUTOMATIC)
         if automatic.cases:
