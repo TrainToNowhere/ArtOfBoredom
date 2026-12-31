@@ -2,8 +2,9 @@
 .PHONY: help setup lint beautify typecheck test test-live coverage all trade-start trade-stop trade-status trade-run trade-result
 
 MODEL ?=
+MODE ?=
 CLI = uv run python -m gambler.cli
-MODEL_ARG = $(if $(MODEL),--model $(MODEL))
+RUN_ARGS = $(if $(MODEL),--model $(MODEL)) $(if $(MODE),--mode $(MODE))
 
 KRAKEN_VERSION := 0.6.0
 KRAKEN_ARCHIVE := kraken-cli-x86_64-unknown-linux-gnu
@@ -38,7 +39,7 @@ typecheck: ## mypy --strict on src
 test: ## Unit tests (no network)
 	uv run pytest -m "not live"
 
-test-live: ## Tests against the real Kraken: prices and a paper workspace of their own
+test-live: ## Tests against the real Kraken: public prices only
 	uv run pytest -m live -v
 
 coverage: ## Unit tests with 100 % branch coverage
@@ -46,8 +47,8 @@ coverage: ## Unit tests with 100 % branch coverage
 
 all: lint typecheck coverage ## lint + typecheck + coverage
 
-trade-start: ## Start the system: the agent runs every 30 minutes (spends quota; MODEL=<name>, default opus)
-	@$(CLI) start $(MODEL_ARG)
+trade-start: ## Start the system: a run every 30 minutes (spends quota; MODE=<name>[,<name>…], MODEL=<name>)
+	@$(CLI) start $(RUN_ARGS)
 
 trade-stop: ## Stop the system; an active run finishes
 	@$(CLI) stop
@@ -55,8 +56,8 @@ trade-stop: ## Stop the system; an active run finishes
 trade-status: ## Is it running, what did the last runs do, which evidence is missing in the memory
 	@$(CLI) status
 
-trade-run: ## One run now (spends quota; MODEL=<name>, default opus)
-	@$(CLI) run $(MODEL_ARG)
+trade-run: ## One run now (spends quota; MODE=<name>, default explorative; MODEL=<name>, default opus)
+	@$(CLI) run $(RUN_ARGS)
 
-trade-result: ## Portfolio and forecasts against buy and hold, chance and the base rate
+trade-result: ## Every mode against buy and hold and chance, and what was learned
 	@$(CLI) result
