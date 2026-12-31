@@ -125,8 +125,8 @@ All under `src/silly_questions/`:
   `own_execution`, `test` and `human` sources may have trust `high` or `medium`; every other kind (`web_page`, `file`,
   `mail`, ...) is accepted only with `low` or `unknown`, so external content cannot bypass the quarantine. Free-text
   fields of every write (and the justification) are checked with the redaction patterns; a match rejects the write
-  (`secret in field '<name>' (<kind>)`, never the value) so the memory subagent can rephrase. Not checked: the JSON
-  `context_values` and category names. Single MCP write tools take the occasion `case:<id>` or `session:current`
+  (`secret in field '<name>' (<kind>)`, never the value) so the memory subagent can rephrase. Not checked: category names
+  and the JSON `context_values`, except those of lessons. Single MCP write tools take the occasion `case:<id>` or `session:current`
   (`record_report` sets it per entry); the daemon stamps the real session.
 - `events` – `EventRecorder` (retrieval, hint, feedback and confirmation events) and `Statistics` (per-item counts,
   Wilson lower bound, subtasks of real use and how many of them were needed again; see `MEMORY-GUIDE.md`).
@@ -144,7 +144,8 @@ All under `src/silly_questions/`:
 - `retrieval` – stage 1 candidates (exact alias, FTS5, vector KNN, hard filters), stage 2 ranking (reranker plus
   verification, trust, proven usefulness, recency for volatile questions, category overlap, exploration slots), the
   hint text and the glossary lookup. The order follows relevance; the other signals only decide between entries of
-  similar relevance. Weights and `QUALITY_GAIN` are uncalibrated initial estimates (gains from 0 to 4 gave the same
+  similar relevance. A lesson that later cases confirmed or refuted ranks by that standing instead of its verification,
+  and the hint leaves refuted ones out. Weights and `QUALITY_GAIN` are uncalibrated initial estimates (gains from 0 to 4 gave the same
   hit rate at limit 10).
 
   Hit rate of the matching answer within the limit, measured on 2026-12-28 with the real models on a copy of the real
@@ -266,8 +267,8 @@ file removed); `make daemon-status` checks `daemon.pid`. Autostart is not set up
     malformed, duplicate, unknown or unused reference, or one of the wrong kind, is `rejected`. An alias
     alone does not count as using a new question.
   - Every entry except feedback has its own `justification`. The service sets the occasion (`session:current` before
-    the case, `case:<id>` after it) and, for answers and hypotheses, the evidence: the case and their own
-    `raw_capture_ids`, which must be raw captures. The captures of the case do not back its answers.
+    the case, `case:<id>` after it) and, for answers, hypotheses, lessons and lesson evidence, the evidence: the
+    case and their own `raw_capture_ids`, which must be raw captures. The captures of the case do not back its answers.
   - All or nothing: a refused entry discards the report, also in the quarantine; the reason names the place, e.g.
     `answers[1]: secret in field 'content' (...)`.
   - `case.questions` is the solution path: at least one step, numbered from 1 (`step`), each with its `question`, how it
@@ -278,23 +279,23 @@ file removed); `make daemon-status` checks `daemon.pid`. Autostart is not set up
     is `rejected`. `get` on a case returns the path as `decomposition`, with the `solutions` of each step (`new` or
     known before; one in quarantine only by id). A question found by `search` or read with `get` says in
     `quarantined_answers` how many answers wait in quarantine, so that it does not look open.
-  - `lessons` are rules: `question`, `step`, `condition`, `content` (what is expected then), `base_rate` (between 0 and 1,
-    how often that happens without the rule), `context?`, `derived_from?` (earlier cases; the reported case is always an
-    origin), `verification` (`self` or `human`), `supersedes?`. `lesson_evidence` says what the case showed about known
-    lessons: `lesson`, `stance` (`supports` or `contradicts`), `began_at` and `verification`. The tested situation must
+  - `lessons` are rules: `step`, `condition`, `content` (what is expected then), `context_values`, `base_rate` (between 0
+    and 1, how often that happens without the rule), `derived_from?` (earlier cases; the reported case is always an
+    origin), `verification` (`self` or `human`), `raw_capture_ids`, `supersedes?`. `lesson_evidence` says what the case showed about known
+    lessons: `lesson`, `stance` (`supports` or `contradicts`), `began_at`, `verification` and `raw_capture_ids`. The tested situation must
     have begun after the lesson was recorded, and a case is evidence for a lesson at most once and never for a lesson it
     is an origin of; otherwise the report is `rejected`. How the standing is calculated: `MEMORY-GUIDE.md`, section 1.
     The MCP adapter sends both sections only when they are not empty, so that a daemon from before version 4 still
     accepts all other reports.
   - `case.follows` is the id of a case of the same run kind that this one continues (a follow-up step of a recorded
     task; otherwise `rejected`); `get` returns it. A follow-up still gets its family by similarity.
-  - After the commit the new questions, aliases and the case are indexed, the case is assigned to a similar task family,
+  - After the commit the new questions, aliases, lessons and the case are indexed, the case is assigned to a similar task family,
     a `logic` or `human` answer records a `confirmed` event, and the feedback is recorded (steps `indexing`, `family`,
     `capture`, `event`). A failure or an
     unknown feedback item keeps the writes and gives a `warning`, e.g. `post_write_failed: questions[0] indexing,
     feedback[1] ans_x`.
   - Returns `{"case", "questions": {ref: id}, "sources": {ref: id}, "aliases", "answers": [{"id", "store"}],
-    "hypotheses"}`. A report with 18 entries takes about 0.1 s with the real models on the GPU (0.7 s for the first).
+    "hypotheses", "lessons"}`. A report with 18 entries takes about 0.1 s with the real models on the GPU (0.7 s for the first).
 - **Write authorization** (raises the bar, is not isolation): the socket does not authenticate clients, so `ctx.actor`
   alone proves nothing. A write as any actor except `hook` and `service` (which `WriteService` limits to raw captures
   and family assignment) needs `ctx.tool_use_id` and a `pre` report with that id whose `tool` is
@@ -327,7 +328,7 @@ file removed); `make daemon-status` checks `daemon.pid`. Autostart is not set up
   such a path in `session.transcript_path` (any other path is ignored by `register_session`, rejected by `capture`).
 - **`search {question, context, limit, categories?, session_id?}`**: at most `limit` (never more than
   `Settings.stage2_limit`) ranked items, best first, with `id`, `kind`, `question_id`, `title`, `text`,
-  `verification` and `trust`. `title` and `text` are one-line excerpts of at most `SEARCH_EXCERPT_CHARS = 200`
+  `verification` and `trust`, a lesson also with its `standing`. `title` and `text` are one-line excerpts of at most `SEARCH_EXCERPT_CHARS = 200`
   characters (`…` marks a cut); the ranking uses the full texts, `get` returns them. Score and ranking signals are
   only in the `scored` events.
 - **`get_raw_evidence {max_chars, capture_ids?, case_id?, offset?, contains?}`**: compact view of raw captures
