@@ -128,6 +128,11 @@ def _no_secret(value: str | None, name: str) -> None:
         raise WriteRejected(f"secret in field {name!r} ({kinds}); rephrase without it")
 
 
+def _normalize_rule(text: str) -> str:
+    """Unlike for a phrasing, signs count: "<2 %" and ">2 %" are opposite expectations."""
+    return " ".join(text.casefold().split()).rstrip(" .;!")
+
+
 def _dump(value: object, name: str) -> str:
     try:
         return json.dumps(value, sort_keys=True)
@@ -387,16 +392,23 @@ class WriteService:
         base_rate: float,
         supersedes: str | None,
     ) -> None:
-        """Only the lesson that is being replaced may have the same text, and only with another base rate."""
-        rule = (normalize_phrasing(condition), normalize_phrasing(content))
+        """A known rule may come back only as a successor with another base rate: then its history stays visible."""
+        history = {
+            id_
+            for (id_,) in self.conn.execute(
+                "with recursive history(id) as (select ? union all select l.supersedes from history h "
+                "join lesson l on l.id = h.id) select id from history",
+                (supersedes,),
+            )
+        }
+        rule = (_normalize_rule(condition), _normalize_rule(content))
         for lesson_id, old_condition, old_content, old_rate, status in self.conn.execute(
             "select id, condition, content, base_rate, status from lesson "
-            "where question_id = ? and applies_to_json = ?",
+            "where question_id = ? and applies_to_json = ? order by recorded_at, rowid",
             (question_id, context_json),
         ).fetchall():
-            same_text = (normalize_phrasing(old_condition), normalize_phrasing(old_content)) == rule
-            splits_evidence = status == "active" and lesson_id != supersedes
-            if same_text and (old_rate == base_rate or splits_evidence):
+            same_text = (_normalize_rule(old_condition), _normalize_rule(old_content)) == rule
+            if same_text and (old_rate == base_rate or lesson_id not in history):
                 raise WriteRejected(f"repeats lesson {lesson_id!r} ({status}): its evidence stays with it")
 
     def record_lesson_evidence(
