@@ -18,6 +18,9 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
+from silly_questions.events.statistics import wilson_lower_bound
+from silly_questions.retrieval.lessons import MIN_CASES, Z
+
 from gambler.book import parse, stamp, transaction
 from gambler.history import History
 from gambler.kraken import Candle, Interval, KrakenError, Ticker
@@ -127,13 +130,17 @@ def check_new(
     due = now + timedelta(hours=hours)
     target = price * (1 + move_pct / 100)
     for row in conn.execute(
-        "select * from forecast where market = ? and versus is ? and due_at > ?", (market, versus, stamp(now))
+        "select * from forecast where due_at > ? and ((market = ?2 and versus is ?3) or (market = ?3 and versus = ?2))",
+        (stamp(now), market, versus),
     ):
         other_move = Decimal(row["move_pct"])
         other_target = Decimal(row["price"]) * (1 + other_move / 100)
+        rises = other_move > 0
+        if row["market"] != market:  # the same comparison the other way round
+            other_target, rises = 1 / other_target, not rises
         same_time = abs(parse(row["due_at"]) - due) <= timedelta(hours=max(hours, row["hours"])) / SAME_DUE
         nearest = min(abs(move_pct), abs(other_move)) / 100 / SAME_MOVE
-        same_target = (move_pct > 0) == (other_move > 0) and abs(target / other_target - 1) < nearest
+        same_target = (move_pct > 0) == rises and abs(target / other_target - 1) < nearest
         named = {lesson for (lesson,) in conn.execute(_LESSONS, (row["id"],))}
         if same_time and same_target and named.issuperset(lessons):
             raise ForecastRejected(
@@ -241,6 +248,20 @@ def mark_offered(conn: sqlite3.Connection, evidence: Iterable[Evidence]) -> None
 def unreported(conn: sqlite3.Connection, reported: Reported) -> list[Evidence]:
     """All evidence that the memory does not have."""
     return [evidence for evidence, _ in _missing(conn, reported, known_lessons_only=False)]
+
+
+def beats_fresh_rates(conn: sqlite3.Connection, lesson_id: str) -> bool:
+    """Whether the evidence is also better than the base rates of the days on which it was collected.
+
+    The memory compares it with the one base rate that a lesson got when it was made. If the market becomes livelier,
+    large moves happen more often, with the rule or without it.
+    """
+    cases, came_true, rate = conn.execute(
+        "select count(*), sum(s.came_true), avg(f.base_rate) from evidence e join forecast f on f.id = e.forecast_id "
+        "join settlement s on s.forecast_id = f.id where e.lesson_id = ?",
+        (lesson_id,),
+    ).fetchone()
+    return bool(cases >= MIN_CASES and wilson_lower_bound(came_true, cases, Z) > rate)
 
 
 def _missing(conn: sqlite3.Connection, reported: Reported, *, known_lessons_only: bool) -> list[tuple[Evidence, int]]:
