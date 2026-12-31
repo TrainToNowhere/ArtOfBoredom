@@ -5,7 +5,7 @@ written through the ``WriteService``, so all its checks and protocol rows apply 
 """
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -291,14 +291,16 @@ class _ReportWriter:
         case_id = self._case(report.case)
         for i, evidence in enumerate(report.lesson_evidence):  # first: it may belong to a lesson replaced below
             self._lesson_evidence(i, evidence, case_id)
+        answers = [self._answer(i, answer, case_id) for i, answer in enumerate(report.answers)]
+        untrusted = {a.step for a, r in zip(report.answers, answers, strict=True) if r.store == "quarantine"}
         return ReportResult(
             case=case_id,
             questions=questions,
             sources=sources,
             aliases=aliases,
-            answers=[self._answer(i, answer, case_id) for i, answer in enumerate(report.answers)],
+            answers=answers,
             hypotheses=[self._hypothesis(i, hyp, case_id) for i, hyp in enumerate(report.hypotheses)],
-            lessons=[self._lesson(i, lesson, case_id) for i, lesson in enumerate(report.lessons)],
+            lessons=[self._lesson(i, lesson, case_id, untrusted) for i, lesson in enumerate(report.lessons)],
         )
 
     def _id(self, value: str) -> str:
@@ -405,8 +407,12 @@ class _ReportWriter:
                 position=hypothesis.step - 1,
             )
 
-    def _lesson(self, index: int, lesson: ReportLesson, case_id: str) -> str:
+    def _lesson(self, index: int, lesson: ReportLesson, case_id: str, untrusted_steps: Set[int]) -> str:
         with _at(f"lessons[{index}]"):
+            if lesson.step in untrusted_steps and lesson.verification != "human":
+                raise WriteRejected(
+                    f"step {lesson.step} was answered from an untrusted source: only the user can vouch for its lesson"
+                )
             self._service.require_raw_captures(lesson.raw_capture_ids)
             return self._service.record_lesson(
                 self._after_case(case_id, lesson.justification, lesson.raw_capture_ids),
