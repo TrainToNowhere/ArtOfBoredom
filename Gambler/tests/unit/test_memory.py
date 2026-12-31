@@ -8,7 +8,7 @@ import pytest
 from silly_questions.daemon.client import DaemonError, DaemonUnavailable
 from silly_questions.store.db import open_store
 
-from gambler.memory import available, reported_in, standing_in, strict, unmarked_cases
+from gambler.memory import LessonUnreadable, available, reported_in, standing_in, strict, unmarked_cases
 from tests.conftest import T0
 from tests.helpers import forecast
 
@@ -45,11 +45,17 @@ def test_a_replaced_lesson_takes_no_evidence() -> None:
     assert reported_in(FakeDaemon({"status": "invalidated", "evidence_cases": []}))("lesson_a") is None
 
 
-@pytest.mark.parametrize("problem", [DaemonUnavailable("x"), DaemonError("internal", "OperationalError")])
-def test_a_daemon_with_a_problem_does_not_make_a_lesson_unknown(problem: Exception) -> None:
+def test_a_missing_daemon_does_not_make_a_lesson_unknown() -> None:
     for question in (reported_in, standing_in):
         with pytest.raises(DaemonUnavailable):
-            question(FakeDaemon(problem))("lesson_a")
+            question(FakeDaemon(DaemonUnavailable("x")))("lesson_a")
+
+
+def test_a_lesson_that_cannot_be_read_waits_without_holding_up_the_others() -> None:
+    broken = FakeDaemon(DaemonError("internal", "OperationalError"))
+    assert reported_in(broken)("lesson_a") is None  # its evidence is passed over in this run
+    with pytest.raises(LessonUnreadable):
+        standing_in(broken)("lesson_a")
 
 
 @pytest.mark.parametrize(
@@ -77,6 +83,9 @@ def test_a_rule_must_also_beat_the_base_rates_of_the_days_of_its_tests(
         book.execute("insert into settlement values (?, 1, 'x', '1', ?)", (forecast_id, i < came_true))
         book.execute("insert into evidence(forecast_id, lesson_id) values (?, 'lesson_a')", (forecast_id,))
     assert strict(book, lambda _: "confirmed")("lesson_a") == expected
+    book.execute("insert into pattern values ('pat_1', 1, '{}', 20, 0.6, 0.5, 1, 'x')")
+    book.execute("insert into watch values ('pat_1', 'exp_1', 'lesson_a', 'x', null)")
+    assert strict(book, lambda _: "confirmed")("lesson_a") == "open"  # the agent made these tests, not the script
     assert strict(book, lambda _: "refuted")("lesson_a") == "refuted"
     assert strict(book, lambda _: None)("lesson_a") is None
 
