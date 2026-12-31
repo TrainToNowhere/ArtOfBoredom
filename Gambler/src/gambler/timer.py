@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping, Sequence
 
 UNIT = "gambler"
 EVERY_30_MINUTES = "*:0/30"
+MAX_RUN = "25min"  # the run ends its agent after 20; this is for a run that hangs itself
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 
 
@@ -20,7 +21,11 @@ class Timer:
         self._runner = runner
 
     def active(self) -> bool:
-        return self._call("systemctl", "--user", "is-active", "--quiet", f"{UNIT}.timer").returncode == 0
+        return self._is_active("timer")
+
+    def run_active(self) -> bool:
+        """A run started by the timer; it can outlive the timer."""
+        return self._is_active("service")
 
     def next_run(self) -> str:
         return self._checked(
@@ -36,6 +41,7 @@ class Timer:
             "--collect",  # forget a failed run, so that the name is free again
             f"--on-calendar={EVERY_30_MINUTES}",
             "--timer-property=AccuracySec=1s",
+            f"--property=RuntimeMaxSec={MAX_RUN}",
             *(f"--setenv={key}={value}" for key, value in env.items()),
             "--",
             *command,
@@ -44,6 +50,9 @@ class Timer:
     def stop(self) -> None:
         """No new runs; one that is active finishes."""
         self._checked("systemctl", "--user", "stop", f"{UNIT}.timer")
+
+    def _is_active(self, kind: str) -> bool:
+        return self._call("systemctl", "--user", "is-active", "--quiet", f"{UNIT}.{kind}").returncode == 0
 
     def _checked(self, *argv: str) -> str:
         done = self._call(*argv)
