@@ -22,14 +22,14 @@ from gambler.patterns import Pattern
 from gambler.positions import CAPITAL, MAIN_MARKETS, account, equity, load, mark, traded_usd
 from gambler.result import calibration, score, settled_forecasts
 
-MOVERS = 8
+MOVERS = 6
 MOVER_MIN_VOLUME = 1_000_000  # USD a day
 HISTORY = 10
 MAX_LINES = 12  # of each kind; the agent can look up the rest
 MAX_POSITIONS = 60  # in the answer of the tool
 MAX_NOTE = 200  # characters of an earlier reasoning or question
 MAX_LEARNED = 300  # of a conclusion
-MAX_FOUND = 700  # of the findings of a research
+MAX_FOUND = 500  # of the findings of a research
 SOON = timedelta(hours=2)
 PATTERNS = 5
 RESEARCH_EVERY = timedelta(hours=20)  # about once a day
@@ -53,7 +53,7 @@ def briefing(
         _mode(mode),
         positions(conn, mode.name, now, MAX_LINES),
         _closed(conn, run_id, mode.name),
-        _market(conn, run_id, now),
+        _market(conn, run_id),
         _rules(conn, run_id, mode.name, now, standing),
         _promising(conn),
         _evidence(conn, reported),
@@ -61,7 +61,7 @@ def briefing(
         _running(conn),
         "LATEST CONCLUSIONS\n" + conclusions(conn, HISTORY),
         _ideas(conn),
-        coverage(conn, now),
+        coverage(conn),
         _settled(conn, run_id),
         _due_soon(conn, now),
         _quality(conn),
@@ -178,10 +178,10 @@ def closed_line(row: sqlite3.Row) -> str:
 # ---- the market -------------------------------------------------------------------------------
 
 
-def _market(conn: sqlite3.Connection, run_id: int, now: datetime) -> str:
+def _market(conn: sqlite3.Connection, run_id: int) -> str:
     """The calmest coins too: whoever sees only the largest moves trades only wild coins."""
     lines = ["MARKET (change since midnight UTC, volume of 24 hours)"]
-    kinds = swings(conn, now)
+    kinds = swings(conn)
     rows = conn.execute(
         "select * from price where run_id = ? and market in (?, ?) order by market", (run_id, *MAIN_MARKETS)
     )
