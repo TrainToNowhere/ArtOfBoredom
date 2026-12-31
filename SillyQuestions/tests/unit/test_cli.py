@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from silly_questions.cli import COUNTING_FROM, main
+from silly_questions.cli import AUTOMATIC, COUNTING_FROM, main
 from silly_questions.events.recorder import format_timestamp
 from silly_questions.store.db import open_store
 from tests.helpers import make_version_1_store, seed_case, seed_entry, seed_step, seed_use
@@ -55,6 +55,25 @@ def test_stats_can_show_a_category_and_the_rest_after_the_total(
     nothing = "cases with a new entry: 0\nsubtasks: 0\nneeded again: 0 (from another session: 0)\nrate: 0.00\n"
     nothing += "question answered before: 0\n"
     assert out == f"{total}\ncategory 'trading':\n{nothing}\nall other cases:\n{numbers}"
+
+
+def test_stats_decides_without_the_cases_of_an_automatic_system(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed(tmp_path, monkeypatch, cases=2)
+    assert main(["stats"]) == 0
+    before = capsys.readouterr().out
+    c = open_store(tmp_path / "memory.db", tmp_path / "quarantine.db", vector_dim=4)
+    c.execute("insert into category values ('cat', ?, '2026-12-31')", (AUTOMATIC,))
+    for i in range(40):
+        seed_case(c, f"g{i}", family_id=f"g{i}", task="run", recorded_at=format_timestamp(COUNTING_FROM))
+        seed_entry(c, f"g_a{i}", case_id=f"g{i}", question_id=f"g_q{i}")
+        c.execute("insert into item_category(item_id, category_id) values (?, 'cat')", (f"g{i}",))
+    c.close()
+    assert main(["stats"]) == 0
+    decisive, _, automatic = capsys.readouterr().out.partition("\n\n")
+    assert f"{decisive}\n" == before.replace("\n\n", "\n")
+    assert automatic.startswith("automatic cases, category 'gambler' (not decisive):\ncases with a new entry: 40\n")
 
 
 @pytest.mark.parametrize(("cases", "reached"), [(39, "no"), (40, "yes")])
