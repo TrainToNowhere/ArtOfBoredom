@@ -391,17 +391,24 @@ def test_a_refused_lesson_or_evidence_discards_the_whole_report(
 def test_a_lesson_from_an_untrusted_source_needs_the_user(svc: WriteService) -> None:
     untrusted = replace(FULL, sources=[replace(SOURCE, kind="web_page", trust="low")])
     before = stored(svc)
-    with pytest.raises(WriteRejected, match=r"lessons\[0\]: step 1 was answered from an untrusted source"):
+    with pytest.raises(
+        WriteRejected, match=r"lessons\[0\]: the question of step 1 was answered from an untrusted source"
+    ):
         record_report(svc, IDENTITY, replace(untrusted, lessons=[LESSON]))
     assert stored(svc) == before
     confirmed = replace(LESSON, verification="human", raw_capture_ids=[raw(svc)])
     assert len(record_report(svc, IDENTITY, replace(untrusted, lessons=[confirmed])).lessons) == 1
 
 
-def test_a_lesson_of_another_step_is_not_affected_by_an_untrusted_source(svc: WriteService) -> None:
-    case = replace(CASE, questions=[CASE.questions[0], replace(CASE.questions[0], step=2)])
-    report = replace(FULL, case=case, sources=[replace(SOURCE, kind="web_page", trust="low")])
-    assert len(record_report(svc, IDENTITY, replace(report, lessons=[replace(LESSON, step=2)])).lessons) == 1
+def test_an_untrusted_answer_affects_the_lessons_of_its_question_only(svc: WriteService) -> None:
+    [first] = CASE.questions
+    other = replace(QUESTION, ref="new:q2", template="Another question?")
+    steps = [first, replace(first, step=2), replace(first, step=3, question="new:q2")]
+    report = replace(FULL, case=replace(CASE, questions=steps), questions=[QUESTION, other])
+    report = replace(report, sources=[replace(SOURCE, kind="web_page", trust="low")])
+    with pytest.raises(WriteRejected, match="the question of step 2 was answered from an untrusted source"):
+        record_report(svc, IDENTITY, replace(report, lessons=[replace(LESSON, step=2)]))
+    assert len(record_report(svc, IDENTITY, replace(report, lessons=[replace(LESSON, step=3)])).lessons) == 1
 
 
 def test_a_solution_in_quarantine_is_named_but_not_shown(svc: WriteService) -> None:
