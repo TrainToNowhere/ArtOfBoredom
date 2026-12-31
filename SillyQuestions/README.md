@@ -284,13 +284,17 @@ file removed); `make daemon-status` checks `daemon.pid`. Autostart is not set up
     origin), `verification` (`self` or `human`), `raw_capture_ids`, `supersedes?`. `lesson_evidence` says what the case
     showed about known lessons: `lesson`, `stance` (`supports` or `contradicts`), `began_at`, `verification` and
     `raw_capture_ids`. The tested situation must have begun after the lesson was recorded, and a case is evidence for a
-    lesson at most once and never for a lesson it is an origin of. `logic` and `human` need a raw capture from after
-    the situation began, and the same `began_at` has one counted vote per lesson. A lesson that repeats a stored rule
-    of the question (same condition, content and context) is refused unless it supersedes that rule with another base
-    rate, so that no copy starts without the old evidence. A step answered from an untrusted source in the same report
-    accepts a lesson only with verification `human`. Otherwise the report is `rejected`. How the standing is
-    calculated: `MEMORY-GUIDE.md`, section 1. The MCP adapter sends both sections only when they are not empty, so that
-    a daemon from before version 4 still accepts all other reports.
+    lesson at most once and never for a lesson it is an origin of. `logic` and `human` need a raw capture that was
+    stored after the situation began (not that the check ran after it), and the same `began_at` has one counted vote
+    per lesson. A lesson that repeats a stored rule of the question (same condition, content and context) is refused
+    unless it supersedes that rule, or a later version of it, with another base rate, so that no copy hides the old
+    evidence. A question answered from an untrusted source in the same report accepts a lesson only with verification
+    `human`. Otherwise the report is `rejected`. How the standing is calculated: `MEMORY-GUIDE.md`, section 1. The MCP
+    adapter sends both sections only when they are not empty, so that a daemon from before version 4 still accepts all
+    other reports.
+  - `get` on a lesson returns its standing and counts, `origin_case_ids`, `evidence_cases` (each with its
+    `raw_capture_ids`) and `previous_versions` (the replaced versions with their standing, latest first); `get` on a
+    question names its `active_answer_ids` and `active_lesson_ids`.
   - `case.follows` is the id of a case of the same run kind that this one continues (a follow-up step of a recorded
     task; otherwise `rejected`); `get` returns it. A follow-up still gets its family by similarity.
   - After the commit the new questions, aliases, lessons and the case are indexed, the case is assigned to a similar
