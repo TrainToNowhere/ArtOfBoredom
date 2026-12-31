@@ -1,19 +1,27 @@
-"""What the agent gets to see at the start of a run. Plain text; the agent's own earlier words are quoted as data."""
+"""What the agent gets to see at the start of a run. Plain text; the agent's own earlier words are quoted as data.
+
+Its size is limited, however many forecasts and positions there are: only what needs attention now is listed.
+"""
 
 import json
 import sqlite3
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
-from gambler.book import stamp
+from silly_questions.daemon.client import DaemonUnavailable
+
+from gambler.book import latest_bids, stamp
 from gambler.forecasts import Reported, next_evidence
+from gambler.markets import FEE, SLIPPAGE
 from gambler.result import score, settled_forecasts
-from gambler.trading import CAPITAL, FEE, HOLD, MAIN_COINS, SLIPPAGE, portfolio_value
+from gambler.trading import CAPITAL, HOLD, MAIN_COINS, portfolio_value
 
 MOVERS = 8
 MOVER_MIN_VOLUME = 1_000_000  # USD a day
 HISTORY = 10
+MAX_LINES = 15  # of each kind; the agent can look up the rest
+SOON = timedelta(hours=2)
 
 
 def number(value: float | Decimal) -> str:
@@ -35,7 +43,7 @@ def briefing(
         _market(conn, run_id),
         _evidence(conn, reported),
         _settled(conn, run_id),
-        _open(conn),
+        _due_soon(conn, now),
         _score(conn),
         "LATEST TRADES\n" + trades(conn, HISTORY),
     ]
@@ -55,6 +63,8 @@ def trades(conn: sqlite3.Connection, limit: int) -> str:
 
 _SETTLED = "select f.*, s.price settled_price, s.came_true from forecast f join settlement s on s.forecast_id = f.id"
 
+_OPEN = "select * from forecast where id not in (select forecast_id from settlement)"
+
 
 def _portfolio(conn: sqlite3.Connection, run_id: int, balance: Mapping[str, Decimal]) -> str:
     bids = latest_bids(conn)
@@ -69,10 +79,11 @@ def _portfolio(conn: sqlite3.Connection, run_id: int, balance: Mapping[str, Deci
         f"costs: buying and selling again costs about {costs:.1f} % of the amount",
         f"cash: {balance['USD']:.2f} USD",
     ]
-    for coin, amount in sorted(balance.items()):
-        if coin != "USD" and amount > 0:
-            worth = float(amount) * bids.get(f"{coin}/USD", 0.0)
-            lines.append(f"{coin}: {number(amount)} = {worth:.2f} USD")
+    positions = [(c, n, float(n) * bids.get(f"{c}/USD", 0.0)) for c, n in balance.items() if c != "USD" and n > 0]
+    positions.sort(key=lambda position: position[2], reverse=True)
+    lines += [f"{coin}: {number(amount)} = {worth:.2f} USD" for coin, amount, worth in positions[:MAX_LINES]]
+    if rest := positions[MAX_LINES:]:
+        lines.append(f"{len(rest)} smaller positions: {sum(worth for _, _, worth in rest):.2f} USD")
     return "\n".join(lines)
 
 
@@ -100,9 +111,13 @@ def market_line(row: sqlite3.Row) -> str:
 
 
 def _evidence(conn: sqlite3.Connection, reported: Reported) -> str:
+    try:
+        evidence = next_evidence(conn, reported)
+    except DaemonUnavailable:
+        return "EVIDENCE TO REPORT\nunknown: the memory does not answer, so send no report in this run"
     lines = [
         f"EVIDENCE lesson={item.lesson_id} forecast={item.forecast_id} began_at={item.began_at} stance={item.stance}"
-        for item in next_evidence(conn, reported)
+        for item in evidence
     ]
     return "EVIDENCE TO REPORT (copy these lines into your report word for word)\n" + ("\n".join(lines) or "none")
 
@@ -111,10 +126,12 @@ def _settled(conn: sqlite3.Connection, run_id: int) -> str:
     """What was settled since the last run in which the agent could see it."""
     rows = conn.execute(
         f"{_SETTLED} where s.run_id > coalesce((select max(id) from run where status = 'done' and id < ?), 0) "  # noqa: S608 - fixed words
-        "order by f.due_at",
+        "order by f.due_at desc",
         (run_id,),
     ).fetchall()
-    lines = [_settled_line(conn, row) for row in rows]
+    lines = [_settled_line(conn, row) for row in rows[:MAX_LINES]]
+    if len(rows) > MAX_LINES:
+        lines.append(f"and {len(rows) - MAX_LINES} earlier ones: see the history tool")
     return "FORECASTS SETTLED SINCE YOUR LAST RUN\n" + ("\n".join(lines) or "none")
 
 
@@ -133,12 +150,26 @@ def _settled_line(conn: sqlite3.Connection, row: sqlite3.Row) -> str:
     return f"{_forecast_line(row)}: {result}{reached}{tested}; reasoning: {quoted(row['reasoning'])}"
 
 
-def _open(conn: sqlite3.Connection) -> str:
-    rows = conn.execute(
-        "select * from forecast where id not in (select forecast_id from settlement) order by due_at"
+def _due_soon(conn: sqlite3.Connection, now: datetime) -> str:
+    """Only the forecasts that will be decided soon; the others can wait and are looked up when needed."""
+    title = "OPEN FORECASTS DUE WITHIN 2 HOURS"
+    soon = conn.execute(
+        f"{_OPEN} and due_at <= ? order by due_at limit ?",
+        (stamp(now + SOON), MAX_LINES),
     ).fetchall()
-    lines = [f"{_forecast_line(row)}, due {row['due_at']}; reasoning: {quoted(row['reasoning'])}" for row in rows]
-    return "OPEN FORECASTS\n" + ("\n".join(lines) or "none")
+    total = conn.execute("select count(*) from forecast where id not in (select forecast_id from settlement)")
+    lines = [_open_line(row) for row in soon] or ["none"]
+    return f"{title}\n" + "\n".join(lines) + f"\nopen in total: {total.fetchone()[0]} (see the open_forecasts tool)"
+
+
+def open_forecasts(conn: sqlite3.Connection, market: str | None, limit: int) -> str:
+    """Open forecasts, the next due first; of all markets without ``market``."""
+    rows = conn.execute(f"{_OPEN} and (?1 is null or market = ?1) order by due_at limit ?2", (market, limit)).fetchall()
+    return "\n".join(_open_line(row) for row in rows) or "none"
+
+
+def _open_line(row: sqlite3.Row) -> str:
+    return f"{_forecast_line(row)}, due {row['due_at']}; reasoning: {quoted(row['reasoning'])}"
 
 
 def _forecast_line(row: sqlite3.Row) -> str:
@@ -173,12 +204,3 @@ def _trade_line(row: sqlite3.Row) -> str:
 def quoted(text: str) -> str:
     """On one line, so that a text cannot imitate a line of the briefing."""
     return json.dumps(text, ensure_ascii=False)
-
-
-def latest_bids(conn: sqlite3.Connection) -> dict[str, float]:
-    """The last known bid of every market, also of one that has closed since."""
-    rows = conn.execute(
-        "select market, bid from price where (market, run_id) in "
-        "(select market, max(run_id) from price group by market)"
-    )
-    return dict(tuple(row) for row in rows)
