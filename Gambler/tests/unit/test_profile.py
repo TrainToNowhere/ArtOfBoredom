@@ -1,10 +1,12 @@
 import json
 from pathlib import Path
 
+from gambler.modes import MODES
 from gambler.run import agent_command
 from gambler.server import SERVER_NAME
 from gambler.settings import load_settings
 from tests.conftest import T0
+from tests.unit.test_server import TOOLS
 
 CONFIG = Path(__file__).parents[2] / "config" / "trader-settings.json"
 DOMAINS = {
@@ -14,7 +16,7 @@ DOMAINS = {
 
 def options(tmp_path: Path, model: str | None = None) -> dict[str, str]:
     settings = load_settings({"HOME": "/h", "GAMBLER_DATA_DIR": str(tmp_path), "SQ_DATA_DIR": "/memory"})
-    argv = agent_command(settings, 7, T0, "the-session", "/bin/claude", model)
+    argv = agent_command(settings, 7, MODES["proven"], T0, "the-session", "/bin/claude", model)
     assert argv[0] == "/bin/claude"
     assert "--strict-mcp-config" in argv
     assert "--chrome" not in argv
@@ -39,6 +41,10 @@ def test_everything_that_is_not_listed_is_refused(tmp_path: Path) -> None:
     assert {"Bash", "Read", "Edit", "Write", "NotebookEdit"} <= set(rules["permissions"]["deny"])
 
 
+def test_the_agent_is_told_its_mode(tmp_path: Path) -> None:
+    assert "mode proven" in options(tmp_path)["-p"]
+
+
 def test_opus_is_the_default_model(tmp_path: Path) -> None:
     assert json.loads(CONFIG.read_text(encoding="utf-8"))["model"] == "opus"
     assert "--model" not in options(tmp_path)
@@ -55,8 +61,8 @@ def test_the_tool_server_knows_its_run(tmp_path: Path) -> None:
 
 def test_the_profile_names_every_tool_it_talks_about(tmp_path: Path) -> None:
     prompt = json.loads(options(tmp_path)["--agents"])["reasoner"]["prompt"]
-    for name in ("briefing", "markets", "candles", "activity", "forecast", "base_rate", "order"):
-        assert f"`{name}`" in prompt
+    missing = {name for name in TOOLS if f"`{name}`" not in prompt}
+    assert missing == {"history", "experiments", "positions"}  # to look something up; their descriptions are enough
     assert "EVIDENCE TO REPORT" in prompt
     assert "exactly `trading` and `gambler`" in prompt  # `make stats` of SillyQuestions counts the second one apart
 
