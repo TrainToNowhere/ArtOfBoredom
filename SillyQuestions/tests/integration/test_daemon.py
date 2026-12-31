@@ -1836,6 +1836,14 @@ def test_a_lesson_is_tested_by_a_later_report_and_read_with_its_evidence(
     assert "warning" not in second
     lesson = ops.handle("get", {"id": lesson_id}, None)
     assert lesson.pop("stats")["used"] == 1
+    items = ops.handle("search", {"question": "the api changes", "context": {}, "limit": 10}, None)["items"]
+    [found] = [item for item in items if item["id"] == lesson_id]
+    assert (found["kind"], found["standing"]) == ("lesson", "untested")
+    assert all("standing" not in item for item in items if item["kind"] != "lesson")
+    prompt = {"session_id": "s", "prompt": "the api changes, old logins fail"}
+    ops._settings = replace(ops._settings, hint_threshold=0.0)
+    assert f"- lesson {lesson_id}: the api changes (standing: untested)" in ops.handle("hint", prompt, None)["text"]
+    assert event_count(ops, f"type = 'shown_in_hint' and item_id = '{lesson_id}'") == 1
     assert lesson == {
         "id": lesson_id,
         "kind": "lesson",
