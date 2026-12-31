@@ -6,11 +6,17 @@ from gambler.modes import DEFAULT, MODES, parse_modes, whose_turn
 from tests.conftest import T0
 
 
-@pytest.mark.parametrize("names", ["explorative", "explorative, proven", "explorative,balanced,defensive,proven"])
-def test_modes_take_turns_and_each_sees_full_and_half_hours(names: str) -> None:
+@pytest.mark.parametrize(
+    "names",
+    ["explorative", "explorative, proven", "proven,balanced,defensive", "explorative,balanced,defensive,proven"],
+)
+def test_modes_take_turns_and_each_sees_full_and_half_hours_and_midnight(names: str) -> None:
     modes = parse_modes(names)
-    turns = [(whose_turn(modes, T0 + timedelta(minutes=30 * i, seconds=5)).name, i % 2) for i in range(24 * len(modes))]
-    assert {turn: turns.count(turn) for turn in turns} == {(mode.name, half): 12 for mode in modes for half in (0, 1)}
+    turns = [(whose_turn(modes, T0 + timedelta(minutes=30 * i, seconds=5)).name, i % 2) for i in range(48 * 12)]
+    each = 48 * 12 // 2 // len(modes)
+    assert {turn: turns.count(turn) for turn in turns} == {(mode.name, half): each for mode in modes for half in (0, 1)}
+    midnight = [name for name, _ in turns[::48]]
+    assert {name: midnight.count(name) for name in midnight} == {mode.name: 12 // len(modes) for mode in modes}
 
 
 @pytest.mark.parametrize("text", ["", "brave", "proven,proven", "proven,"])
