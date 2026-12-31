@@ -7,10 +7,8 @@ import pytest
 
 from gambler.book import start_run
 from gambler.forecasts import make_forecast
-from gambler.kraken import Fill, KrakenError, Pair, Side, Ticker
+from gambler.kraken import Fill, KrakenError, Pair, Side
 from gambler.trading import (
-    FEE,
-    SLIPPAGE,
     OrderRejected,
     place_order,
     portfolio_value,
@@ -18,55 +16,9 @@ from gambler.trading import (
     set_up_portfolios,
 )
 from tests.conftest import T0
+from tests.helpers import PRICE, FakeExchange
 
 BTC = Pair("BTC/USD", "BTC", Decimal("0.00006"), Decimal("0.5"), 8, True)
-PRICE = Ticker(Decimal(50010), Decimal(50000), Decimal(50005), Decimal(1_000_000), Decimal(1))
-
-
-class FakeExchange:
-    """Paper trading of ``kraken``, with the same prices, fees and refusals; ``fail`` breaks the next order."""
-
-    def __init__(self, **balances: str) -> None:
-        self.balances = {"agent": {coin: Decimal(amount) for coin, amount in balances.items()}}
-        self.history: list[Fill] = []
-        self.fail: tuple[str, bool, bool] | None = None  # message, sent, carried out
-        self.existing: set[str] = set()
-
-    def create_workspace(self, name: str, capital: Decimal, fee: Decimal, slippage: Decimal) -> None:
-        if name in self.existing:
-            raise KrakenError(f"Validation error: Workspace '{name}' already exists.")
-        self.existing.add(name)
-        self.balances[name] = {"USD": capital}
-
-    def tickers(self, names: list[str]) -> dict[str, Ticker]:
-        return dict.fromkeys(names, PRICE)
-
-    def balance(self, workspace: str) -> dict[str, Decimal]:
-        return dict(self.balances[workspace])
-
-    def fills(self, workspace: str) -> list[Fill]:
-        return list(self.history)
-
-    def paper(self, workspace: str, side: Side, name: str, volume: Decimal) -> Fill:
-        fail, self.fail = self.fail, None
-        if fail is not None and not fail[2]:
-            raise KrakenError(fail[0], sent=fail[1])
-        base, held = name.split("/")[0], self.balances[workspace]
-        price = PRICE.ask * (1 + SLIPPAGE) if side == "buy" else PRICE.bid * (1 - SLIPPAGE)
-        fee = price * volume * FEE
-        if side == "buy":
-            assert held["USD"] >= price * volume + fee
-            held["USD"] -= price * volume + fee
-            held[base] = held.get(base, Decimal(0)) + volume
-        else:
-            assert held[base] >= volume
-            held[base] -= volume
-            held["USD"] += price * volume - fee
-        fill = Fill(f"PAPER-{len(self.history):05}", name.replace("/", ""), side, volume, price, fee)
-        self.history.append(fill)
-        if fail is not None:
-            raise KrakenError(fail[0], sent=fail[1])
-        return fill
 
 
 def new_forecast(book: sqlite3.Connection, run_id: int = 1, market: str = "BTC/USD") -> str:
