@@ -23,10 +23,12 @@ from typing import Protocol
 from silly_questions.events.statistics import ItemStats, wilson_lower_bound
 from silly_questions.retrieval.candidates import Candidate
 from silly_questions.retrieval.models import Reranker
+from silly_questions.store.types import Standing, Verification
 
 _EXPLORATION_EXPOSURES = 3
 _HALF_LIFE_DAYS = 180.0
 _VERIFICATION = {"logic": 1.0, "human": 0.9, "self": 0.3, "none": 0.1}
+_STANDING: Mapping[Standing, Verification] = {"confirmed": "logic", "refuted": "none"}  # others: who vouches for it
 _TRUST = {"high": 1.0, "medium": 0.6, "low": 0.2, "unknown": 0.2}
 _VERIFIED_SHARE = 0.7
 _SELF_SHARE = 0.3
@@ -69,6 +71,12 @@ def _jaccard(left: Sequence[str], right: Sequence[str]) -> float:
     return len(a & b) / len(a | b) if a | b else 0.0
 
 
+def _verification(candidate: Candidate) -> float:
+    """A lesson that its cases confirmed or refuted counts by that, whoever vouched for its wording."""
+    level = candidate.verification or "none"
+    return _VERIFICATION[level if candidate.record is None else _STANDING.get(candidate.record.standing, level)]
+
+
 def _recency(candidate: Candidate, now: datetime) -> float:
     if not candidate.volatile:
         return 1.0
@@ -105,7 +113,7 @@ def _score(
         values["category"] = _jaccard(candidate.categories, query_categories)
     if not is_question:
         applicable.update(("verification", "proven"))
-        values["verification"] = _VERIFICATION[candidate.verification or "none"]
+        values["verification"] = _verification(candidate)
         if stats is not None:
             values["proven"] = _proven(stats)
         if candidate.trust is not None:
