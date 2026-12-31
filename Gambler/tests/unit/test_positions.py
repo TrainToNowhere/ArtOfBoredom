@@ -347,8 +347,9 @@ def test_a_stop_between_two_runs_is_found_by_the_next_one(desk: sqlite3.Connecti
     place(desk, stop_pct=5.0)
     kraken = FakeKraken(T0)
     kraken.at = lambda _, end: 45000 if end == T0 + timedelta(minutes=10) else 50005
-    advance_all(desk, History(kraken), PRICES, later(kraken, 0.5))
+    advance_all(desk, 1, History(kraken), PRICES, later(kraken, 0.5))
     assert ended(desk) == [("closed", "stop", "2027-01-01T00:10:00Z")]
+    assert desk.execute("select ended_in from position").fetchone()[0] == 1
     with pytest.raises(sqlite3.IntegrityError, match="fixed"):
         desk.execute("update position set pnl = 1")
 
@@ -358,9 +359,9 @@ def test_a_position_ends_with_its_forecast_at_the_price_of_that_time(desk: sqlit
     place(desk, market="ETH/USD", entry="limit", entry_level=10000.0)
     kraken = FakeKraken(T0)
     kraken.at = lambda _, end: 60000 if end == T0 + timedelta(hours=4) else 50005
-    advance_all(desk, History(kraken), PRICES, later(kraken, 3))
+    advance_all(desk, 1, History(kraken), PRICES, later(kraken, 3))
     assert ended(desk) == []
-    advance_all(desk, History(kraken), PRICES, later(kraken, 6))
+    advance_all(desk, 1, History(kraken), PRICES, later(kraken, 6))
     assert ended(desk) == [
         ("closed", "time is over", "2027-01-01T04:00:00Z"),
         ("cancelled", "never reached its price", "2027-01-01T04:00:00Z"),
@@ -378,7 +379,7 @@ def test_a_failing_market_is_tried_again_but_a_delisted_one_ends_with_the_last_p
     place(desk)
     kraken = FakeKraken(T0)
     kraken.broken["BTC/USD"] = KrakenError(message)
-    advance_all(desk, History(kraken), PRICES, later(kraken, hours))
+    advance_all(desk, 1, History(kraken), PRICES, later(kraken, hours))
     assert len(ended(desk)) == count
 
 
@@ -389,7 +390,7 @@ def test_the_agent_closes_positions_and_cancels_orders(desk: sqlite3.Connection)
     )
     kraken = FakeKraken(T0)
     now = later(kraken, 0.25)
-    closed = [close_position(desk, History(kraken), "explorative", p.id, PRICE, now) for p in (long, short, order)]
+    closed = [close_position(desk, 1, History(kraken), "explorative", p.id, PRICE, now) for p in (long, short, order)]
     assert [p.exit_reason for p in closed] == ["closed by the agent"] * 2 + ["cancelled by the agent"]
     assert [p.exit_price for p in closed] == [
         pytest.approx(50000 * (1 - SLIP)),
@@ -399,7 +400,7 @@ def test_the_agent_closes_positions_and_cancels_orders(desk: sqlite3.Connection)
     assert closed[2].pnl == 0
     for position_id, mode in ((long.id, "explorative"), (99, "explorative")):
         with pytest.raises(OrderRejected, match="not one of your"):
-            close_position(desk, History(kraken), mode, position_id, PRICE, now)
+            close_position(desk, 1, History(kraken), mode, position_id, PRICE, now)
 
 
 def test_another_mode_cannot_close_it_and_a_stop_that_was_reached_before_counts(desk: sqlite3.Connection) -> None:
@@ -408,8 +409,8 @@ def test_another_mode_cannot_close_it_and_a_stop_that_was_reached_before_counts(
     kraken.at = lambda _, end: 45000
     now = later(kraken, 0.25)
     with pytest.raises(OrderRejected, match="not one of your"):
-        close_position(desk, History(kraken), "proven", position.id, PRICE, now)
-    assert close_position(desk, History(kraken), "explorative", position.id, PRICE, now).exit_reason == "stop"
+        close_position(desk, 1, History(kraken), "proven", position.id, PRICE, now)
+    assert close_position(desk, 1, History(kraken), "explorative", position.id, PRICE, now).exit_reason == "stop"
 
 
 def test_an_account_that_lost_everything_gets_new_money_that_is_no_profit(desk: sqlite3.Connection) -> None:
