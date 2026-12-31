@@ -13,7 +13,7 @@ from silly_questions.daemon.client import DaemonClient, DaemonUnavailable
 from gambler.book import open_book, parse
 from gambler.forecasts import unreported
 from gambler.kraken import Kraken, KrakenError
-from gambler.memory import TIMEOUT_S, Client, available, reported_in
+from gambler.memory import TIMEOUT_S, Client, available, reported_in, unmarked_cases
 from gambler.result import report
 from gambler.run import MAX_FAILURES, RunResult, failures_in_a_row, run_once
 from gambler.server import utc_now
@@ -78,6 +78,9 @@ def _start(world: World, model: str | None) -> int:
     if world.timer.active():
         print(f"already running; next run: {world.timer.next_run()}")
         return 0
+    if world.timer.run_active():
+        print("error: a run is still active; try again when it has finished (`make trade-status`)", file=sys.stderr)
+        return 1
     if not available(world.memory):
         print(f"error: {NO_MEMORY}", file=sys.stderr)
         return 1
@@ -134,6 +137,7 @@ def _status(world: World) -> int:
             "(select count(*) from trade where status = 'filled')"
         ).fetchone()
         print(f"\nforecasts: {counts[0]}, of these settled: {counts[1]}; trades: {counts[2]}")
+        sessions = [row[0] for row in conn.execute("select session_id from run where session_id is not null")]
         try:
             missing = unreported(conn, reported_in(world.memory))
         except DaemonUnavailable:
@@ -142,6 +146,8 @@ def _status(world: World) -> int:
     print(f"evidence for lessons that is not in the memory yet: {len(missing)}")
     for item in missing:
         print(f"  {item.lesson_id}  {item.began_at}  {item.stance}  {item.forecast_id}")
+    if unmarked := unmarked_cases(world.settings.memory_db, sessions):
+        print(f"cases without the category 'gambler', which SillyQuestions counts for H1: {', '.join(unmarked)}")
     return 0
 
 
