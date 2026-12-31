@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Protocol
 
-from gambler.kraken import Candle, Interval
+from gambler.kraken import Candle, Interval, KrakenError
 
 STALE = timedelta(hours=1)  # a market without a candle for so long before the wanted time has stopped
 _FINEST_FIRST: tuple[Interval, ...] = (1, 15, 60)  # reach back 12 hours, 7 days and 30 days
@@ -15,16 +15,27 @@ class CandleSource(Protocol):
 
 
 class History:
-    """Asks for the candles of a market once, so it belongs to one run."""
+    """Asks for the candles of a market once, so it belongs to one run.
 
-    def __init__(self, source: CandleSource) -> None:
+    After ``give_up_after`` failures it does not ask any more: an exchange that hangs would cost the time of the run.
+    """
+
+    def __init__(self, source: CandleSource, give_up_after: int | None = None) -> None:
         self._source = source
+        self._give_up_after = give_up_after
+        self._failures = 0
         self._known: dict[tuple[str, Interval], list[Candle]] = {}
 
     def candles(self, market: str, interval: Interval) -> list[Candle]:
         """Oldest first; the last one is not finished."""
         if (market, interval) not in self._known:
-            self._known[market, interval] = self._source.candles(market, interval)
+            if self._failures == self._give_up_after:
+                raise KrakenError(f"kraken failed {self._failures} times in this run")
+            try:
+                self._known[market, interval] = self._source.candles(market, interval)
+            except KrakenError as exc:
+                self._failures += not exc.unknown_market
+                raise
         return self._known[market, interval]
 
     def price_at(self, market: str, due: datetime, hours: int) -> Decimal | None:
