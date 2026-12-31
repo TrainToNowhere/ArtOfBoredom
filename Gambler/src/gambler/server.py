@@ -46,7 +46,7 @@ from gambler.forecasts import (
 from gambler.history import History
 from gambler.kraken import Candle, Interval, Kraken, KrakenError, Pair, Ticker
 from gambler.markets import allowed, fees, load_excluded, margin_rate, order_limits
-from gambler.memory import TIMEOUT_S, Standing, reported_in, standing_in
+from gambler.memory import TIMEOUT_S, Standing, reported_in, standing_in, strict
 from gambler.modes import DEFAULT, MODES, Mode
 from gambler.patterns import MAX_LOOKBACK, MOST_TRADED, Pattern, PatternRejected, Signal, Term
 from gambler.positions import Direction, Entry, Order, OrderRejected
@@ -145,7 +145,9 @@ class Desk:
         return f"\n\n{left // timedelta(minutes=1)} minutes left: report to the memory now, then end"
 
     def briefing(self, conn: sqlite3.Connection) -> str:
-        return text.briefing(conn, self._run_id, self._mode, self._clock(), self._reported, self._standing)
+        return text.briefing(
+            conn, self._run_id, self._mode, self._clock(), self._reported, strict(conn, self._standing)
+        )
 
     def markets(self, conn: sqlite3.Connection, sort: str, limit: int) -> str:
         rows = conn.execute(
@@ -308,7 +310,7 @@ class Desk:
             pair=self._pair(market),
             ticker=self._ticker(market),
             prices=latest_prices(conn),
-            standing=self._standing,
+            standing=strict(conn, self._standing),
             now=now,
         )
         cash = positions.account(conn, self._mode.name, latest_prices(conn), now).cash
