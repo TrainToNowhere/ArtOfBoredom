@@ -292,7 +292,9 @@ class _ReportWriter:
         for i, evidence in enumerate(report.lesson_evidence):  # first: it may belong to a lesson replaced below
             self._lesson_evidence(i, evidence, case_id)
         answers = [self._answer(i, answer, case_id) for i, answer in enumerate(report.answers)]
-        untrusted = {a.step for a, r in zip(report.answers, answers, strict=True) if r.store == "quarantine"}
+        untrusted = {
+            self._questions[a.step - 1] for a, r in zip(report.answers, answers, strict=True) if r.store == "quarantine"
+        }
         return ReportResult(
             case=case_id,
             questions=questions,
@@ -407,11 +409,12 @@ class _ReportWriter:
                 position=hypothesis.step - 1,
             )
 
-    def _lesson(self, index: int, lesson: ReportLesson, case_id: str, untrusted_steps: Set[int]) -> str:
+    def _lesson(self, index: int, lesson: ReportLesson, case_id: str, untrusted_questions: Set[str]) -> str:
         with _at(f"lessons[{index}]"):
-            if lesson.step in untrusted_steps and lesson.verification != "human":
+            if self._questions[lesson.step - 1] in untrusted_questions and lesson.verification != "human":
                 raise WriteRejected(
-                    f"step {lesson.step} was answered from an untrusted source: only the user can vouch for its lesson"
+                    f"the question of step {lesson.step} was answered from an untrusted source: "
+                    "only the user can vouch for its lesson"
                 )
             self._service.require_raw_captures(lesson.raw_capture_ids)
             return self._service.record_lesson(
