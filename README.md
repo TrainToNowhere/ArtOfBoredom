@@ -32,5 +32,8 @@ hypothesis in [SillyQuestions/HYPOTHESIS.md](SillyQuestions/HYPOTHESIS.md).
 
 **Question:** Can an AI teach itself to trade, just by observing, trying and researching?
 
-An agent trades crypto coins with simulated money and live prices. Before each order it makes a forecast that can turn
-out wrong, and it keeps what it learns in the memory of SillyQuestions. See [Gambler/README.md](Gambler/README.md).
+An agent looks at live prices of crypto coins every 30 minutes and learns by trial and error, with simulated money: it
+asks "what happens if …?", makes a forecast that can turn out wrong, trades on it with every technique it knows, and
+looks at the result. Rules that it finds go into the memory of SillyQuestions, where only new forecasts can confirm or
+refute them. Whether it learns anything is measured against buy and hold, chance and the base rate. Concept, hypothesis
+and design are in [Gambler/README.md](Gambler/README.md).
