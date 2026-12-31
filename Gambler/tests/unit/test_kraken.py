@@ -15,24 +15,7 @@ CALLS: list[tuple[Callable[[Kraken], Any], str, list[str]]] = [
     (lambda k: k.pairs(), "pairs", ["pairs"]),
     (lambda k: k.tickers(["BTC/USD", "PEPE/USD"]), "ticker", ["ticker", "BTC/USD", "PEPE/USD"]),
     (lambda k: k.candles("BTC/USD", 60), "ohlc", ["ohlc", "BTC/USD", "--interval", "60"]),
-    (
-        lambda k: k.create_workspace("agent", Decimal(10000), Decimal("0.004"), Decimal("0.0005")),
-        "workspace",
-        ["workspace", "create", "agent", "--capital", "10000", "--mode", "paper"]
-        + ["--fee-rate", "0.004", "--slippage-rate", "0.0005"],
-    ),
-    (
-        lambda k: k.paper("agent", "buy", "BTC/USD", Decimal("0.01")),
-        "buy",
-        ["--workspace", "agent", "paper", "buy", "BTC/USD", "0.01"],
-    ),
-    (
-        lambda k: k.paper("agent", "sell", "DOGE/USD", Decimal("400.5")),
-        "sell",
-        ["--workspace", "agent", "paper", "sell", "DOGE/USD", "400.5"],
-    ),
-    (lambda k: k.balance("agent"), "balance", ["--workspace", "agent", "paper", "balance"]),
-    (lambda k: k.fills("agent"), "history", ["--workspace", "agent", "paper", "history"]),
+    (lambda k: k.derivatives(), "futures", ["futures", "tickers"]),
 ]
 
 
@@ -47,13 +30,13 @@ def test_every_method_runs_exactly_one_known_command(
 
 def test_the_table_above_covers_every_public_method() -> None:
     public = {name for name in vars(Kraken) if not name.startswith("_")}
-    assert public == {"pairs", "tickers", "candles", "activity", "create_workspace", "paper", "balance", "fills"}
+    assert public == {"pairs", "tickers", "candles", "activity", "derivatives"}
 
 
 def test_the_process_sees_nothing_of_the_users_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("KRAKEN_API_KEY", "k")
-    runner = FakeRunner(recorded("balance"))
-    fake_kraken(tmp_path, runner).balance("agent")
+    runner = FakeRunner(recorded("pairs"))
+    fake_kraken(tmp_path, runner).pairs()
     assert runner.options[0]["env"] == {
         "HOME": str(tmp_path / "home"),
         "PATH": "/usr/bin:/bin",
@@ -81,7 +64,6 @@ def test_a_name_that_is_no_usd_market_never_reaches_the_command_line(tmp_path: P
         lambda: kraken.tickers([name]),
         lambda: kraken.candles(name, 1),
         lambda: kraken.activity(name),
-        lambda: kraken.paper("agent", "buy", name, Decimal(1)),
     ):
         with pytest.raises(KrakenError, match="not a market"):
             call()
@@ -94,8 +76,16 @@ def test_pairs_keeps_usd_markets_only(tmp_path: Path) -> None:
     assert pairs["PEPE/USD"].base == "PEPE"
     assert pairs["PEPE/USD"].order_min == Decimal(1100000)
     assert pairs["PEPE/USD"].cost_min == Decimal("0.5")
-    assert pairs["PEPE/USD"].lot_decimals == 5
     assert pairs["PEPE/USD"].online
+    assert (pairs["PEPE/USD"].max_long, pairs["PEPE/USD"].max_short) == (5, 5)
+    assert (pairs["BTC/USD"].max_long, pairs["BTC/USD"].max_short) == (10, 10)
+
+
+def test_a_market_without_margin_allows_only_own_money(tmp_path: Path) -> None:
+    raw = json.loads(recorded("pairs"))
+    raw["BTC/USD"].update(leverage_buy=[], leverage_sell=[])
+    pair = fake_kraken(tmp_path, FakeRunner(json.dumps(raw))).pairs()["BTC/USD"]
+    assert (pair.max_long, pair.max_short) == (1, 0)
 
 
 def test_a_ticker_has_price_volume_in_usd_and_change(tmp_path: Path) -> None:
@@ -136,51 +126,29 @@ def test_activity_shows_trades_and_the_order_book(tmp_path: Path) -> None:
     assert activity.bids[0] == (Decimal("50698.8"), Decimal("0.001"))
 
 
-def test_a_paper_order_returns_its_fill(tmp_path: Path) -> None:
-    fill = fake_kraken(tmp_path, FakeRunner(recorded("buy"))).paper("agent", "buy", "BTC/USD", Decimal("0.01"))
-    assert (fill.id, fill.side, fill.pair) == ("PAPER-00002", "buy", "BTCUSD")
-    assert (fill.volume, fill.price, fill.fee) == (Decimal("0.01"), Decimal("50724.24945"), Decimal("2.028969978"))
+def test_futures_show_what_others_bet_on(tmp_path: Path) -> None:
+    raw = json.loads(recorded("futures"))
+    raw["tickers"] += [{"tag": "perpetual", "pair": "NEW:USD", "markPrice": 1}, {"symbol": "index"}]
+    found = fake_kraken(tmp_path, FakeRunner(json.dumps(raw))).derivatives()
+    assert [d.base for d in found] == ["BTC", "ETH"]  # only perpetual ones with a price
+    assert found[0].funding_pct_day == pytest.approx(0.0082, abs=1e-4)
+    assert found[1].funding_pct_day == pytest.approx(-0.0104, abs=1e-4)
+    assert found[0].premium_pct == pytest.approx(0.0070, abs=1e-4)
+    assert found[0].open_interest_usd == pytest.approx(2396.3161 * 50194.477, rel=1e-6)
 
 
-def test_an_answer_that_is_not_marked_as_paper_is_an_alarm(tmp_path: Path) -> None:
-    answer = json.dumps({**json.loads(recorded("buy")), "mode": "live"})
-    with pytest.raises(KrakenError, match="paper") as caught:
-        fake_kraken(tmp_path, FakeRunner(answer)).paper("agent", "buy", "BTC/USD", Decimal("0.01"))
-    assert caught.value.sent
-
-
-def test_volumes_are_written_without_exponent(tmp_path: Path) -> None:
-    runner = FakeRunner(recorded("buy"))
-    fake_kraken(tmp_path, runner).paper("agent", "buy", "BTC/USD", Decimal("0.0000001"))
-    assert "0.0000001" in runner.calls[0]
-
-
-def test_balances_and_fills(tmp_path: Path) -> None:
-    kraken = fake_kraken(tmp_path, FakeRunner(recorded("balance"), recorded("history")))
-    assert kraken.balance("agent")["DOGE"] == Decimal("599.5")
-    fills = kraken.fills("agent")
-    assert [fill.id for fill in fills] == ["PAPER-00002", "PAPER-00004", "PAPER-00006"]
-
-
-def test_an_error_answer_was_not_carried_out(tmp_path: Path) -> None:
-    kraken = fake_kraken(tmp_path, FakeRunner((1, recorded("insufficient"))))
-    with pytest.raises(KrakenError, match="Insufficient BTC balance") as caught:
-        kraken.paper("agent", "sell", "BTC/USD", Decimal(5))
-    assert not caught.value.sent
+def test_an_error_answer_is_named(tmp_path: Path) -> None:
+    with pytest.raises(KrakenError, match="busy"):
+        fake_kraken(tmp_path, FakeRunner(error("busy"))).pairs()
 
 
 @pytest.mark.parametrize(
     "answer",
     [subprocess.TimeoutExpired("kraken", 30), (0, "no json"), (1, ""), (1, "[]"), (0, "[]"), (2, "{}")],
 )
-def test_without_a_clear_answer_an_order_may_have_been_placed(tmp_path: Path, answer: Any) -> None:
-    kraken = fake_kraken(tmp_path, FakeRunner(answer, answer))
-    with pytest.raises(KrakenError) as caught:
-        kraken.paper("agent", "buy", "BTC/USD", Decimal(1))
-    assert caught.value.sent
-    with pytest.raises(KrakenError) as caught:
-        kraken.balance("agent")
-    assert not caught.value.sent
+def test_without_a_clear_answer_there_is_an_error(tmp_path: Path, answer: Any) -> None:
+    with pytest.raises(KrakenError, match="no answer|no readable answer"):
+        fake_kraken(tmp_path, FakeRunner(answer)).pairs()
 
 
 def test_an_unknown_market_is_recognisable(tmp_path: Path) -> None:
