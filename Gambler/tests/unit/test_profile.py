@@ -58,3 +58,4 @@ def test_the_profile_names_every_tool_it_talks_about(tmp_path: Path) -> None:
     for name in ("briefing", "markets", "candles", "activity", "forecast", "base_rate", "order"):
         assert f"`{name}`" in prompt
     assert "EVIDENCE TO REPORT" in prompt
+    assert "exactly `trading` and `gambler`" in prompt  # `make stats` of SillyQuestions counts the second one apart
