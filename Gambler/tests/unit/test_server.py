@@ -8,7 +8,6 @@ from typing import Any, cast
 
 import pytest
 from mcp import Client
-from silly_questions.daemon.client import DaemonUnavailable
 
 from gambler.book import finish_run, save_prices
 from gambler.forecasts import Reported
@@ -21,7 +20,18 @@ from tests.helpers import PRICE, FakeKraken
 FORECAST: dict[str, Any] = {
     "market": "BTC/USD", "move_pct": 2.0, "hours": 4, "probability": 0.6, "reasoning": "why", "lessons": ["lesson_a"],
 }  # fmt: skip
-TOOLS = {"briefing", "markets", "candles", "activity", "limits", "base_rate", "forecast", "order", "history"}
+TOOLS = {
+    "briefing",
+    "markets",
+    "candles",
+    "activity",
+    "limits",
+    "base_rate",
+    "forecast",
+    "order",
+    "history",
+    "open_forecasts",
+}
 
 
 @pytest.fixture
@@ -39,7 +49,7 @@ async def tools(
     tmp_path: Path, kraken: FakeKraken, run_id: int = 1, reported: Reported = lambda _: set()
 ) -> AsyncIterator[Call]:
     """The tools through a real MCP client: the text of the answer, or an ``Error`` with its text."""
-    settings = Settings(tmp_path, tmp_path, tmp_path / "daemon.sock")
+    settings = Settings(tmp_path, tmp_path, tmp_path / "daemon.sock", tmp_path / "memory.db")
     desk = Desk(settings, run_id, cast(Kraken, kraken), reported, lambda: kraken.now)
     async with Client(build_server(desk)) as client:
 
@@ -76,13 +86,18 @@ async def test_a_forecast_and_the_order_that_rests_on_it(tmp_path: Path, kraken:
         made = json.loads(await call("forecast", **FORECAST))
         assert (made["price"], made["base_rate"], made["due_at"]) == ("50005", 0.01, "2027-01-01T04:00:00Z")
         order = {"market": "BTC/USD", "side": "buy", "usd": 1000.0, "reasoning": "why"}
+        assert made["forecast_id"] in await call("open_forecasts", market="all", limit=50)
+        assert await call("open_forecasts", market="ETH/USD", limit=50) == "none"
+        with pytest.raises(AssertionError, match=f"open already: {made['forecast_id']}"):
+            await call("forecast", **FORECAST)
         with pytest.raises(AssertionError, match="needs a forecast"):
             await call("order", **order, forecast_id="fc_other")
         answer = await call("order", **order, forecast_id=made["forecast_id"])
         assert answer.startswith("buy 0.0199") and "cash now 9000.00 USD" in answer
         history = await call("history", limit=5)
         assert "buy BTC/USD for 1000.00 USD" in history
-        assert made["forecast_id"] in await call("briefing")
+        assert "open in total: 1" in await call("briefing")
+        assert "largest 9000.00 USD" in await call("limits", market="BTC/USD")
 
 
 async def test_observing(tmp_path: Path, kraken: FakeKraken) -> None:
@@ -132,22 +147,6 @@ async def test_the_tools_end_with_the_run(tmp_path: Path, kraken: FakeKraken, bo
         async with tools(tmp_path, kraken, run_id) as call:
             with pytest.raises(AssertionError, match="run is over"):
                 await call("forecast", **FORECAST)
-
-
-async def test_without_the_memory_the_briefing_says_so(
-    tmp_path: Path, kraken: FakeKraken, book: sqlite3.Connection
-) -> None:
-    def unavailable(lesson_id: str) -> None:
-        raise DaemonUnavailable("x")
-
-    from gambler.forecasts import settle_due
-
-    async with tools(tmp_path, kraken, reported=unavailable) as call:
-        await call("forecast", **FORECAST)
-        kraken.now += timedelta(hours=5)
-        settle_due(book, kraken, 1, kraken.now)
-        with pytest.raises(AssertionError, match="memory service is unavailable"):
-            await call("briefing")
 
 
 def test_the_clock_is_utc() -> None:
