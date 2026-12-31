@@ -1,3 +1,5 @@
+import math
+import random
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import replace
@@ -118,6 +120,30 @@ def test_hits_at_the_same_time_are_one_event_however_many_coins_show_it() -> Non
     assert finding.since == T0 + HOUR
 
 
+def test_only_the_first_moment_of_a_window_counts() -> None:
+    # after a fall by 5 % the price recovers at once, or it falls on: many hits, but one event
+    at_once, falls_on = [100, 95, 100, 100, 100, 100], [100, 95, 90, 85, 80, 80]
+    finding = found(pattern(Term("change", 1, "at_most", -4.9), hours=4), [*at_once, *falls_on, 100, 100, 100, 100])
+    assert finding is not None
+    assert (finding.hits, finding.windows, finding.share) == (5, 2, 0.5)
+
+
+@pytest.mark.parametrize(("rsi", "op", "move"), [(30, "at_most", 1), (70, "at_least", -1), (70, "at_least", 1)])
+def test_without_any_rule_in_the_market_patterns_have_no_advantage(rsi: float, op: Any, move: float) -> None:
+    rng = random.Random(7)  # noqa: S311 - prices for a test
+    found_ones = []
+    for _ in range(120):
+        closes = [100.0]
+        for _ in range(719):
+            closes.append(closes[-1] * math.exp(rng.gauss(0, 0.008)))
+        finding = found(pattern(Term("rsi", 14, op, rsi), move=move, hours=4), closes)
+        assert finding is not None
+        found_ones.append(finding)
+    advantage = sum(finding.share - finding.base_rate for finding in found_ones) / len(found_ones)
+    assert abs(advantage) < 0.025
+    assert sum(finding.promising for finding in found_ones) / len(found_ones) < 0.06
+
+
 def test_a_rule_that_worked_only_in_the_past_is_not_promising() -> None:
     up, flat = [100, 105, 110], [100, 105, 105]
     works = found(pattern(Term("change", 1, "at_least", 4.9)), [x for _ in range(40) for x in up])
@@ -212,7 +238,7 @@ def run(
 def test_the_script_tests_a_rule_when_its_condition_is_met(book: sqlite3.Connection) -> None:
     pattern_id = watched(book)
     assert run(book, risen(T0)) == []
-    [row] = run(book, risen(T0 + HOUR / 2, "X/USD", "ETH/USD"))
+    [row] = run(book, risen(T0 + HOUR / 2, "ETH/USD"))
     assert (row["market"], row["move_pct"], row["hours"], row["by_rule"]) == ("ETH/USD", "2", 3, 1)
     assert (row["probability"], row["experiment_id"], row["price"]) == (0.7, "exp_1", "110")
     assert pattern_id in row["reasoning"]
@@ -253,14 +279,31 @@ def test_a_missed_chance_is_no_test(book: sqlite3.Connection) -> None:
     assert len(run(book, FakeKraken(T0 + timedelta(minutes=30)))) == 1
 
 
+@pytest.mark.parametrize(("hours", "tested"), [(1, 0), (3, 1)])
+def test_a_short_rule_is_not_tested_when_much_of_its_time_is_over(
+    book: sqlite3.Connection, hours: int, tested: int
+) -> None:
+    watched(book, replace(RISES, hours=hours))
+    assert len(run(book, risen(T0 + HOUR / 2, "ETH/USD"))) == tested
+    assert len(run(book, risen(T0 + 9 * HOUR, "ETH/USD"))) == tested + 1
+
+
+def test_every_coin_that_meets_the_condition_can_be_drawn(book: sqlite3.Connection) -> None:
+    """Not always the most traded one: it moves less than the coins of which the base rate of the rule is made."""
+    for i in range(30):
+        watched(book, replace(RISES, hours=3 + i), lesson=f"lesson_{i}")
+    assert {row["market"] for row in run(book, risen(T0, "ETH/USD", "X/USD"))} == {"ETH/USD", "X/USD"}
+
+
 def test_coins_that_cannot_be_tested_are_passed_over(book: sqlite3.Connection) -> None:
-    watched(book)
+    for i in range(30):  # the coins are drawn, so that one rule alone could miss the wide one
+        watched(book, replace(RISES, hours=3 + i), lesson=f"lesson_{i}")
     kraken = risen(T0, "ETH/USD", "X/USD")
     wide = ticker(110, 5e6)
-    [row] = run(
+    rows = run(
         book, kraken, **{"ETH/USD": type(wide)(wide.ask * 2, wide.bid, wide.last, wide.volume_usd, wide.change_pct)}
     )
-    assert row["market"] == "X/USD"
+    assert [row["market"] for row in rows] == ["X/USD"] * 30
 
 
 def test_a_failing_exchange_leaves_the_rule_for_the_next_run(book: sqlite3.Connection) -> None:
