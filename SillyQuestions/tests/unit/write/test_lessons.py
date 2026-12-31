@@ -286,3 +286,20 @@ def test_a_lesson_cannot_be_repeated_to_forget_its_evidence(svc: WriteService) -
     record_lesson(svc)  # another question
     assert [version.id for version in previous_versions(svc.conn, third)] == [second, first]
     assert previous_versions(svc.conn, first) == []
+
+
+def test_a_replaced_lesson_returns_only_with_its_history(svc: WriteService) -> None:
+    q, origin = question(svc), [case(svc)]
+    same = {"question_id": q, "derived_from": origin}
+    first = record_lesson(svc, **same)
+    second = record_lesson(svc, **same, content="take a coat", supersedes=first)
+    refused(svc, lambda: record_lesson(svc, **same, base_rate=0.51), f"repeats lesson '{first}'")
+    third = record_lesson(svc, **same, base_rate=0.51, supersedes=second)
+    assert [version.id for version in previous_versions(svc.conn, third)] == [second, first]
+
+
+def test_opposite_signs_are_different_rules(svc: WriteService) -> None:
+    same = {"question_id": question(svc), "derived_from": [case(svc)]}
+    for content in ("-2 % the next day", "+2 % the next day", "<2 %", ">2 %", ">2"):
+        record_lesson(svc, **same, content=content)
+    refused(svc, lambda: record_lesson(svc, **same, content=" >2  %. "), "repeats lesson")
