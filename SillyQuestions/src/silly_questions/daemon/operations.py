@@ -764,6 +764,8 @@ class MemoryOperations:
             "verification": c.verification,
             "trust": c.trust,
         }
+        if c.record is not None:
+            found["standing"] = c.record.standing
         if c.kind == "question" and c.question_id is not None:
             found["quarantined_answers"] = self._quarantined_answers(c.question_id)
         return found
