@@ -11,7 +11,8 @@ Related documents: `ARCHITECTURE.md` (the parts and a run), `README.md` (idea an
 1. There are two places. The **book** holds what happened: every question, forecast, trade and result. The **memory**
    (SillyQuestions) holds what was learned from it: lessons and answers.
 2. The script writes facts into the book. Only the `memory` agent writes into the memory, after checking a report.
-3. In every run the agent first asks its questions and then checks them against both places.
+3. In every run the agent first asks its questions and then checks all of them against the book. Only what is still open goes to
+   the memory.
 4. A rule is confirmed by counting, never by the judgement of the agent.
 
 ## 1. Which place holds what
@@ -21,10 +22,12 @@ Related documents: `ARCHITECTURE.md` (the parts and a run), `README.md` (idea an
 | File | `data/gambler.db` | `memory.db` of SillyQuestions |
 | Holds | everything, also what failed or was never reported | what a report contained |
 | Written by | the script and the tools | the `memory` agent |
-| Asked with | `known`, once for all questions | the `memory` agent, one question about all of them |
+| Asked with | `known`, once for all questions | the `memory` agent, once, for at most five open questions |
 | Answers | "Did I try this, and what came of it?" | "Which rule or knowledge fits?" |
 
-The book comes first, because the memory cannot know a run without a report.
+The book comes first, because the memory cannot know a run without a report. It is also much cheaper: `known` is one
+call of a tool, while the `memory` agent is a model of its own that reads entry after entry. In run 9 it used half of all
+tokens.
 
 ## 2. What the book remembers
 
