@@ -7,6 +7,7 @@ import pytest
 from silly_questions.events.statistics import ItemStats, wilson_lower_bound
 from silly_questions.retrieval.candidates import Candidate
 from silly_questions.retrieval.fakes import FakeReranker
+from silly_questions.retrieval.lessons import LessonRecord
 from silly_questions.retrieval.ranking import DEFAULT_WEIGHTS, SignalWeights, rank
 
 NOW = datetime(2026, 12, 22, tzinfo=UTC)
@@ -99,6 +100,22 @@ def test_a_verified_and_proven_but_unrelated_item_does_not_outrank_a_relevant_on
 def test_verification_decides_between_items_of_similar_relevance() -> None:
     cands = [replace(BASE, item_id="self"), replace(BASE, item_id="logic", verification="logic")]
     assert order(cands, 0.033, 0.03) == ["logic", "self"]
+
+
+def test_the_standing_of_a_lesson_decides_between_lessons_of_the_same_relevance() -> None:
+    confirmed, open_, refuted = LessonRecord(30, 0, 0, 0.5), LessonRecord(1, 0, 0, 0.5), LessonRecord(0, 30, 0, 0.5)
+    lessons = [
+        replace(
+            BASE,
+            kind="lesson",
+            item_id=name,
+            trust=None,
+            verification="human" if name == "refuted" else "self",
+            record=r,
+        )
+        for name, r in (("refuted", refuted), ("open", open_), ("confirmed", confirmed))
+    ]
+    assert order(lessons, 0.6, 0.6, 0.6) == ["confirmed", "open", "refuted"]
 
 
 def test_order_is_defined_for_relevance_zero_and_one() -> None:
