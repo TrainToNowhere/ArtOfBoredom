@@ -70,7 +70,8 @@ flowchart LR
 2. **Ask:** before a non-trivial task, and later when knowledge is missing, the `reasoner` asks the `memory` agent. The
    daemon finds and ranks candidates, the `memory` agent judges which of them fit this case.
 3. **Report:** after the task the `reasoner` reports the outcome, the knowledge gained and the check, quoted word for
-   word. If a report is missing, the Stop hook reminds it.
+   word. If a report is missing, the Stop hook reminds it, unless the profile
+   names a sentence for "nothing to report" (`--unless-said`) and the last message contains it.
 4. **Check and store:** the `memory` agent looks for the quoted check in the captured transcript. Without it, the entry
    is only `self`. Everything is written with one `record_report` call, all or nothing.
 
