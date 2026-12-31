@@ -40,6 +40,9 @@ agent:             briefing → memory → conclude → what_if → experiment �
 
 **Decisions**
 
+- **Exploring is not the same as high risk.** Rules can be anywhere, but the largest moves catch the eye. So the agent
+  also sees the calmest coins, and a table of what it covered so far: calm, medium and wild coins, directions, horizons,
+  sizes, leverage, orders and exits. `make trade-ideas` shows the same table.
 - **Past prices never prove anything.** Whoever checks enough patterns finds some that look good by chance: about 2 % of
   those without any effect. So `make trade-result` shows how many hits chance alone would give.
 - **A confirmed rule must beat two base rates:** the one it was made with (checked by the memory) and those of the days
@@ -55,7 +58,7 @@ agent:             briefing → memory → conclude → what_if → experiment �
 
 | Mode | Behaviour | Per coin | Leverage |
 |---|---|---|---|
-| `explorative` (default) | new experiments in every run, risky, up to 10 forecasts | no limit | up to the market's limit |
+| `explorative` (default) | new experiments in every run over the whole range of risk, up to 10 forecasts | no limit | up to the market's limit |
 | `balanced` | ideas that worked, small experiments | 25 % | 3 |
 | `defensive` | few positions, half stays cash | 10 % | none |
 | `proven` | only rules that the memory has confirmed | 25 % | 3 |
@@ -74,7 +77,9 @@ make trade-start MODE=explorative,proven    # the modes take turns; MODEL=sonnet
 ```
 
 `make trade-stop` stops it, `make trade-status` shows the last runs, `make trade-run` makes one run now, and
-`make trade-result` compares the modes, forecasts, kinds of ideas and rules.
+`make trade-result` compares the modes, forecasts, kinds of ideas and rules. `make trade-ideas` shows the newest
+experiments: what the agent asked, what it expected and why, its forecasts and trades, and what came of them
+(`COUNT=30` shows more). They are the reasons that the agent wrote down; its thoughts are not recorded.
 
 The system ends at logout or shutdown; `make trade-start` continues. Whatever became due meanwhile is settled with the
 prices of that time, which reach back 30 days. After 5 failed runs in a row it stops itself. If a new
@@ -99,7 +104,8 @@ are tested anew, also those that the memory calls confirmed.
 | `src/gambler/run.py`, `modes.py` | one run, the modes |
 | `src/gambler/experiments.py`, `forecasts.py`, `patterns.py` | experiments, forecasts and evidence, `what_if` and rules |
 | `src/gambler/positions.py`, `markets.py`, `history.py` | simulation, costs and limits, past prices |
-| `src/gambler/server.py`, `briefing.py`, `result.py` | what the agent can do, what it sees, the comparison |
+| `src/gambler/server.py`, `briefing.py`, `coverage.py` | what the agent can do, what it sees, what it covered |
+| `src/gambler/result.py`, `ideas.py` | the comparison, and the experiments for a human |
 | `data/` (not in git) | `gambler.db`: everything that happened |
 
 `make all` runs lint, type check and the unit tests with 100 % branch coverage, without network. `make test-live` asks
