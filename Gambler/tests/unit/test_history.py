@@ -32,6 +32,18 @@ def test_a_candle_that_began_before_the_position_does_not_count() -> None:
     assert candles[0].start == T0 - timedelta(minutes=59)
 
 
+def test_a_candle_that_ended_after_it_was_asked_for_is_not_finished() -> None:
+    kraken = FakeKraken(T0 + timedelta(seconds=30))
+    history = History(kraken)
+    history.candles("BTC/USD", 1)
+    later = T0 + timedelta(seconds=65)
+    kraken.now = later
+    candles, _ = history.since("BTC/USD", T0 - timedelta(minutes=5), later)
+    assert candles[-1].start == T0 - timedelta(minutes=1)
+    kraken.at = lambda market, end: 7
+    assert history.price_at("BTC/USD", later, 4) == 50005
+
+
 def test_a_run_does_not_wait_for_an_exchange_that_keeps_failing() -> None:
     kraken = FakeKraken(T0)
     kraken.broken = {f"{name}/USD": KrakenError("no answer") for name in "ABCDE"}
