@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from silly_questions.retrieval.candidates import Candidate
 from silly_questions.retrieval.ranking import Scored
 
 _TITLE_MAX = 120
@@ -58,6 +59,17 @@ def _clean(value: str) -> str:
     return cleaned if len(cleaned) <= _TITLE_MAX else cleaned[: _TITLE_MAX - 1] + "…"
 
 
+def _is_shown(candidate: Candidate) -> bool:
+    refuted = candidate.record is not None and candidate.record.standing == "refuted"
+    return candidate.kind != "question" and not refuted
+
+
+def _status(candidate: Candidate) -> str:
+    if candidate.record is not None:
+        return f"standing: {candidate.record.summary}"
+    return f"verification: {candidate.verification or 'none'}"
+
+
 def build_hint(
     scored: Sequence[Scored],
     terms: Sequence[TermMatch],
@@ -68,13 +80,13 @@ def build_hint(
 ) -> str | None:
     """Hint text, or ``None`` if neither a shown item reaches ``threshold`` nor a term matches.
 
-    Only answers, cases and lessons are shown. Whole lines are dropped from the end until the text fits
-    ``max_chars``; ``None`` if nothing but the header would remain.
+    Only answers, cases and lessons that are not refuted are shown. Whole lines are dropped from the end until the
+    text fits ``max_chars``; ``None`` if nothing but the header would remain.
     """
-    shown = [s for s in scored if s.candidate.kind != "question" and s.score >= threshold][: max(max_items, 0)]
+    shown = [s for s in scored if _is_shown(s.candidate) and s.score >= threshold][: max(max_items, 0)]
     lines = [
         f"- {s.candidate.kind} {_clean(s.candidate.item_id or '?')}: {_clean(s.candidate.title)} "
-        f"(verification: {s.candidate.verification or 'none'})"
+        f"({_status(s.candidate)})"
         for s in shown
     ]
     lines.extend(
