@@ -12,13 +12,14 @@ the order alias, full-text, vector). Each source is asked for ``limit * 3`` rows
 limit) because expansion of questions to answers, filtering and deduplication drop rows; fewer than ``limit``
 candidates may therefore be returned even if more exist. Answers inherit the categories of their question (their
 own plus the question's, sorted), lessons have only those. Answers not yet valid (``valid_from > now``) or no longer
-valid (``valid_to < now``) and replaced lessons are dropped. The quarantine schema ``q`` is never queried.
+valid (``valid_to < now``) and replaced lessons are dropped. One question adds at most ten
+lessons, so that they leave room for other candidates. The quarantine schema ``q`` is never queried.
 """
 
 import json
 import re
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -27,12 +28,16 @@ from silly_questions.retrieval.lessons import LessonRecord, lesson_record
 from silly_questions.retrieval.models import Embedder
 from silly_questions.store.db import VecTable, vec_knn
 from silly_questions.store.text import normalize_phrasing
-from silly_questions.store.types import Trust, Verification
+from silly_questions.store.types import Standing, Trust, Verification
 
 Kind = Literal["question", "answer", "case", "lesson"]
 Origin = Literal["alias", "fts", "vector"]
 
 _OVERSAMPLE = 3
+# A question can collect many lessons, and they all get its score: without a limit they would fill the candidates.
+_LESSONS_BY_MATCH = 5  # of one question, those that fit the query best themselves
+_LESSONS_BY_STANDING = 5  # and of its other lessons those with the best standing
+_STANDING_ORDER: tuple[Standing, ...] = ("confirmed", "open", "untested", "refuted")
 _MAX_K = 4096
 _WORD = re.compile(r"[^\W_]+")
 # (table, hit handler name) pairs; table names are fixed constants, never user input.
@@ -220,23 +225,46 @@ class _Search:
 
     def candidates(self) -> list[Candidate]:
         found: list[Candidate] = []
-        solutions: dict[str, Candidate] = {}  # answers and lessons
+        answers: dict[str, Candidate] = {}
+        lessons: dict[str, Candidate] = {}
         for question_id, hit in self.question_hits.items():
-            usable = self._answers(_ANSWERS_OF_QUESTION, question_id, hit)
-            usable += self._lessons(_LESSONS_OF_QUESTION, question_id, hit)
-            if not usable:
+            usable_answers = self._answers(_ANSWERS_OF_QUESTION, question_id, hit)
+            usable_lessons = self._lessons(_LESSONS_OF_QUESTION, question_id, hit)
+            if not usable_answers and not usable_lessons:
                 found.append(self._question_candidate(question_id, hit))
-            for candidate in usable:
-                _merge_solution(solutions, candidate)
+            for candidate in usable_answers:
+                _merge_solution(answers, candidate)
+            for candidate in usable_lessons:
+                _merge_solution(lessons, candidate)
         for answer_id, hit in self.answer_hits.items():
             for candidate in self._answers(_ANSWER_BY_ID, answer_id, hit):
-                _merge_solution(solutions, candidate)
+                _merge_solution(answers, candidate)
         for lesson_id, hit in self.lesson_hits.items():
             for candidate in self._lessons(_LESSON_BY_ID, lesson_id, hit):
-                _merge_solution(solutions, candidate)
-        found.extend(solutions.values())
+                _merge_solution(lessons, candidate)
+        found.extend(answers.values())
+        found.extend(self._limited(lessons.values()))
         found.extend(c for c in (self._case_candidate(i, h) for i, h in self.case_hits.items()) if c is not None)
         return found
+
+    def _limited(self, lessons: Iterable[Candidate]) -> Iterator[Candidate]:
+        """At most ``_LESSONS_BY_MATCH + _LESSONS_BY_STANDING`` lessons of each question."""
+
+        def own_match(candidate: Candidate) -> tuple[float, str]:
+            hit = self.lesson_hits.get(candidate.item_id or "")
+            return (-hit.score if hit else 0.0, candidate.item_id or "")
+
+        def standing(candidate: Candidate) -> int:
+            assert candidate.record is not None  # noqa: S101 - lessons always carry their record
+            return _STANDING_ORDER.index(candidate.record.standing)
+
+        of_question: dict[str | None, list[Candidate]] = {}
+        for candidate in lessons:
+            of_question.setdefault(candidate.question_id, []).append(candidate)
+        for group in of_question.values():
+            group.sort(key=own_match)
+            yield from group[:_LESSONS_BY_MATCH]
+            yield from sorted(group[_LESSONS_BY_MATCH:], key=standing)[:_LESSONS_BY_STANDING]
 
     def _answers(self, sql: str, param: str, hit: _Hit) -> list[Candidate]:
         """Active, unexpired, context-compatible answers of ``sql`` as candidates."""
