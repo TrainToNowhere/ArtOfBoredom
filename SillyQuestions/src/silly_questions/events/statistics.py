@@ -1,5 +1,6 @@
 """Statistics derived on demand from events (indexed SQL aggregates, always recomputable)."""
 
+import json
 import math
 import sqlite3
 from collections.abc import Callable, Mapping
@@ -72,30 +73,30 @@ _SUBTASKS = """
 with recursive entry(id, question_id, supersedes) as (
     select id, question_id, supersedes from answer
     union all select id, question_id, supersedes from lesson
-), found(entry_id, question_id, session_id, case_id, recorded_at, position) as (
-    select a.id, a.question_id, p.session_id, c.id, c.recorded_at, coalesce(s.position, 0)
+), found(entry_id, question_id, session_id, case_id, recorded_at, position, before) as (
+    select a.id, a.question_id, p.session_id, c.id, c.recorded_at, coalesce(s.position, 0),
+        rank() over (partition by a.question_id order by c.recorded_at, c.id, coalesce(s.position, 0)) > 1
     from entry a
     join protocol p on p.target_id = a.id and p.operation = 'create'
     join task_case c on p.occasion = 'case:' || c.id
     left join case_solution s on s.case_id = c.id and s.item_id = a.id and s.new = 1
     where a.supersedes is null and c.run_kind = :run_kind
-), version(found_id, entry_id) as (
-    select entry_id, entry_id from found
-    union select version.found_id, a.id from version join entry a on a.supersedes = version.entry_id
-), found_use(found_id, session_id) as (
-    select version.found_id, e.session_id
-    from version join event e on e.item_id = version.entry_id
+), version(found_id, entry_id, session_id) as (
+    select entry_id, entry_id, session_id from found
+    union select v.found_id, a.id, v.session_id from version v join entry a on a.supersedes = v.entry_id
+), found_use(found_id, elsewhere) as (
+    select v.found_id, e.session_id is not v.session_id
+    from version v join event e on e.item_id = v.entry_id
     where e.type = 'used' and e.run_kind = :run_kind
 ), subtask(case_id, again, elsewhere, before) as (
     select f.case_id,
-        max(exists (select 1 from found_use u where u.found_id = f.entry_id)),
-        max(exists (select 1 from found_use u where u.found_id = f.entry_id and u.session_id is not f.session_id)),
-        max(exists (select 1 from found o where o.question_id = f.question_id
-            and (o.recorded_at, o.case_id, o.position) < (f.recorded_at, f.case_id, f.position)))
+        max(f.entry_id in (select found_id from found_use)),
+        max(f.entry_id in (select found_id from found_use where elsewhere)),
+        max(f.before)
     from found f
-    where f.recorded_at >= :since and (:category is null or :exclude <> exists (
-        select 1 from item_category i join category k on k.id = i.category_id
-        where i.item_id = f.case_id and lower(k.name) = lower(:category)))
+    where f.recorded_at >= :since and (:categories is null or :exclude <> exists (
+        select 1 from item_category i where i.item_id = f.case_id
+        and i.category_id in (select value from json_each(:categories))))
     group by f.case_id, f.position, f.question_id
 )
 select count(distinct case_id), count(*), coalesce(sum(again), 0), coalesce(sum(elsewhere), 0),
@@ -182,6 +183,11 @@ class Statistics:
             mapping_corrections=corrections,
         )
 
+    def _category_ids(self, name: str) -> list[str]:
+        """Categories with this name; not compared in SQL, which ignores the case of ASCII letters only."""
+        rows = self._conn.execute("select id, name from category").fetchall()
+        return [id_ for id_, other in rows if other.casefold() == name.casefold()]
+
     def subtasks(
         self, *, since: datetime, run_kind: RunKind = "real", category: str | None = None, exclude: bool = False
     ) -> SubtaskStats:
@@ -193,7 +199,7 @@ class Statistics:
         params = {
             "run_kind": run_kind,
             "since": format_timestamp(since),
-            "category": category,
+            "categories": None if category is None else json.dumps(self._category_ids(category)),
             "exclude": exclude,
         }
         row = self._conn.execute(_SUBTASKS, params).fetchone()
