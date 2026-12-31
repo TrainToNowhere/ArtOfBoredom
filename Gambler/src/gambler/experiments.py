@@ -73,9 +73,9 @@ def conclude(
     conn: sqlite3.Connection, run_id: int, experiment_id: str, verdict: Verdict, learned: str, now: datetime
 ) -> None:
     _check_text("learned", learned)
-    _require(conn, experiment_id)
-    if conn.execute("select 1 from conclusion where experiment_id = ?", (experiment_id,)).fetchone():
-        raise ExperimentRejected(f"{experiment_id} has a conclusion already; start a new experiment that follows it")
+    require_open(conn, experiment_id)
+    if conn.execute("select 1 from watch where experiment_id = ? and ended is null", (experiment_id,)).fetchone():
+        raise ExperimentRejected(f"{experiment_id} belongs to a watched rule, which is still tested")
     settled, still_open = conn.execute(
         "select count(s.came_true), count(*) - count(s.forecast_id) from forecast f "
         "left join settlement s on s.forecast_id = f.id where f.experiment_id = ?",
@@ -95,6 +95,8 @@ def to_conclude(conn: sqlite3.Connection, limit: int) -> list[sqlite3.Row]:
     """Experiments whose forecasts are all settled; not those of watched rules, which never end."""
     return conn.execute(
         "select e.*, count(s.came_true) settled, coalesce(sum(s.came_true), 0) came_true, "
+        "avg(case when s.came_true is not null then f.probability end) probability, "
+        "avg(case when s.came_true is not null then f.base_rate end) base_rate, "
         "(select coalesce(sum(p.pnl), 0) from position p join forecast g on g.id = p.forecast_id "
         "where g.experiment_id = e.id) pnl "
         "from experiment e join forecast f on f.experiment_id = e.id left join settlement s on s.forecast_id = f.id "
@@ -159,6 +161,13 @@ def note_research(
         "insert into research(run_id, question, findings, sources, made_at) values (?, ?, ?, ?, ?)",
         (run_id, question.strip(), findings.strip(), " ".join(sources), stamp(now)),
     )
+
+
+def require_open(conn: sqlite3.Connection, experiment_id: str) -> None:
+    """Refuse an experiment that does not exist or has its conclusion: nobody would evaluate what is added to it."""
+    _require(conn, experiment_id)
+    if conn.execute("select 1 from conclusion where experiment_id = ?", (experiment_id,)).fetchone():
+        raise ExperimentRejected(f"{experiment_id} has a conclusion already; start a new experiment that follows it")
 
 
 def _require(conn: sqlite3.Connection, experiment_id: str) -> None:
