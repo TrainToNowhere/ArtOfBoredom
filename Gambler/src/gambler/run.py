@@ -188,8 +188,9 @@ def agent_command(
         data_dir=settings.memory_data_dir,
     )
     prompt = (
-        f"Run {run_id} of the trading system, {stamp(now)}, mode {mode.name}. Call `briefing` first and follow the "
-        f"task of your mode. Report to the memory in time: at {stamp(end)} you are stopped."
+        f"Run {run_id} of the trading system, {stamp(now)}, mode {mode.name}. Begin with `briefing`, `markets` and "
+        f"`derivatives` in one message and follow the task of your mode. Report to the memory in time: at {stamp(end)} "
+        "you are stopped."
     )
     argv = ["-p", prompt, "--session-id", session_id, "--permission-mode", "dontAsk", "--output-format", "json"]
     if model:
