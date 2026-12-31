@@ -34,14 +34,18 @@ agent:             briefing → memory → conclude → what_if → experiment �
 2. **Forecast:** "in 6 hours SOL is at least 1 % above now, probability 40 %." It cannot be changed. A script stores
    price and base rate (how often that happened before) and settles it; the agent has no say in it.
 3. **Position:** only with an open forecast. It ends at the latest when that is due.
-4. **Rule:** a lesson "when X, then Y" in the memory. The script makes a forecast whenever X is met, and only these count
-   for a watched rule, so the agent cannot pick the good moments. From 20 independent cases on, the memory says
+4. **Rule:** a lesson "when X, then Y" in the memory. The script makes a forecast whenever X is met, and only these
+   count for a watched rule, so the agent cannot pick the good moments. From 20 independent cases on, the memory says
    `confirmed`, `refuted` or `open`.
 
 **Decisions**
 
 - **Past prices never prove anything.** Whoever checks enough patterns finds some that look good by chance: about 2 % of
   those without any effect. So `make trade-result` shows how many hits chance alone would give.
+- **A confirmed rule must beat two base rates:** the one it was made with (checked by the memory) and those of the days
+  of its tests (checked here). In a livelier market large moves become more frequent, with any rule or none.
+- **Random traders pay what the agent paid** and trade when it does, only coin and direction are drawn. An agent without
+  skill beats half of them.
 - **Overlapping forecasts count once** for a rule, in all coins together, because coins mostly move together.
 - **Own simulation** (`positions.py`), because the paper trading of `kraken` has either no short and no stops, or no
   separate accounts. Between two runs it replays the candles, and assumes the worse order whenever they leave it open.
