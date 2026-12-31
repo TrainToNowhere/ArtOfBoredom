@@ -46,19 +46,28 @@ class History:
         """
         for interval in _FINEST_FIRST:
             length = timedelta(minutes=interval)
-            ended = [candle for candle in self.candles(market, interval) if candle.start + length <= due]
+            ended = [candle for candle in self._finished(market, interval) if candle.start + length <= due]
             if ended:
                 gap = due - (ended[-1].start + length)
                 return ended[-1].close if gap <= min(STALE, timedelta(hours=hours) / 4) else None
         return None
 
     def since(self, market: str, start: datetime, until: datetime) -> tuple[list[Candle], timedelta]:
-        """The candles between two times and their length: the finest that reach back to ``start``, else the hours."""
+        """The candles between two times and their length: the finest that reach back to ``start``, else the hours.
+
+        A candle that began before ``start`` is left out, because nobody knows which of its prices came later. After
+        more than 12 hours without a run these are up to 14 minutes, after more than 7 days up to an hour.
+        """
         interval: Interval = 60
         for finer in _FINEST_FIRST:
-            known = self.candles(market, finer)
+            known = self._finished(market, finer)
             if known and known[0].start <= start:
                 interval = finer
                 break
         length = timedelta(minutes=interval)
-        return [c for c in self.candles(market, interval) if start <= c.start and c.start + length <= until], length
+        found = [c for c in self._finished(market, interval) if start <= c.start and c.start + length <= until]
+        return found, length
+
+    def _finished(self, market: str, interval: Interval) -> list[Candle]:
+        """The last candle was not finished when it was asked for, even if its time is over by now."""
+        return self.candles(market, interval)[:-1]
