@@ -28,6 +28,9 @@ POSITION: dict[str, Any] = {
     "market": "BTC/USD", "direction": "long", "usd": 1000.0, "leverage": 1, "entry": "market", "entry_price": 0.0,
     "stop_pct": 5.0, "target_pct": 0.0, "trailing_pct": 0.0, "reasoning": "why",
 }  # fmt: skip
+EXPERIMENT: dict[str, Any] = {
+    "question": "What if?", "hypothesis": "h", "idea": "unusual", "follows": "exp_1", "forecasts": [],
+}  # fmt: skip
 RISEN = {"signal": "change", "candles": 1, "op": "at_least", "value": 1.0}
 TOOLS = {
     "briefing", "markets", "candles", "activity", "derivatives", "limits", "base_rate", "what_if", "watch",
@@ -91,7 +94,7 @@ async def test_a_misspelt_argument_is_an_error(tmp_path: Path, kraken: FakeKrake
 
 async def test_an_experiment_from_the_question_to_the_position(tmp_path: Path, kraken: FakeKraken) -> None:
     async with tools(tmp_path, kraken) as call:
-        experiment = await call("experiment", question="What if?", hypothesis="h", idea="unusual", follows="exp_1")
+        experiment = await call("experiment", **EXPERIMENT)
         made = json.loads(await call("forecast", **{**FORECAST, "experiment_id": experiment}))
         assert (made["price"], made["base_rate"], made["due_at"]) == ("50005", 0.01, "2027-01-01T04:00:00Z")
         assert made["forecast_id"] in await call("open_forecasts", market="all", limit=50)
@@ -116,6 +119,58 @@ async def test_an_experiment_from_the_question_to_the_position(tmp_path: Path, k
         with pytest.raises(AssertionError, match="not settled yet"):
             await call("conclude", experiment_id=experiment, verdict="holds", learned="x")
         assert await call("conclude", experiment_id="exp_1", verdict="unclear", learned="Nothing.") == "exp_1: unclear"
+
+
+def new_forecast(*positions: dict[str, Any], **more: Any) -> dict[str, Any]:
+    return {**{k: v for k, v in FORECAST.items() if k != "experiment_id"}, "positions": list(positions), **more}
+
+
+async def test_an_experiment_takes_its_forecasts_and_positions_along(
+    tmp_path: Path, kraken: FakeKraken, book: sqlite3.Connection
+) -> None:
+    waiting = {**POSITION, "entry": "limit", "entry_price": 49000.0, "target_pct": 3.0, "trailing_pct": 2.0}
+    forecasts = [new_forecast(POSITION, waiting), new_forecast(market="ETH/USD")]
+    async with tools(tmp_path, kraken) as call:
+        lines = (await call("experiment", **{**EXPERIMENT, "forecasts": forecasts})).splitlines()
+    assert lines[0].startswith("exp_")
+    first, second = (json.loads(line.split(": ", 1)[1])["forecast_id"] for line in (lines[1], lines[4]))
+    assert lines[2].startswith("position 1: long 0.0198")
+    assert lines[3] == "position 2 waits for 49000; cash now 8000.00 USD"
+    made = book.execute("select id, experiment_id, market from forecast order by market").fetchall()
+    assert [tuple(row) for row in made] == [(first, lines[0], "BTC/USD"), (second, lines[0], "ETH/USD")]
+    placed = book.execute("select forecast_id, stop_pct, target_pct, trailing_pct from position order by id").fetchall()
+    assert [tuple(row) for row in placed] == [(first, 5, None, None), (first, 5, 3, 2)]
+
+
+async def test_what_is_refused_does_not_undo_the_rest_of_the_experiment(
+    tmp_path: Path, kraken: FakeKraken, book: sqlite3.Connection
+) -> None:
+    forecasts = [
+        new_forecast({**POSITION, "usd": 1.0}, {**POSITION, "market": "NOSUCH/USD"}, POSITION),
+        new_forecast(POSITION),
+        new_forecast(market="USDT/USD"),
+        new_forecast(market="ETH/USD"),
+    ]
+    async with tools(tmp_path, kraken) as call:
+        lines = (await call("experiment", **{**EXPERIMENT, "forecasts": forecasts})).splitlines()
+    assert lines[2].startswith("long BTC/USD REFUSED: ")
+    assert lines[3].startswith("long NOSUCH/USD REFUSED: 'NOSUCH/USD' is not tradable")
+    assert lines[4].startswith("position 1: long")
+    assert lines[5].startswith("forecast 2 REFUSED, so its positions were not opened: ") and "open already" in lines[5]
+    assert lines[6].startswith("forecast 3 REFUSED: 'USDT/USD' is not tradable")
+    assert lines[7].startswith("forecast 4: {")
+    assert book.execute("select count(*) from forecast").fetchone()[0] == 2
+    assert book.execute("select count(*) from position").fetchone()[0] == 1
+
+
+async def test_a_misspelt_argument_of_a_forecast_stores_nothing(
+    tmp_path: Path, kraken: FakeKraken, book: sqlite3.Connection
+) -> None:
+    async with tools(tmp_path, kraken) as call:
+        for wrong in (new_forecast(lesson=[]), new_forecast({**POSITION, "stop": 5.0})):
+            with pytest.raises(AssertionError, match="[Ee]xtra"):
+                await call("experiment", **{**EXPERIMENT, "forecasts": [wrong]})
+    assert book.execute("select count(*) from experiment").fetchone()[0] == 1
 
 
 async def test_two_coins_against_each_other(tmp_path: Path, kraken: FakeKraken) -> None:
