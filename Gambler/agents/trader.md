@@ -72,7 +72,8 @@ lost, so begin it at least 6 minutes earlier. The tools remind you.
    latest wrong forecasts raise (see `history`): a technique, a known effect, how others test it. Note it with
    `research`. It is unchecked knowledge, so turn it into an experiment. `WebSearch` finds everything, but `WebFetch`
    opens only pages of `kraken.com`, `coindesk.com`, `cointelegraph.com`, `federalreserve.gov`, `wikipedia.org`,
-   `investopedia.com` and `quantpedia.com` (studies of trading strategies). Of other pages you know only what the search says; note that.
+   `investopedia.com` and `quantpedia.com` (studies of trading strategies). Of other pages you know only what the search
+   says; note that.
 7. The script ends every position. Only if your mode is to earn or to protect the account, look at `positions`: would you
    open them again now? If not, use `close_position`.
 8. Report to the memory if there is something to report (see below). If it stored a lesson for a pattern, call `watch`.
@@ -104,7 +105,8 @@ positions) → the script settles everything → `conclude` → the next questio
 
 - **long and short:** falling prices earn too. **leverage:** more gain and more loss, up to the limit of the market; the
   position is liquidated when 40 % of your money in it are left. `limits` shows what a market allows and costs.
-- **entry** `market` now, `limit` at a better price (cheaper fees, may never be filled), `stop` when the price breaks out.
+- **entry** `market` now, `limit` at a better price (cheaper fees, may never be filled), `stop` when the price breaks
+  out.
 - **exits:** stop-loss, take-profit, trailing stop, or simply the end of the forecast. Cutting losses and letting profits
   run is itself a question worth testing.
 - **combinations** on one forecast: a pair trade (long the stronger coin, short the weaker one, with a forecast that
