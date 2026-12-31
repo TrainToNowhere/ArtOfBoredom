@@ -9,8 +9,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import accumulate, groupby
 
-from gambler.book import parse
-from gambler.trading import AGENT, CAPITAL, FEE, HOLD, SLIPPAGE
+from gambler.book import latest_bids, parse
+from gambler.markets import FEE, SLIPPAGE
+from gambler.trading import AGENT, CAPITAL, HOLD
 
 RANDOM_TRADERS = 1000
 SEED = 20261231
@@ -70,17 +71,20 @@ def daily_fluctuation(values: Sequence[tuple[datetime, float]]) -> float:
 
 
 def random_traders(
-    orders: Sequence[Order], prices: Mapping[int, Mapping[str, sqlite3.Row]], *, seed: int, count: int = RANDOM_TRADERS
+    orders: Sequence[Order],
+    prices: Mapping[int, Mapping[str, sqlite3.Row]],
+    bids: Mapping[str, float],
+    *,
+    seed: int,
+    count: int = RANDOM_TRADERS,
 ) -> list[float]:
     """The final values of traders who order when the agent does, for the same amounts, but any coin and any side.
 
-    Coins are drawn by their trading volume. They pay the same costs and cannot spend more than they have.
+    ``prices``: of the runs with orders; ``bids``: what the coins are worth at the end. Coins are drawn by their trading
+    volume. The traders pay the same costs and cannot spend more than they have.
     """
     rng = random.Random(seed)  # noqa: S311 - a simulation
     draws = {run_id: _by_volume(prices[run_id]) for run_id in {order.run_id for order in orders}}
-    bids: dict[str, float] = {}
-    for run_id in sorted(prices):  # a coin that closed keeps its last price
-        bids.update({market: row["bid"] for market, row in prices[run_id].items()})
     results = []
     for _ in range(count):
         cash = float(CAPITAL)
@@ -138,20 +142,16 @@ def report(conn: sqlite3.Connection) -> str:
 
 
 def _against_chance(conn: sqlite3.Connection, value: float) -> str:
-    orders = [
-        Order(run_id, float(usd))
-        for run_id, usd in conn.execute("select run_id, usd from trade where status = 'filled' order by id")
-    ]
+    # The portfolio is valued at the start of a run, so the orders of the last run are not in its value yet.
+    valued = "status = 'filled' and run_id < (select max(run_id) from value)"
+    rows = conn.execute(f"select run_id, usd from trade where {valued} order by id")  # noqa: S608 - fixed words
+    orders = [Order(run_id, float(usd)) for run_id, usd in rows]
     if not orders:
-        return "Chance: no trade yet"
+        return "Chance: no trade whose result is known yet"
     prices: dict[int, dict[str, sqlite3.Row]] = {}
-    # The prices at the orders, and the last known one of every coin, also of a coin that closed.
-    for row in conn.execute(
-        "select * from price where run_id in (select run_id from trade where status = 'filled') "
-        "or (market, run_id) in (select market, max(run_id) from price group by market)"
-    ):
+    for row in conn.execute(f"select * from price where run_id in (select run_id from trade where {valued})"):  # noqa: S608 - fixed words
         prices.setdefault(row["run_id"], {})[row["market"]] = row
-    results = random_traders(orders, prices, seed=SEED)
+    results = random_traders(orders, prices, latest_bids(conn), seed=SEED)
     beaten = sum(value > other for other in results) / len(results)
     return (
         f"Chance: the agent beats {beaten:.0%} of {len(results):,} random traders with the same order times and "
