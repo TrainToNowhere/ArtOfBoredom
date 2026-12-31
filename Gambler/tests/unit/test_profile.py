@@ -1,4 +1,5 @@
 import json
+from datetime import timedelta
 from pathlib import Path
 
 from gambler.modes import MODES
@@ -16,7 +17,9 @@ DOMAINS = {
 
 def options(tmp_path: Path, model: str | None = None) -> dict[str, str]:
     settings = load_settings({"HOME": "/h", "GAMBLER_DATA_DIR": str(tmp_path), "SQ_DATA_DIR": "/memory"})
-    argv = agent_command(settings, 7, MODES["proven"], T0, "the-session", "/bin/claude", model)
+    argv = agent_command(
+        settings, 7, MODES["proven"], T0, T0 + timedelta(minutes=20), "the-session", "/bin/claude", model
+    )
     assert argv[0] == "/bin/claude"
     assert "--strict-mcp-config" in argv
     assert "--chrome" not in argv
@@ -42,7 +45,9 @@ def test_everything_that_is_not_listed_is_refused(tmp_path: Path) -> None:
 
 
 def test_the_agent_is_told_its_mode(tmp_path: Path) -> None:
-    assert "mode proven" in options(tmp_path)["-p"]
+    prompt = options(tmp_path)["-p"]
+    assert "mode proven" in prompt and "at 2027-01-01T00:20:00Z you are stopped" in prompt
+    assert "experiment" not in prompt  # not every mode wants new ones
 
 
 def test_opus_is_the_default_model(tmp_path: Path) -> None:
@@ -55,7 +60,8 @@ def test_the_tool_server_knows_its_run(tmp_path: Path) -> None:
     config = json.loads(Path(options(tmp_path)["--mcp-config"]).read_text(encoding="utf-8"))
     assert set(config["mcpServers"]) == {SERVER_NAME}
     assert config["mcpServers"][SERVER_NAME]["env"] == {
-        "GAMBLER_RUN": "7", "GAMBLER_DATA_DIR": str(tmp_path), "SQ_DATA_DIR": "/memory",
+        "GAMBLER_RUN": "7", "GAMBLER_DEADLINE": "2027-01-01T00:20:00Z",
+        "GAMBLER_DATA_DIR": str(tmp_path), "SQ_DATA_DIR": "/memory",
     }  # fmt: skip
 
 
