@@ -19,6 +19,7 @@ create table price (
     change_pct real not null,
     primary key (run_id, market)
 ) strict, without rowid;
+create index price_by_market on price(market, run_id);  -- for the last known price of a market
 
 create table value (
     run_id integer not null references run(id),
