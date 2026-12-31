@@ -380,13 +380,16 @@ def test_memory_records_lessons_and_what_a_case_showed_about_them(name: str) -> 
         "from after the situation began",
         "the same situation counts once",
         "if an earlier version was refuted, say so",
+        "answered from an untrusted source needs `human`",
     ):
         assert clause in text, clause
 
 
-def test_memory_shows_the_standing_of_a_lesson() -> None:
-    _, body = load("memory")
-    assert "for a lesson the standing" in " ".join(body.split())
+@pytest.mark.parametrize("name", ["memory", "memory-nojudge"])
+def test_memory_shows_the_standing_of_a_lesson_and_refuted_versions(name: str) -> None:
+    _, body = load(name)
+    text = " ".join(body.split())
+    assert "for a lesson the standing with its counts, base rate and refuted versions" in text
 
 
 def test_reasoner_names_a_lesson_before_acting_and_reports_every_test_of_it() -> None:
