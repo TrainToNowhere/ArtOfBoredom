@@ -59,3 +59,9 @@ def test_the_profile_names_every_tool_it_talks_about(tmp_path: Path) -> None:
         assert f"`{name}`" in prompt
     assert "EVIDENCE TO REPORT" in prompt
     assert "exactly `trading` and `gambler`" in prompt  # `make stats` of SillyQuestions counts the second one apart
+
+
+def test_personal_notes_and_the_git_history_stay_out_of_the_context() -> None:
+    settings = json.loads(CONFIG.read_text(encoding="utf-8"))
+    assert settings["autoMemoryEnabled"] is False
+    assert settings["includeGitInstructions"] is False
