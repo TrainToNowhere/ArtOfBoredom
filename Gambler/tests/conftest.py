@@ -29,7 +29,11 @@ def opened() -> Iterator[Opener]:
 
 @pytest.fixture
 def book(opened: Opener, tmp_path: Path) -> sqlite3.Connection:
-    """A book with run 1, started at ``T0``."""
+    """A book with run 1, started at ``T0``, and the experiment ``exp_1`` of the kind "trend"."""
     conn = opened(tmp_path / "gambler.db")
-    start_run(conn, T0)
+    start_run(conn, T0, "explorative")
+    conn.execute("insert into experiment values ('exp_1', 1, 'What if?', 'It rises.', 'trend', null, ?)", (T0_TEXT,))
     return conn
+
+
+T0_TEXT = "2027-01-01T00:00:00Z"
