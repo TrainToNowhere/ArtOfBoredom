@@ -39,8 +39,8 @@ flowchart TB
 flowchart LR
     settle["Script:<br/>settle, test rules"] --> market["See the market"]
     market --> ask["Ask about<br/>ten questions"]
-    ask --> known["Check them:<br/>book and memory"]
-    known -- "open questions" --> check["Check with<br/>past prices"]
+    ask --> known["Check them<br/>against the book"]
+    known -- "open questions" --> check["Check with memory<br/>and past prices"]
     check --> experiment["Experiments with<br/>forecasts, positions"]
     experiment --> report["Report"]
     report -. "next run" .-> settle
@@ -52,9 +52,10 @@ flowchart LR
    limits, the account, the quality of the forecasts, what chance has drawn, and what needs an action: experiments to conclude, evidence to report, confirmed rules that are met. It does
    not show what was tried before, because that would steer the questions.
 3. **Questions:** most come from the market. At least three come from kinds of ideas and coins that chance has drawn.
-4. **Check:** `known` shows the closest earlier experiments for all questions in one call. In the same message the agent
-   asks the memory which lessons fit. Without a call of `known` no experiment is accepted.
-5. **Test:** `what_if` sorts out bad ideas with past prices. One call of `experiment` stores a question with its
+4. **Check:** `known` shows the closest earlier experiments for all questions in one call. Without it no
+   experiment is accepted.
+5. **Test:** `what_if` sorts out bad ideas with past prices. In the same message as the first of these checks the agent
+   asks the memory which lessons fit, but only for the questions that are still open, at most five. One call of `experiment` stores a question with its
    forecasts and positions.
 6. **Report:** if there is something new, the agent reports it to the memory. A new lesson can become a watched rule.
 
