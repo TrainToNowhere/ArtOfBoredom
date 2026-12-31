@@ -1,9 +1,9 @@
-"""The only place that starts ``kraken``: live prices and simulated trades, nothing else.
+"""The only place that starts ``kraken``: public market data, nothing else.
 
 Security:
 
-- Every command line is built here from fixed words. The real order commands do not exist in this module, and the paper
-  commands always name a workspace. Market names are checked, so none can become an option.
+- Every command line is built here from fixed words, and none of them places an order, not even a simulated one: the
+  positions are simulated in ``positions``. Market names are checked, so none can become an option.
 - The process gets a fixed environment and a home folder of its own, so it cannot find an account of the user.
 - The binary is pinned by its SHA-256 (version 0.6.0): another version could change what a command does.
 """
@@ -21,7 +21,6 @@ from typing import Any, Literal
 
 PINNED_SHA256 = "51793841f51a7690c511d5198a0974ff6addd8bd50b5c6d48d15316372b548e1"
 TICKERS_PER_CALL = 100
-Side = Literal["buy", "sell"]
 Interval = Literal[1, 15, 60, 1440]  # minutes
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -29,12 +28,6 @@ _MARKET = re.compile(r"[A-Z0-9.]+/USD")
 
 
 class KrakenError(Exception):
-    """``kraken`` failed. ``sent``: an order may have been placed all the same."""
-
-    def __init__(self, message: str, *, sent: bool = False) -> None:
-        super().__init__(message)
-        self.sent = sent
-
     @property
     def unknown_market(self) -> bool:
         return "Unknown asset pair" in str(self)
@@ -46,8 +39,9 @@ class Pair:
     base: str
     order_min: Decimal
     cost_min: Decimal
-    lot_decimals: int
     online: bool
+    max_long: int  # leverage; 1: only with own money
+    max_short: int  # leverage; 0: not possible
 
 
 @dataclass(frozen=True)
@@ -85,13 +79,13 @@ class Activity:
 
 
 @dataclass(frozen=True)
-class Fill:
-    id: str
-    pair: str  # without the slash, e.g. BTCUSD
-    side: str
-    volume: Decimal
-    price: Decimal
-    fee: Decimal
+class Derivative:
+    """The perpetual future of a coin."""
+
+    base: str
+    funding_pct_day: float  # what longs pay to shorts, in percent of the position; negative: shorts pay
+    premium_pct: float  # price of the future compared with the coin
+    open_interest_usd: float
 
 
 class Kraken:
@@ -120,8 +114,9 @@ class Kraken:
                 base=name.split("/")[0],
                 order_min=Decimal(raw["ordermin"]),
                 cost_min=Decimal(raw["costmin"]),
-                lot_decimals=raw["lot_decimals"],
                 online=raw["status"] == "online",
+                max_long=max(raw["leverage_buy"], default=1),
+                max_short=max(raw["leverage_sell"], default=0),
             )
             for name, raw in self._run("pairs").items()
             if _MARKET.fullmatch(name)
@@ -166,29 +161,24 @@ class Kraken:
             bids=[(Decimal(raw["price"]), Decimal(raw["volume"])) for raw in book["bids"]],
         )
 
-    def create_workspace(self, name: str, capital: Decimal, fee: Decimal, slippage: Decimal) -> None:
-        rates = ("--fee-rate", f"{fee:f}", "--slippage-rate", f"{slippage:f}")
-        self._run("workspace", "create", name, "--capital", f"{capital:f}", "--mode", "paper", *rates)
+    def derivatives(self) -> list[Derivative]:
+        """What the traders of perpetual futures expect. Read only: nothing is traded there."""
+        found = []
+        for raw in self._run("futures", "tickers")["tickers"]:
+            base, _, quote = raw.get("pair", "").partition(":")
+            if raw.get("tag") == "perpetual" and quote == "USD" and raw.get("indexPrice") and raw.get("markPrice"):
+                index, mark = float(raw["indexPrice"]), float(raw["markPrice"])
+                found.append(
+                    Derivative(
+                        base="BTC" if base == "XBT" else base,
+                        funding_pct_day=float(raw.get("relativeFundingRate") or 0) * 24 * 100,
+                        premium_pct=(mark / index - 1) * 100,
+                        open_interest_usd=float(raw.get("openInterest") or 0) * mark,
+                    )
+                )
+        return found
 
-    def paper(self, workspace: str, side: Side, name: str, volume: Decimal) -> Fill:
-        """A simulated market order: filled at once at the ask or bid price plus slippage."""
-        _check_market(name)
-        raw = self._paper(workspace, side, name, f"{volume:f}", order=True)
-        return _fill({**raw, "id": raw["trade_id"]})
-
-    def balance(self, workspace: str) -> dict[str, Decimal]:
-        return {coin: Decimal(raw["total"]) for coin, raw in self._paper(workspace, "balance")["balances"].items()}
-
-    def fills(self, workspace: str) -> list[Fill]:
-        return [_fill(raw) for raw in self._paper(workspace, "history")["trades"]]
-
-    def _paper(self, workspace: str, *args: str, order: bool = False) -> dict[str, Any]:
-        answer = self._run("--workspace", workspace, "paper", *args, order=order)
-        if answer.get("mode") != "paper":
-            raise KrakenError("the answer is not marked as paper trading", sent=order)
-        return answer
-
-    def _run(self, *args: str, order: bool = False) -> dict[str, Any]:
+    def _run(self, *args: str) -> dict[str, Any]:
         try:
             done = self._runner(
                 [str(self._binary), *args, "-o", "json"],
@@ -200,7 +190,7 @@ class Kraken:
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
-            raise KrakenError(f"kraken gave no answer within {self._timeout_s:g} s", sent=order) from exc
+            raise KrakenError(f"kraken gave no answer within {self._timeout_s:g} s") from exc
         try:
             answer = json.loads(done.stdout, parse_float=Decimal)
         except ValueError:
@@ -209,7 +199,7 @@ class Kraken:
             return answer
         if isinstance(answer, dict) and "error" in answer:
             raise KrakenError(str(answer.get("message", answer["error"])))
-        raise KrakenError(f"kraken gave no readable answer (exit code {done.returncode})", sent=order)
+        raise KrakenError(f"kraken gave no readable answer (exit code {done.returncode})")
 
 
 def _check_market(name: str) -> None:
@@ -225,15 +215,4 @@ def _ticker(raw: dict[str, Any]) -> Ticker:
         last=last,
         volume_usd=Decimal(raw["volume_24h"]) * Decimal(raw["vwap_24h"]),
         change_pct=(last / opened - 1) * 100 if opened else Decimal(0),
-    )
-
-
-def _fill(raw: dict[str, Any]) -> Fill:
-    return Fill(
-        id=raw["id"],
-        pair=raw["pair"],
-        side=raw["side"],
-        volume=Decimal(raw["volume"]),
-        price=Decimal(raw["price"]),
-        fee=Decimal(raw["fee"]),
     )
