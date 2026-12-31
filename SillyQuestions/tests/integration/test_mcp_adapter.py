@@ -3,7 +3,7 @@ import inspect
 import json
 import sqlite3
 import uuid
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -482,6 +482,51 @@ async def test_a_misspelt_report_field_is_refused_and_a_rejection_names_the_entr
         await session.call_tool("record_report", unused)
     )
     assert protocol_rows(settings) == []
+
+
+LESSON = {
+    "step": 1,
+    "condition": "it rains",
+    "content": "take an umbrella",
+    "context_values": {},
+    "base_rate": 0.5,
+    "verification": "self",
+    "raw_capture_ids": [],
+    "justification": "seen in this task",
+}
+LESSON_EVIDENCE = {
+    "lesson": "lesson_1",
+    "stance": "supports",
+    "began_at": "2026-01-01T00:00:00Z",
+    "verification": "self",
+    "raw_capture_ids": [],
+    "justification": "tested in this task",
+}
+
+
+async def test_lesson_sections_are_only_sent_when_used_because_an_old_daemon_refuses_them() -> None:
+    sent: list[dict[str, Any]] = []
+
+    class Recorder(DaemonClient):
+        def call(self, op: str, args: Mapping[str, Any], ctx: Mapping[str, Any] | None = None) -> Any:
+            sent.append(dict(args))
+            return {}
+
+    async with Client(build_server(lambda: Recorder(Path("unused"), 1.0), actor="memory")) as s:
+        for sections in ({}, {"lessons": [LESSON]}, {"lesson_evidence": [LESSON_EVIDENCE]}):
+            result = await s.call_tool("record_report", {"report": {"case": report_case(), **sections}})
+            assert not result.is_error, error_text(result)
+    names = [{"lessons", "lesson_evidence"} & set(args) for args in sent]
+    assert names == [set(), {"lessons"}, {"lesson_evidence"}]
+    assert "answers" in sent[0]
+
+
+@with_session
+async def test_a_lesson_is_written_and_read_through_the_adapter(session: HookedSession) -> None:
+    report = {"case": report_case(), "questions": [report_question()], "lessons": [LESSON]}
+    written = payload(await session.call_tool("record_report", {"report": report}))
+    lesson = payload(await session.call_tool("get", {"id": written["lessons"][0]}))
+    assert (lesson["kind"], lesson["condition"], lesson["standing"]) == ("lesson", "it rains", "untested")
 
 
 async def test_record_report_is_refused_without_an_actor(daemon: DaemonHandle) -> None:
