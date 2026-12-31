@@ -36,7 +36,7 @@ from silly_questions.events.statistics import ItemStats, Statistics
 from silly_questions.retrieval.candidates import Candidate, find_candidates, find_family
 from silly_questions.retrieval.hint import build_hint, lookup_terms
 from silly_questions.retrieval.index import Indexer
-from silly_questions.retrieval.lessons import lesson_record
+from silly_questions.retrieval.lessons import LessonRecord, lesson_record, previous_versions
 from silly_questions.retrieval.models import Embedder, Reranker
 from silly_questions.retrieval.path import PathStep, solution_path
 from silly_questions.retrieval.ranking import DEFAULT_WEIGHTS, Scored, rank
@@ -495,6 +495,15 @@ def _remember(store: dict[str, Any], key: str, value: Any) -> None:
         del store[next(iter(store))]
 
 
+def _record_dict(record: LessonRecord) -> dict[str, Any]:
+    return {
+        "standing": record.standing,
+        "supports": record.supports,
+        "contradicts": record.contradicts,
+        "base_rate": record.base_rate,
+    }
+
+
 def _stats_dict(stats: ItemStats) -> dict[str, Any]:
     return {
         "retrieved": stats.retrieved,
@@ -764,8 +773,10 @@ class MemoryOperations:
             "verification": c.verification,
             "trust": c.trust,
         }
-        if c.record is not None:
-            found["standing"] = c.record.standing
+        if c.record is not None and c.item_id is not None:
+            found |= _record_dict(c.record)
+            previous = previous_versions(self._conn, c.item_id)
+            found["refuted_versions"] = sum(version.record.standing == "refuted" for version in previous)
         if c.kind == "question" and c.question_id is not None:
             found["quarantined_answers"] = self._quarantined_answers(c.question_id)
         return found
@@ -796,6 +807,10 @@ class MemoryOperations:
             "select id from answer where question_id = ? and status = 'active' order by recorded_at, id",
             (question_id,),
         ).fetchall()
+        lessons = self._conn.execute(
+            "select id from lesson where question_id = ? and status = 'active' order by recorded_at, id",
+            (question_id,),
+        ).fetchall()
         return {
             "id": question_id,
             "kind": "question",
@@ -805,6 +820,7 @@ class MemoryOperations:
             "merged_into": merged_into,
             "aliases": [r[0] for r in aliases],
             "active_answer_ids": [r[0] for r in answers],
+            "active_lesson_ids": [r[0] for r in lessons],
             "quarantined_answers": self._quarantined_answers(question_id),
         }
 
@@ -851,8 +867,10 @@ class MemoryOperations:
             "select case_id from lesson_origin where lesson_id = ? order by rowid", (lesson_id,)
         ).fetchall()
         cases = self._conn.execute(
-            "select case_id, stance, began_at, verification from lesson_evidence where lesson_id = ? "
-            "order by began_at, rowid",
+            "select case_id, stance, began_at, verification, (select json_group_array(named.value) "
+            "from protocol p, json_each(p.evidence_json) named where p.target_id = e.lesson_id "
+            "and p.operation = 'change' and p.occasion = 'case:' || e.case_id and named.value <> e.case_id) "
+            "from lesson_evidence e where lesson_id = ? order by began_at, rowid",
             (lesson_id,),
         ).fetchall()
         return {
@@ -863,11 +881,8 @@ class MemoryOperations:
             "content": row[2],
             "context": json.loads(row[3]),
             "verification": row[4],
-            "standing": record.standing,
-            "supports": record.supports,
-            "contradicts": record.contradicts,
+            **_record_dict(record),
             "uncounted": record.uncounted,
-            "base_rate": record.base_rate,
             "status": row[5],
             "version": row[6],
             "supersedes": row[7],
@@ -875,7 +890,23 @@ class MemoryOperations:
             "invalidated_at": row[9],
             "origin_case_ids": [case_id for (case_id,) in origins],
             "evidence_cases": [
-                dict(zip(("case_id", "stance", "began_at", "verification"), case, strict=True)) for case in cases
+                {
+                    "case_id": case_id,
+                    "stance": stance,
+                    "began_at": began_at,
+                    "verification": verification,
+                    "raw_capture_ids": json.loads(captures),
+                }
+                for case_id, stance, began_at, verification, captures in cases
+            ],
+            "previous_versions": [
+                {
+                    "id": version.id,
+                    "condition": version.condition,
+                    "content": version.content,
+                    **_record_dict(version.record),
+                }
+                for version in previous_versions(self._conn, lesson_id)
             ],
             "evidence": self._evidence_of(lesson_id),
             "stats": _stats_dict(self._statistics.item_stats(lesson_id, run_kind=self._run_kind)),
