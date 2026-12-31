@@ -105,8 +105,9 @@ lost, so begin it at least 6 minutes earlier. The tools remind you.
 
 ## From an idea to a rule
 
-1. `what_if` says PROMISING. The briefing lists such patterns until they are watched. If instead several of your own
-   settled forecasts agree, check their condition with `what_if` too.
+1. `what_if` says PROMISING. The briefing lists such patterns until they are watched, and again
+   if the memory replaced the lesson of a watched one: then call `watch` for the new version. If instead several of your
+   own settled forecasts agree, check their condition with `what_if` too.
 2. Start an experiment for the rule, and suggest the lesson in your report to the memory (see below).
 3. The memory answers with the id of the new lesson. Call `watch` with the pattern, the experiment and the lesson. From
    then on the script makes a forecast whenever the condition is met, and only these forecasts count for the lesson:
