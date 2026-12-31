@@ -44,6 +44,10 @@ The 44 cases recorded until then shaped the new rule and do not count for it: 12
 of them from another session (0.15). The count starts anew on 2026-12-30. These cases have no steps yet, so there each
 question of a case counts once.
 
+**Extended on 2026-12-31:** a new lesson (a rule that later cases test) counts as a new entry like a new answer. No
+lesson existed then, so no number counted so far changed. `make stats CATEGORY=<name>` also shows one area separately,
+because many similar cases of one area could lift the rate alone. The total stays the decisive number.
+
 ## Decision rule
 
 - **Go** (continue with stage 2: curator, lessons, ranking calibration from statistics): B − A ≥ 20 pp on the variants
