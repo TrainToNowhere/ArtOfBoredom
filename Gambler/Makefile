@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup lint beautify typecheck test test-live coverage all trade-start trade-stop trade-status trade-run
+.PHONY: help setup lint beautify typecheck test test-live coverage all trade-start trade-stop trade-status trade-run trade-result
 
 MODEL ?=
 CLI = uv run python -m gambler.cli
@@ -57,3 +57,6 @@ trade-status: ## Is it running, what did the last runs do, which evidence is mis
 
 trade-run: ## One run now (spends quota; MODEL=<name>, default opus)
 	@$(CLI) run $(MODEL_ARG)
+
+trade-result: ## Portfolio and forecasts against buy and hold, chance and the base rate
+	@$(CLI) result
