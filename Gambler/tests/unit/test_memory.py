@@ -6,7 +6,7 @@ import pytest
 from silly_questions.daemon.client import DaemonError, DaemonUnavailable
 from silly_questions.store.db import open_store
 
-from gambler.memory import available, reported_in, unmarked_cases
+from gambler.memory import available, reported_in, standing_in, unmarked_cases
 from tests.conftest import T0
 
 PROTOCOL = (
@@ -39,8 +39,21 @@ def test_an_unknown_lesson_is_not_an_empty_one() -> None:
 
 
 def test_a_missing_daemon_is_not_an_unknown_lesson() -> None:
-    with pytest.raises(DaemonUnavailable):
-        reported_in(FakeDaemon(DaemonUnavailable("x")))("lesson_a")
+    for question in (reported_in, standing_in):
+        with pytest.raises(DaemonUnavailable):
+            question(FakeDaemon(DaemonUnavailable("x")))("lesson_a")
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ({"standing": "confirmed"}, "confirmed"),
+        ({"kind": "answer"}, None),
+        (DaemonError("invalid", "unknown id"), None),
+    ],
+)
+def test_the_standing_is_that_of_the_memory(answer: Any, expected: str | None) -> None:
+    assert standing_in(FakeDaemon(answer))("lesson_a") == expected
 
 
 @pytest.mark.parametrize(
