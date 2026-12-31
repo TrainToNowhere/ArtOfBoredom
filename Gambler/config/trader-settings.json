@@ -1,5 +1,7 @@
 {
   "model": "opus",
+  "autoMemoryEnabled": false,
+  "includeGitInstructions": false,
   "permissions": {
     "allow": [
       "mcp__gambler",
