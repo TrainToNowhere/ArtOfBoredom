@@ -6,8 +6,17 @@ from typing import cast
 
 import pytest
 
+from silly_questions.store import db
 from silly_questions.store.db import SCHEMA_VERSION, VecTable, open_store, transaction, vec_knn, vec_upsert
-from tests.helpers import make_version_1_store, seed_basic, seed_case, seed_evidence, seed_lesson
+from tests.helpers import (
+    make_version_1_store,
+    seed_basic,
+    seed_case,
+    seed_entry,
+    seed_evidence,
+    seed_lesson,
+    seed_step,
+)
 
 T = "2026-01-01T00:00:00Z"
 
@@ -70,6 +79,27 @@ def test_a_version_1_store_is_migrated_and_keeps_its_cases(tmp_path: Path) -> No
     seed_lesson(conn, "l1", case_id="c1", question_id="q1")
     assert conn.execute("select id from fts_lesson where fts_lesson match 'rains'").fetchall() == [("l1",)]
     assert conn.execute("select id from fts_lesson where fts_lesson match 'umbrella'").fetchall() == [("l1",)]
+    conn.close()
+
+
+def test_a_version_3_store_keeps_all_its_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    main, quarantine = tmp_path / "m.db", tmp_path / "q.db"
+    make_version_1_store(main, quarantine, vector_dim=4)
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "SCHEMA_VERSION", 3)
+        old = open_store(main, quarantine, vector_dim=4)
+    assert old.execute("pragma user_version").fetchone() == (3,)
+    seed_entry(old, "a1", case_id="c1", question_id="q1", position=0)
+    seed_entry(old, "a2", case_id="c1", question_id="q1", position=0, supersedes="a1")
+    seed_step(old, "c1", "q1", 0)
+    tables = _tables(old)
+    before = {table: old.execute(f"select * from {table}").fetchall() for table in tables}
+    old.close()
+    conn = open_store(main, quarantine, vector_dim=4)
+    assert conn.execute("pragma user_version").fetchone() == (SCHEMA_VERSION,)
+    assert {table: conn.execute(f"select * from {table}").fetchall() for table in tables} == before
+    assert conn.execute("pragma integrity_check").fetchall() == [("ok",)]
+    assert conn.execute("pragma foreign_key_check").fetchall() == []
     conn.close()
 
 
