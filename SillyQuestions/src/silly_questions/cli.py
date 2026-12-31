@@ -2,9 +2,10 @@
 
 - ``stats``: real-use subtasks (questions that led to a new entry) since the start of the count, how many of them were
   needed again, and whether the 40-case threshold of the checkpoint is reached (data directory from ``SQ_DATA_DIR``;
-  ``make stats``). It opens the
-  main store read-only and never creates, migrates or writes a file, so it is safe while the daemon (the only writer)
-  runs; a store the daemon has not migrated yet is an error (exit code 2).
+  ``make stats``). ``--category NAME`` (``make stats CATEGORY=NAME``) adds the same numbers for the cases with this
+  category and for all others; the total stays the decisive number. It opens the main store read-only and never
+  creates, migrates or writes a file, so it is safe while the daemon (the only writer) runs; a store the daemon has not
+  migrated yet is an error (exit code 2).
 - ``quarantine ls``: the answers in quarantine, oldest first, with their question and source (``make quarantine-ls``);
   opens both stores under the same rules as ``stats``. The texts are untrusted outside content, so they are printed as
   quoted literals: line breaks and control characters are escaped and cannot imitate output or steer the terminal.
@@ -29,7 +30,7 @@ from pathlib import Path
 from silly_questions.config import Settings, load_settings
 from silly_questions.eval.metrics import decide_checkpoint
 from silly_questions.events.recorder import format_timestamp
-from silly_questions.events.statistics import Statistics
+from silly_questions.events.statistics import Statistics, SubtaskStats
 from silly_questions.retrieval.path import PathAttempt, PathSolution, PathStep, solution_path
 from silly_questions.store.db import SCHEMA_VERSION
 from silly_questions.store.text import excerpt
@@ -52,7 +53,8 @@ class StoreUnreadable(Exception):
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(prog="python -m silly_questions.cli")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("stats", help="real-use subtasks and how many of them were needed again")
+    stats = commands.add_parser("stats", help="real-use subtasks and how many of them were needed again")
+    stats.add_argument("--category", help="also show the cases with this category and all others separately")
     path = commands.add_parser("path", help="how a case went from the user's input over questions to solutions")
     path.add_argument("case", nargs="?", help="case id (default: the latest real case)")
     checkpoint = commands.add_parser("checkpoint", help="go / no-go / grey from an evaluation report")
@@ -65,7 +67,7 @@ def main(argv: Sequence[str]) -> int:
     try:
         if args.command == "path":
             return _path(args.case)
-        return _stats() if args.command == "stats" else _quarantine_ls()
+        return _stats(args.category) if args.command == "stats" else _quarantine_ls()
     except StoreUnreadable as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -165,17 +167,29 @@ def _solution(solution: PathSolution) -> str:
     return f"{solution.id} ({label}){context} {excerpt(solution.text, _PATH_EXCERPT_CHARS)!r}"
 
 
-def _stats() -> int:
+def _stats(category: str | None) -> int:
     with closing(_open_main_read_only(load_settings())) as conn:
-        stats = Statistics(conn, clock=lambda: datetime.now(UTC)).subtasks(since=COUNTING_FROM)
+        statistics = Statistics(conn, clock=lambda: datetime.now(UTC))
+        total = statistics.subtasks(since=COUNTING_FROM)
+        parts = {}
+        if category is not None:
+            parts[f"category {category!r}"] = statistics.subtasks(since=COUNTING_FROM, category=category)
+            parts["all other cases"] = statistics.subtasks(since=COUNTING_FROM, category=category, exclude=True)
     print(f"counting from: {format_timestamp(COUNTING_FROM)}")
+    _print_subtasks(total)
+    print(f"threshold reached: {'yes' if total.cases >= THRESHOLD_CASES else 'no'}")
+    for name, stats in parts.items():
+        print(f"\n{name}:")
+        _print_subtasks(stats)
+    return 0
+
+
+def _print_subtasks(stats: SubtaskStats) -> None:
     print(f"cases with a new entry: {stats.cases}")
     print(f"subtasks: {stats.subtasks}")
     print(f"needed again: {stats.needed_again} (from another session: {stats.needed_elsewhere})")
     print(f"rate: {stats.rate:.2f}")
     print(f"question answered before: {stats.answered_before}")
-    print(f"threshold reached: {'yes' if stats.cases >= THRESHOLD_CASES else 'no'}")
-    return 0
 
 
 def _checkpoint(path: Path) -> int:
