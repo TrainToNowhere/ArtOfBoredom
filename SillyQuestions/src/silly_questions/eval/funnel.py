@@ -110,6 +110,7 @@ def _written(conn: sqlite3.Connection, session_ids: Sequence[str]) -> dict[str, 
                     "select content from q.answer where id = ?",
                     "select task || ' ' || outcome from task_case where id = ?",
                     "select statement from hypothesis where id = ?",
+                    "select content from lesson where id = ?",
                 )
                 for row in conn.execute(query, (target,))
             ]
