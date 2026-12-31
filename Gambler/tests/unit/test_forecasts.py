@@ -11,6 +11,8 @@ from gambler.forecasts import (
     Evidence,
     ForecastRejected,
     base_rate,
+    check_new,
+    check_price,
     history_interval,
     make_forecast,
     mark_offered,
@@ -18,7 +20,7 @@ from gambler.forecasts import (
     settle_due,
     unreported,
 )
-from gambler.kraken import Candle, Interval, KrakenError
+from gambler.kraken import Candle, Interval, KrakenError, Ticker
 from tests.conftest import T0
 
 
@@ -55,6 +57,14 @@ def forecast(
     return make_forecast(
         book, 1, market, Decimal(move), hours_, price=Decimal(100), now=hours(at), **{**values, **more}
     )
+
+
+def settle(book: sqlite3.Connection, kraken: Any, at: float) -> list[tuple[str | None, bool | None]]:
+    """The prices and results that this settlement added."""
+    before = book.execute("select count(*) from settlement").fetchone()[0]
+    settle_due(book, kraken, 1, hours(at))
+    rows = book.execute("select price, came_true from settlement order by rowid limit -1 offset ?", (before,))
+    return [(price, None if came_true is None else bool(came_true)) for price, came_true in rows]
 
 
 def test_overlapping_forecasts_give_a_lesson_one_piece_of_evidence(book: sqlite3.Connection) -> None:
@@ -121,22 +131,34 @@ def test_a_lesson_named_twice_counts_once(book: sqlite3.Connection) -> None:
 def test_the_price_at_the_due_time_decides_not_that_of_the_settling_run(book: sqlite3.Connection) -> None:
     forecast(book, hours_=4)
     prices = Prices(hours(13), lambda end: 103 if end <= hours(4) else 50)
-    [settled] = settle_due(book, prices, 1, hours(13))
-    assert (settled.price, settled.came_true) == (Decimal(103), True)
-    assert settle_due(book, prices, 1, hours(13)) == []
+    assert settle(book, prices, 13) == [("103", True)]
+    assert settle(book, prices, 13) == []
 
 
-def test_older_due_times_use_hourly_candles(book: sqlite3.Connection) -> None:
+def test_older_due_times_use_coarser_candles(book: sqlite3.Connection) -> None:
     forecast(book, hours_=4)
     prices = Prices(hours(40), lambda end: 103 if end <= hours(4) else 50)
-    [settled] = settle_due(book, prices, 1, hours(40))
-    assert settled.came_true
-    assert prices.asked == [("BTC/USD", 1), ("BTC/USD", 60)]
+    assert settle(book, prices, 40) == [("103", True)]
+    assert prices.asked == [("BTC/USD", 1), ("BTC/USD", 15)]
+
+
+def test_a_late_settlement_uses_no_price_from_long_before_the_due_time(book: sqlite3.Connection) -> None:
+    forecast(book, at=59 / 60, hours_=1)
+    prices = Prices(hours(14), lambda end: 105 if end >= hours(1.2) else 100)
+    assert settle(book, prices, 14) == [("105", True)]  # due at 01:59, the price of 01:45
+
+
+def test_after_weeks_only_hourly_prices_are_left_which_are_too_coarse_for_a_short_horizon(
+    book: sqlite3.Connection,
+) -> None:
+    forecast(book, at=0.5, hours_=1)
+    forecast(book, at=0.5, hours_=48)
+    assert settle(book, Prices(hours(24 * 20)), 24 * 20) == [(None, None), ("100", False)]
 
 
 def test_nothing_is_settled_before_it_is_due(book: sqlite3.Connection) -> None:
     forecast(book, hours_=4)
-    assert settle_due(book, Prices(hours(3.9)), 1, hours(3.9)) == []
+    assert settle(book, Prices(hours(3.9)), 3.9) == []
 
 
 @pytest.mark.parametrize(
@@ -145,23 +167,20 @@ def test_nothing_is_settled_before_it_is_due(book: sqlite3.Connection) -> None:
 )
 def test_the_limit_itself_counts(book: sqlite3.Connection, move: str, price: str, came_true: bool) -> None:
     forecast(book, move=move)
-    [settled] = settle_due(book, Prices(hours(5), lambda _: price), 1, hours(5))
-    assert settled.came_true is came_true
+    assert settle(book, Prices(hours(5), lambda _: price), 5) == [(price, came_true)]
 
 
 def test_a_forecast_without_a_price_is_void_and_blocks_nothing(book: sqlite3.Connection) -> None:
     forecast(book, hours_=1)
     later = 24 * 40
     c = forecast(book, at=later)
-    settled = settle_due(book, Prices(hours(later + 5)), 1, hours(later + 5))
-    assert [s.came_true for s in settled] == [None, False]
+    assert settle(book, Prices(hours(later + 5)), later + 5) == [(None, None), ("100", False)]
     assert [e.forecast_id for e in next_evidence(book, lambda _: set())] == [c]
 
 
 def test_a_market_that_stopped_before_the_due_time_makes_the_forecast_void(book: sqlite3.Connection) -> None:
     forecast(book, hours_=4)
-    [settled] = settle_due(book, Prices(hours(2)), 1, hours(5))
-    assert settled.came_true is None
+    assert settle(book, Prices(hours(2)), 5) == [(None, None)]
 
 
 @pytest.mark.parametrize(("message", "settled"), [("EQuery:Unknown asset pair", 1), ("no answer", 0)])
@@ -173,7 +192,7 @@ def test_a_delisted_market_is_void_but_a_failing_kraken_is_asked_again(
             raise KrakenError(message)
 
     forecast(book)
-    assert len(settle_due(book, Failing(), 1, hours(5))) == settled
+    assert len(settle(book, Failing(), 5)) == settled
 
 
 @pytest.mark.parametrize(
@@ -188,6 +207,7 @@ def test_a_delisted_market_is_void_but_a_failing_kraken_is_asked_again(
         {"move": "-100"},
         {"move": "NaN"},
         {"reasoning": " "},
+        {"reasoning": "x" * 501},
         {"lessons": ["ans_1"]},
     ],
 )
@@ -214,9 +234,17 @@ def test_long_horizons_use_daily_candles() -> None:
     assert base_rate(daily, Decimal(3), 49) == pytest.approx(19 / 57, abs=0.02)
 
 
+def test_a_horizon_between_two_candles_lies_between_their_rates() -> None:
+    daily = series(T0, 1440, [100, 100, 103] * 20)
+    rates = [base_rate(daily, Decimal(3), hours_) for hours_ in (48, 60, 72)]
+    assert rates[1] == pytest.approx((rates[0] + rates[2]) / 2, abs=0.01)
+
+
 def test_a_new_coin_has_too_little_history() -> None:
     with pytest.raises(ForecastRejected, match="history"):
         base_rate(series(T0, 60, [100] * 20), Decimal(1), 1)
+    with pytest.raises(ForecastRejected, match="no price history"):
+        base_rate(series(T0, 60, [100]), Decimal(1), 1)
 
 
 def test_the_stored_forecast_is_complete(book: sqlite3.Connection) -> None:
@@ -235,3 +263,57 @@ def test_the_stored_forecast_is_complete(book: sqlite3.Connection) -> None:
         "due_at": "2027-01-01T04:00:00Z",
         "reasoning": "why",
     }
+
+
+@pytest.mark.parametrize(
+    ("move", "hours_", "market", "price", "at", "refused"),
+    [
+        ("2", 24, "BTC/USD", 100, 0.5, True),  # the same half an hour later
+        ("2.5", 20, "BTC/USD", 100, 0.5, True),
+        ("-2", 24, "BTC/USD", 100, 0.5, False),  # the other direction
+        ("4", 24, "BTC/USD", 100, 0.5, False),  # another target
+        ("2", 24, "BTC/USD", 103, 0.5, False),  # the same move, but the price has changed
+        ("2", 6, "BTC/USD", 100, 0.5, False),  # another horizon
+        ("2", 24, "BTC/USD", 100, 10, False),  # much later
+        ("2", 24, "ETH/USD", 100, 0.5, False),
+        ("2", 24, "BTC/USD", 100, 25, False),  # the first one is due already
+    ],
+)
+def test_a_forecast_that_says_nearly_the_same_as_an_open_one_is_refused(
+    book: sqlite3.Connection, move: str, hours_: int, market: str, price: int, at: float, refused: bool
+) -> None:
+    first = forecast(book, hours_=24)
+    try:
+        check_new(book, 2, market, Decimal(move), hours_, Decimal(price), hours(at))
+    except ForecastRejected as exc:
+        assert refused and first in str(exc)
+    else:
+        assert not refused
+
+
+def test_a_run_makes_at_most_five_forecasts(book: sqlite3.Connection) -> None:
+    for i in range(5):
+        check_new(book, 1, f"C{i}/USD", Decimal(1), 1, Decimal(1), T0)
+        forecast(book, market=f"C{i}/USD")
+    with pytest.raises(ForecastRejected, match="no more than 5"):
+        check_new(book, 1, "NEW/USD", Decimal(1), 1, Decimal(1), T0)
+
+
+@pytest.mark.parametrize(
+    ("bid", "ask", "last", "message"),
+    [
+        ("100", "100.1", "100", None),
+        ("100", "100.1", "99.6", None),
+        ("104.2", "104.5", "100", "outdated"),
+        ("92", "92.8", "100", "outdated"),
+        ("98", "102", "100", "too few"),
+        ("0", "100", "100", "too few"),
+    ],
+)
+def test_a_price_that_nobody_trades_at_is_no_basis(bid: str, ask: str, last: str, message: str | None) -> None:
+    ticker = Ticker(Decimal(ask), Decimal(bid), Decimal(last), Decimal(1), Decimal(0))
+    if message is None:
+        check_price(ticker)
+    else:
+        with pytest.raises(ForecastRejected, match=message):
+            check_price(ticker)
