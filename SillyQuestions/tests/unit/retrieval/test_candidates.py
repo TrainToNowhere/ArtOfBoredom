@@ -326,6 +326,22 @@ def test_the_text_of_a_lesson_shows_its_evidence(store) -> None:
     assert c.text == "take an umbrella; standing: open, 2 of 3 support, base rate 0.3"
 
 
+def test_many_lessons_of_a_question_leave_room_for_other_candidates(store) -> None:
+    q = store.question("What to wear outside?")
+    store.alias("clothes for the walk", q)
+    for i in range(60):
+        lesson(store, q, f"l{i:02}")
+    for i in range(20):  # only l37 is confirmed
+        seed_case(store.conn, f"c{i}", family_id="f", task="zzz")
+        seed_evidence(store.conn, "l37", f"c{i}")
+    store.conn.execute("update fts_lesson set text = 'clothes for the walk' where id = 'l41'")  # the best match
+    other = store.answer(store.question("Which clothes for the walk in the city?"), "a coat")
+    found = search(store, "clothes for the walk", limit=50)
+    lessons = [c.item_id for c in found if c.kind == "lesson"]
+    assert len(lessons) == 10 and {"l37", "l41"} <= set(lessons)
+    assert other in [c.item_id for c in found]
+
+
 def test_replaced_lessons_and_lessons_of_another_context_are_left_out(store) -> None:
     q = store.question("What to wear outside?")
     lesson(store, q)
