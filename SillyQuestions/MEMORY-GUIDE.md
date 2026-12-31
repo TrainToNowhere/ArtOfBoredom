@@ -40,8 +40,8 @@ An answer states what is. A lesson predicts what a **later** case will show, so 
   fits the cases it was made from.
 - **Evidence** (`lesson_evidence`): what a later case showed, `supports` or `contradicts`. The tested situation must
   have begun after the lesson was recorded. One case has one vote, and so has one situation (same `began_at`). A check
-  counts only with a transcript from after the situation began. Only `logic` and `human` count; the rest is kept as
-  uncounted.
+  counts only with a transcript stored after the situation began; whether the check itself ran after it, the service
+  cannot know. Only `logic` and `human` count; the rest is kept as uncounted.
 - **Standing**, calculated on every read, never stored:
 
 | Standing | Condition |
@@ -58,10 +58,12 @@ An answer states what is. A lesson predicts what a **later** case will show, so 
 - **Rare expectations:** the bound is less exact there. With a base rate of 0.1 a rule without any effect is confirmed
   within 100 cases with a probability of 5.2 %, with 0.05 with 6.3 % and with 0.01 with 7.9 %; with 0.9 only with 0.5 %.
   With a base rate of 0.01, 2 supporting cases out of 20 are enough. Treat such a confirmation with more care.
-- **Repeating a lesson** is refused, also after it was replaced: the copy would forget the evidence. `get` lists the
-  replaced versions with their standing (`previous_versions`), and the search names how many of them were refuted.
-- **Untrusted sources:** a lesson has no source and no quarantine. A step that the same report answers from an untrusted
-  source takes a lesson only if the user vouches for it. If the report conceals the source, the service cannot know.
+- **Repeating a lesson** is refused, also after it was replaced: the copy would forget the evidence. Only a successor
+  with another base rate may use the same words, because it shows the history. `get` lists the replaced versions with
+  their standing (`previous_versions`), and the search names how many of them were refuted.
+- **Untrusted sources:** a lesson has no source and no quarantine. A question that the same report answers from an
+  untrusted source takes a lesson only if the user vouches for it. If the report conceals the source, the service
+  cannot know.
 - **Changing a lesson** needs `supersedes`. The new version starts without evidence, its wording was shaped by the old
   cases.
 - **Limits:** cases that depend on each other (the same event reported with two start times) count as independent.
