@@ -675,12 +675,12 @@ Order of the stage-1 checkpoint. The steps that spend quota need the user's expl
 1. **Collect real use.** `make daemon-start`, then work with `bin/sq-reasoner` on real tasks (it starts `claude --agent
    reasoner` with the memory agents and the deny rules).
 2. **Watch the repetition.** `make stats` counts real cases recorded from `COUNTING_FROM` (`cli.py`) on. A subtask is a
-   step of a case that led to a new entry (answer or lesson); it was needed again if a later report says that its entry helped. `rate` = subtasks
-   needed again ÷ subtasks; `threshold reached: yes` from 40 cases with a new entry on, without the
-   automatic cases of Gambler (every output line: `MEMORY-GUIDE.md`, section 6). It opens `memory.db` read-only and never creates, migrates or writes a file, so it is
-   safe while the daemon runs; without a store, or with a store the daemon has not migrated yet, it exits with code 2.
-   At the threshold, check the reported uses that make the difference against the transcripts. A rate below 20 % then
-   means: stop and rethink the hypothesis.
+   step of a case that led to a new entry (answer or lesson); it was needed again if a later report says that its entry
+   helped. `rate` = subtasks needed again ÷ subtasks; `threshold reached: yes` from 40 cases with a new entry on,
+   without the automatic cases of Gambler (every output line: `MEMORY-GUIDE.md`, section 6). It opens `memory.db`
+   read-only and never creates, migrates or writes a file, so it is safe while the daemon runs; without a store, or with
+   a store the daemon has not migrated yet, it exits with code 2. At the threshold, check the reported uses that make
+   the difference against the transcripts. A rate below 20 % then means: stop and rethink the hypothesis.
 3. **Calibrate** (on approval): `make eval-calibrate CONFIRM=1`. Replace every pair that is not `valid` (see
    "Evaluation harness").
 4. **Probe, then run.** `make eval-probe CONFIRM=1` and show the extrapolated cost to the user. Only on approval:
