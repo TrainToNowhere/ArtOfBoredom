@@ -56,7 +56,9 @@ async def tools(
 ) -> AsyncIterator[Call]:
     """The tools through a real MCP client: the text of the answer, or an ``Error`` with its text."""
     settings = Settings(tmp_path, tmp_path, tmp_path / "daemon.sock", tmp_path / "memory.db")
-    desk = Desk(settings, run_id, cast(Kraken, kraken), reported, standing, lambda: kraken.now)
+    desk = Desk(
+        settings, run_id, cast(Kraken, kraken), reported, standing, lambda: kraken.now, T0 + timedelta(minutes=20)
+    )
     async with Client(build_server(desk)) as client:
 
         async def call(name: str, **arguments: Any) -> str:
@@ -138,7 +140,7 @@ async def test_an_idea_is_checked_against_the_past_and_becomes_a_watched_rule(
     question = {"interval": "1h", "when": [{**RISEN, "value": 2.0}], "move_pct": 1.9, "hours": 1}
     async with tools(tmp_path, kraken) as call:
         answer = await call("what_if", scope="top20", **question)
-        assert "PROMISING" in answer and "in 239 separate windows; it came true in 100%" in answer
+        assert "PROMISING" in answer and "in 239 separate windows; it came true in 100.0%" in answer
         pattern_id = answer.split()[0]
         assert "is watched" in await call("watch", pattern_id=pattern_id, experiment_id="exp_1", lesson_id="lesson_a")
         assert "not convincing" in await call("what_if", scope="ETH/USD", **{**question, "move_pct": -1.0})
@@ -158,6 +160,32 @@ async def test_a_memory_that_does_not_answer_is_an_error_of_the_tool(tmp_path: P
     async with tools(tmp_path, kraken, standing=unavailable) as call:
         with pytest.raises(AssertionError, match="memory does not answer"):
             await call("watch", pattern_id="pat_1", experiment_id="exp_1", lesson_id="lesson_a")
+
+
+async def test_a_rare_event_has_a_base_rate_that_the_memory_accepts(tmp_path: Path, kraken: FakeKraken) -> None:
+    kraken.at = lambda market, end: 110 if int(end.timestamp() // 3600) % 300 == 0 else 100
+    question = {"interval": "1h", "when": [{**RISEN, "value": -99.0}], "move_pct": 5.0, "hours": 1}
+    async with tools(tmp_path, kraken) as call:
+        assert "without the condition in 1.0%" in await call("what_if", scope="BTC/USD", **question)
+
+
+async def test_an_experiment_with_a_conclusion_takes_no_forecast(
+    tmp_path: Path, kraken: FakeKraken, book: sqlite3.Connection
+) -> None:
+    book.execute("insert into conclusion values ('exp_1', 1, 'fails', 'no', 'x')")
+    async with tools(tmp_path, kraken) as call:
+        with pytest.raises(AssertionError, match="conclusion already"):
+            await call("forecast", **FORECAST)
+
+
+async def test_shortly_before_the_end_every_answer_says_so(tmp_path: Path, kraken: FakeKraken) -> None:
+    async with tools(tmp_path, kraken) as call:
+        kraken.now = T0 + timedelta(minutes=13)
+        assert "minutes left" not in await call("markets", sort="volume", limit=1)
+        kraken.now = T0 + timedelta(minutes=15)
+        assert (await call("markets", sort="volume", limit=1)).endswith(
+            "5 minutes left: report to the memory now, then end"
+        )
 
 
 async def test_research_is_noted(tmp_path: Path, kraken: FakeKraken) -> None:
@@ -202,7 +230,7 @@ async def test_observing(tmp_path: Path, kraken: FakeKraken) -> None:
         assert "largest trades: sell 100,000 USD at 50000; buy 50,010 USD at 50010" in activity
         assert "from 10.00 to 10000.00 USD" in await call("limits", market="BTC/USD")
         rate = await call("base_rate", market="BTC/USD", versus="none", move_pct=-1.0, hours=4)
-        assert rate == "BTC/USD moved at least -1 % within 4 h in 1% of the past windows"
+        assert rate == "BTC/USD moved at least -1 % within 4 h in 1.0% of the past windows"
         assert await call("derivatives", limit=1) == (
             "BTC: funding +0.030 % a day, future +0.100 % above the coin, open interest 9,000,000,000 USD"
         )
