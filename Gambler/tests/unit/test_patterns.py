@@ -1,10 +1,14 @@
 import sqlite3
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
+from silly_questions.daemon.client import DaemonUnavailable
 
+from gambler.experiments import ExperimentRejected
+from gambler.forecasts import settle_due
 from gambler.history import History
 from gambler.kraken import KrakenError
 from gambler.patterns import (
@@ -22,7 +26,7 @@ from gambler.patterns import (
     watch,
 )
 from tests.conftest import T0
-from tests.helpers import FakeKraken, candle, ticker
+from tests.helpers import FakeKraken, candle, forecast, ticker
 
 HOUR = timedelta(hours=1)
 
@@ -217,12 +221,29 @@ def test_the_script_tests_a_rule_when_its_condition_is_met(book: sqlite3.Connect
     assert len(run(book, risen(T0 + 4 * HOUR, "X/USD"))) == 2
 
 
-@pytest.mark.parametrize(("standing", "ended"), [("refuted", "refuted"), (None, "unknown to the memory")])
+@pytest.mark.parametrize(("standing", "ended"), [("refuted", "refuted"), (None, "replaced or unknown")])
 def test_a_refuted_rule_is_not_tested_again(book: sqlite3.Connection, standing: str | None, ended: str) -> None:
     watched(book)
     assert run(book, risen(T0, "ETH/USD"), lambda _: standing) == []
     assert book.execute("select ended from watch").fetchone()[0] == ended
     assert run(book, risen(T0, "ETH/USD")) == []
+
+
+def test_the_agent_cannot_hold_up_the_test_of_a_rule(book: sqlite3.Connection) -> None:
+    watched(book)
+    misfit = forecast(book, T0, market="ETH/USD", move_pct=-3, hours=720)
+    assert [row["by_rule"] for row in run(book, risen(T0, "ETH/USD"))] == [0, 1]
+    settle_due(book, History(FakeKraken(T0 + 750 * HOUR)), 1, T0 + 750 * HOUR)
+    assert misfit not in {row[0] for row in book.execute("select forecast_id from evidence")}
+
+
+def test_a_memory_with_a_problem_leaves_the_rules_for_the_next_run(book: sqlite3.Connection) -> None:
+    def unavailable(lesson_id: str) -> None:
+        raise DaemonUnavailable("internal")
+
+    watched(book)
+    assert run(book, risen(T0, "ETH/USD"), unavailable) == []
+    assert len(run(book, risen(T0, "ETH/USD"))) == 1
 
 
 def test_a_missed_chance_is_no_test(book: sqlite3.Connection) -> None:
@@ -257,19 +278,30 @@ def test_a_closed_market_cannot_be_tested(book: sqlite3.Connection) -> None:
 
 def test_what_can_be_watched(book: sqlite3.Connection) -> None:
     pattern_id = store(book, 1, RISES, FOUND, T0)
+    book.execute("insert into experiment values ('exp_2', 1, 'q', 'h', 'trend', null, 'x')")
+    book.execute("insert into conclusion values ('exp_2', 1, 'fails', 'no', 'x')")
     row = book.execute("select windows, share, base_rate, promising from pattern").fetchone()
     assert tuple(row) == (30, 0.7, 0.4, 1)
     for arguments, message in (
         (("pat_x", "exp_1", "lesson_a", "open"), "unknown pattern"),
         ((pattern_id, "exp_x", "lesson_a", "open"), "unknown experiment"),
+        ((pattern_id, "exp_2", "lesson_a", "open"), "conclusion already"),
         ((pattern_id, "exp_1", "lesson_a", None), "does not know the lesson"),
     ):
-        with pytest.raises(PatternRejected, match=message):
+        with pytest.raises((PatternRejected, ExperimentRejected), match=message):
             watch(book, *arguments, T0)
     watch(book, pattern_id, "exp_1", "lesson_a", "open", T0)
     with pytest.raises(PatternRejected, match="watched already"):
         watch(book, pattern_id, "exp_1", "lesson_b", "open", T0)
-    for i in range(MAX_WATCHED - 1):
-        watched(book, lesson=f"lesson_{i}")
+    again = watched(book, replace(RISES, hours=5), lesson="lesson_old")
+    with pytest.raises(PatternRejected, match="watched already"):
+        watched(book, replace(RISES, hours=5), lesson="lesson_new")
+    book.execute("update watch set ended = 'refuted' where pattern_id = ?", (again,))
+    with pytest.raises(PatternRejected, match="watched already"):
+        watch(book, again, "exp_1", "lesson_new", "open", T0)
+    book.execute("update watch set ended = 'replaced or unknown' where pattern_id = ?", (again,))
+    watch(book, again, "exp_1", "lesson_new", "open", T0)  # the new version of the lesson
+    for i in range(MAX_WATCHED - 2):
+        watched(book, replace(RISES, hours=10 + i), lesson=f"lesson_{i}")
     with pytest.raises(PatternRejected, match="no more than 40"):
-        watched(book, lesson="lesson_too_many")
+        watched(book, replace(RISES, hours=100), lesson="lesson_too_many")
