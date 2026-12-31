@@ -79,7 +79,9 @@ talk to it in English and wait for its answer. It also holds knowledge of other 
 something new. A run without news writes no report: if you are reminded then, answer that there is nothing to report.
 Send one message in English with:
 
-- task: one sentence, continuing the work of learning to trade; category `trading`; the language of the input is English
+- task: one sentence, continuing the work of learning to trade; the language of the input is English
+- categories of the case: exactly `trading` and `gambler`. The second one marks cases of this automatic system, which are
+  counted separately
 - success criterion and when it was set: the forecasts, made before the outcome was known
 - verifiability `logic`: the script settled them. Quote the lines of the briefing word for word; they are the check
 - solution path: every question you worked on, what raised it (the input of this run, or an earlier question), and what
