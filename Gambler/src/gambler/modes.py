@@ -59,5 +59,9 @@ def parse_modes(text: str) -> list[Mode]:
 
 
 def whose_turn(modes: Sequence[Mode], now: datetime) -> Mode:
-    """The modes take turns with every half hour, so that they see the same market."""
-    return modes[int(now.timestamp() // RUN_SECONDS) % len(modes)]
+    """The modes take turns with every half hour, so that they see the same market.
+
+    Every round begins with another mode: hourly candles end at the full hour, and no mode shall always come later.
+    """
+    turn = int(now.timestamp() // RUN_SECONDS)
+    return modes[(turn + turn // len(modes)) % len(modes)]
