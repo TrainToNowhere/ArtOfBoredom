@@ -351,12 +351,12 @@ It answers one question: does work recur often enough for a memory to pay off (H
 | `question answered before` | Subtasks whose question an earlier step or case had already answered newly, cases before the start included |
 | `threshold reached` | `yes` from 40 cases with a new entry on |
 
-All these lines leave out the cases of the automatic system Gambler (category `gambler`): they do not decide and follow in
-a block of their own once there are any.
+All these lines leave out the cases of the automatic system Gambler (category `gambler`), and a use by them does not
+make another case's subtask `needed again`. They do not decide, and follow in a block of their own once there are any.
 
 `make stats CATEGORY=<name>` prints the numbers again for the cases with this category and for all others. Subtasks and
-cases of both parts add up to all cases, the automatic ones included. `question answered before` looks at the earlier cases
-of every category.
+cases of both parts add up to all cases, the automatic ones included. Uses count there whoever made them.
+`question answered before` looks at the earlier cases of every category.
 
 Only real use counts (`run_kind = real`), and only answers in the main store that a report created.
 
