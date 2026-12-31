@@ -17,7 +17,7 @@ from gambler.book import finish_run, save_prices, start_run
 from gambler.kraken import Kraken, KrakenError
 from gambler.modes import MODES
 from gambler.patterns import Finding, Pattern, Term, store, watch
-from gambler.run import RunResult, failures_in_a_row, run_once
+from gambler.run import RunResult, close_interrupted, failures_in_a_row, run_once
 from gambler.settings import Settings, load_settings
 from tests.conftest import T0
 from tests.helpers import FakeKraken, forecast, ticker
@@ -39,7 +39,7 @@ class FakeMemory:
     def call(self, op: str, args: Mapping[str, Any]) -> Any:
         if not self.up:
             raise DaemonUnavailable("x")
-        return {"evidence_cases": self.cases, "standing": "open"}
+        return {"evidence_cases": self.cases, "standing": "open", "status": "active"}
 
 
 class World:
@@ -266,6 +266,24 @@ def test_an_interrupted_run_is_closed(world: World, monkeypatch: pytest.MonkeyPa
     assert (world.last()["status"], world.last()["reason"]) == ("failed", "interrupted")
 
 
+def test_the_agent_gets_only_the_time_that_is_left(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(run, "RUN_BUDGET_S", 0.5)
+    world.script(f'echo "$@" > {world.path}/seen; sleep 60')
+    assert "longer than 0." in (world.run().reason or "")
+    assert "at 2027-01-01T00:00:00Z you are stopped" in (world.path / "seen").read_text()
+
+
+def test_an_interrupted_run_is_found_unless_it_is_still_active(world: World) -> None:
+    assert not close_interrupted(world.settings, T0)
+    start_run(world.book, T0, "proven")
+    with (world.path / "run.lock").open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        assert not close_interrupted(world.settings, T0)
+    assert close_interrupted(world.settings, T0)
+    assert (world.last()["status"], world.last()["reason"]) == ("failed", "interrupted")
+    assert not close_interrupted(world.settings, T0)
+
+
 def test_failures_in_a_row_ignore_limits_and_skipped_runs(book: sqlite3.Connection) -> None:
     finish_run(book, 1, T0, "failed")
     for status in ("done", "failed", "limit", "skipped", "failed"):
@@ -278,6 +296,7 @@ def test_the_server_process_belongs_to_the_run_of_its_environment(
 ) -> None:
     served = []
     monkeypatch.setenv("GAMBLER_RUN", "1")
+    monkeypatch.setenv("GAMBLER_DEADLINE", "2027-01-01T00:20:00Z")
     monkeypatch.setenv("GAMBLER_DATA_DIR", str(world.path))
     monkeypatch.setattr(Settings, "kraken", lambda self: world.kraken)
     monkeypatch.setattr(MCPServer, "run", lambda self, transport: served.append(transport))
