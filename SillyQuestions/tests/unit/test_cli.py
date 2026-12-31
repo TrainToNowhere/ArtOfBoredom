@@ -69,6 +69,12 @@ def test_stats_decides_without_the_cases_of_an_automatic_system(
         seed_case(c, f"g{i}", family_id=f"g{i}", task="run", recorded_at=format_timestamp(COUNTING_FROM))
         seed_entry(c, f"g_a{i}", case_id=f"g{i}", question_id=f"g_q{i}")
         c.execute("insert into item_category(item_id, category_id) values (?, 'cat')", (f"g{i}",))
+    c.execute(
+        "insert into protocol(id, at, actor, session_id, operation, target_id, occasion, justification, run_kind) "
+        "values ('p_g', 't', 'memory', 'g_session', 'create', 'g0', 'case:g0', 'test data', 'real')"
+    )
+    for (used,) in c.execute("select id from answer where id not like 'g_%'").fetchall():
+        seed_use(c, used, session_id="g_session")  # a case of the system needed the entries of the user
     c.close()
     assert main(["stats"]) == 0
     decisive, _, automatic = capsys.readouterr().out.partition("\n\n")
