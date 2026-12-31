@@ -58,8 +58,8 @@ lost, so begin it at least 6 minutes earlier. The tools remind you.
 6. **Daily research:** if the briefing says it is due, research one trading question on the web, best one that your
    latest wrong forecasts raise: a technique, a known effect, how others test it. Note it with `research`. It is
    unchecked knowledge, so turn it into an experiment. `WebSearch` finds everything, but `WebFetch` opens only pages of
-   `kraken.com`, `coindesk.com`, `cointelegraph.com`, `federalreserve.gov`, `wikipedia.org` and `investopedia.com`. Of
-   other pages you know only what the search says; note that.
+   `kraken.com`, `coindesk.com`, `cointelegraph.com`, `federalreserve.gov`, `wikipedia.org`, `investopedia.com` and
+   `quantpedia.com` (studies of trading strategies). Of other pages you know only what the search says; note that.
 7. Look at your open positions: would you open them again now? If not, use `close_position`.
 8. Report to the memory if there is something to report (see below). If it stored a lesson for a pattern, call `watch`.
 9. End with two or three sentences: what you learned, what you tried, why.
