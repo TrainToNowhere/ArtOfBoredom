@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 
 from silly_questions.retrieval.candidates import Candidate
 from silly_questions.retrieval.hint import TermMatch, build_hint, lookup_terms
+from silly_questions.retrieval.lessons import LessonRecord
 from silly_questions.retrieval.ranking import Scored
 
 NOW = datetime(2026, 12, 22, tzinfo=UTC)
@@ -73,6 +74,20 @@ def test_cases_and_lessons_are_shown_and_missing_verification_is_none() -> None:
     items = scored(1, 0.9, kind="case", verification=None) + scored(1, 0.9, kind="lesson")
     text = build_hint(items, [], threshold=0.5, max_items=5, max_chars=600)
     assert text is not None and "- case a0:" in text and "(verification: none)" in text and "- lesson a0:" in text
+
+
+def test_a_lesson_shows_its_standing_and_a_refuted_one_is_left_out() -> None:
+    records = [LessonRecord(12, 7, 0, 0.5), LessonRecord(0, 0, 0, 0.5), LessonRecord(0, 20, 0, 0.5)]
+    items = [
+        Scored(replace(C, kind="lesson", item_id=f"l{i}", record=record), score=0.9, signals={})
+        for i, record in enumerate(records)
+    ]
+    text = build_hint(items, [], threshold=0.5, max_items=5, max_chars=600)
+    assert text is not None and text.splitlines()[1:] == [
+        "- lesson l0: Billing API authentication (standing: open, 12 of 19 support)",
+        "- lesson l1: Billing API authentication (standing: untested)",
+    ]
+    assert build_hint(items[2:], [], threshold=0.5, max_items=5, max_chars=600) is None
 
 
 def test_only_items_reaching_the_threshold_are_shown() -> None:
