@@ -17,6 +17,7 @@ class Settings:
     data_dir: Path
     memory_data_dir: Path
     memory_socket: Path
+    memory_db: Path
     memory_repo: Path = REPO.parent / "SillyQuestions"
     kraken_binary: Path = REPO / ".tools" / "kraken"
     markets_file: Path = REPO / "config" / "markets.json"
@@ -36,4 +37,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         data_dir=Path(env.get("GAMBLER_DATA_DIR", REPO / "data")).absolute(),
         memory_data_dir=memory.data_dir.absolute(),
         memory_socket=memory.socket_path.absolute(),
+        memory_db=memory.main_db.absolute(),
     )
