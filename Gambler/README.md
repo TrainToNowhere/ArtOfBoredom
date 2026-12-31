@@ -78,7 +78,8 @@ make trade-start MODE=explorative,proven    # the modes take turns; MODEL=sonnet
 
 The system ends at logout or shutdown; `make trade-start` continues. Whatever became due meanwhile is settled with the
 prices of that time, which reach back 30 days. After 5 failed runs in a row it stops itself. If a new
-version of the code needs another book, `make trade-start` says so: move `data/gambler.db` away to begin a new one.
+version of the code needs another book, `make trade-start` says so: move `data/gambler.db` away to begin a new one. Then all rules
+are tested anew, also those that the memory calls confirmed.
 
 ## Security
 
