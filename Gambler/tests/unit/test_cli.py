@@ -78,7 +78,7 @@ def test_starting_twice_changes_nothing(system: Setup, capsys: pytest.CaptureFix
         "-m", "gambler.cli", "run", "--timed", "--mode", "explorative,proven", "--model", "sonnet",
     ]  # fmt: skip
     assert set(system.timer.env) == {"PATH", "GAMBLER_DATA_DIR"}
-    assert "already running" in capsys.readouterr().out
+    assert "already running; to change the mode or the model, run `make trade-stop` first" in capsys.readouterr().out
 
 
 def test_exploring_with_the_default_model_is_the_default(system: Setup) -> None:
@@ -142,6 +142,33 @@ def test_five_failures_in_a_row_stop_the_system_and_a_new_start_gives_five_more(
     assert "10 runs failed in a row" in capsys.readouterr().out
     system("status")
     assert "the last 10 runs failed" in capsys.readouterr().out
+
+
+def test_runs_that_were_killed_stop_the_system_too(system: Setup, book: sqlite3.Connection) -> None:
+    finish_run(book, 1, T0, "failed")
+    system("start")
+    for active in (True, True, True, False):  # each run finds the one before it killed
+        start_run(book, T0, "proven")
+        system.models.clear()
+        system("run", "--timed")
+        assert (system.timer.active(), len(system.models)) == (active, active)
+    system("start")
+    system("run", "--timed")
+    assert system.timer.active()
+
+
+def test_a_book_of_another_version_starts_nothing(
+    system: Setup, book: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    system("start")
+    book.execute("pragma user_version = 1")
+    assert system("run", "--timed") == 1
+    assert not system.timer.active()
+    for command in ("start", "status", "result"):
+        capsys.readouterr()
+        assert system(command) == 1
+        assert "move it away" in capsys.readouterr().err
+    assert system.timer.starts == 1
 
 
 def test_status(
