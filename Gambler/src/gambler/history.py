@@ -1,5 +1,7 @@
 """Past prices: what the price was at a given time, and everything since a given time."""
 
+import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Protocol
@@ -17,24 +19,34 @@ class CandleSource(Protocol):
 class History:
     """Asks for the candles of a market once, so it belongs to one run.
 
-    After ``give_up_after`` failures it does not ask any more: an exchange that hangs would cost the time of the run.
+    With ``patience_s`` it remembers what failed, and asks for nothing more once failures took that long together: an
+    exchange that hangs would cost the time of the run, but one failing coin must not hold up the others.
     """
 
-    def __init__(self, source: CandleSource, give_up_after: int | None = None) -> None:
+    def __init__(
+        self, source: CandleSource, patience_s: float | None = None, timer: Callable[[], float] = time.monotonic
+    ) -> None:
         self._source = source
-        self._give_up_after = give_up_after
-        self._failures = 0
+        self._patience_s = patience_s
+        self._timer = timer
+        self._lost_s = 0.0
+        self._failed: dict[tuple[str, Interval], KrakenError] = {}
         self._known: dict[tuple[str, Interval], list[Candle]] = {}
 
     def candles(self, market: str, interval: Interval) -> list[Candle]:
         """Oldest first; the last one is not finished."""
         if (market, interval) not in self._known:
-            if self._failures == self._give_up_after:
-                raise KrakenError(f"kraken failed {self._failures} times in this run")
+            if self._patience_s is not None:
+                if (market, interval) in self._failed:
+                    raise self._failed[market, interval]
+                if self._lost_s >= self._patience_s:
+                    raise KrakenError(f"kraken takes too long: failures took {self._lost_s:.0f} s in this run")
+            began = self._timer()
             try:
                 self._known[market, interval] = self._source.candles(market, interval)
             except KrakenError as exc:
-                self._failures += not exc.unknown_market
+                self._lost_s += self._timer() - began
+                self._failed[market, interval] = exc
                 raise
         return self._known[market, interval]
 
