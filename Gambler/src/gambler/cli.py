@@ -13,7 +13,7 @@ from silly_questions.daemon.client import DaemonClient, DaemonUnavailable
 from gambler.book import BookError, open_book, parse
 from gambler.forecasts import unreported
 from gambler.kraken import Kraken, KrakenError
-from gambler.memory import TIMEOUT_S, Client, available, reported_in, standing_in, unmarked_cases
+from gambler.memory import TIMEOUT_S, Client, available, reported_in, standing_in, strict, unmarked_cases
 from gambler.modes import DEFAULT, MODES, parse_modes, whose_turn
 from gambler.result import lessons_tested, report
 from gambler.run import MAX_FAILURES, RunResult, close_interrupted, failures_in_a_row, run_once
@@ -119,7 +119,7 @@ def _stop(world: World) -> int:
 
 def _result(world: World) -> int:
     with closing(open_book(world.settings.book)) as conn:
-        standing = standing_in(world.memory)
+        standing = strict(conn, standing_in(world.memory))
         try:
             standings = {lesson: standing(lesson) for lesson in lessons_tested(conn)}
         except DaemonUnavailable:
