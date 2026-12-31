@@ -70,7 +70,7 @@ def test_the_tool_server_knows_its_run(tmp_path: Path) -> None:
 def test_the_profile_names_every_tool_it_talks_about(tmp_path: Path) -> None:
     prompt = json.loads(options(tmp_path)["--agents"])["reasoner"]["prompt"]
     missing = {name for name in TOOLS if f"`{name}`" not in prompt}
-    assert missing == {"experiments", "open_forecasts"}  # to look something up; their descriptions are enough
+    assert missing == {"experiments"}  # to look something up; its description is enough
     assert "EVIDENCE TO REPORT" in prompt
     assert "exactly `trading` and `gambler`" in prompt  # `make stats` of SillyQuestions counts the second one apart
 
