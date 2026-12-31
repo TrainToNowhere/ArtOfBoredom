@@ -20,7 +20,8 @@ def row(price: float, volume: float = 1_000_000) -> dict[str, float]:
 
 
 def simulate(orders: list[Order], prices: Mapping[int, Mapping[str, Any]], seed: int = 1, count: int = 200) -> Any:
-    return random_traders(orders, cast(Any, prices), seed=seed, count=count)
+    bids = {market: values["bid"] for run_id in sorted(prices) for market, values in prices[run_id].items()}
+    return random_traders(orders, cast(Any, prices), bids, seed=seed, count=count)
 
 
 def test_a_perfect_and_a_wrong_forecaster() -> None:
@@ -98,7 +99,7 @@ def test_a_short_period_proves_nothing(book: sqlite3.Connection) -> None:
     add_run(book, 1, 10100, 9950)
     text = report(book)
     assert "proves nothing yet" in text and "there are 0 and 0.0" in text
-    assert "Chance: no trade yet" in text
+    assert "Chance: no trade whose result is known yet" in text
     assert text.endswith("Forecasts: 0 settled, 0 void (Brier score, lower is better)")
 
 
@@ -113,6 +114,7 @@ def test_the_whole_comparison(book: sqlite3.Connection) -> None:
         "values (1, ?, 'BTC/USD', 'buy', '1000', '1', 'r', 't', 'filled', 'P1')",
         (first,),
     )
+    assert "no trade whose result is known yet" in report(book)  # the agent's value is from before its order
     add_run(book, start_run(book, T0 + timedelta(days=15)), 9900, 10200)
     text = report(book)
     lines = {line.split("  ")[0]: line.split()[-4:] for line in text.splitlines()}
