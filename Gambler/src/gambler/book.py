@@ -1,4 +1,4 @@
-"""The book: runs, prices, forecasts, settlements and trades in one SQLite file."""
+"""The book: runs, prices, experiments, forecasts and positions in one SQLite file."""
 
 import sqlite3
 from collections.abc import Iterator, Mapping
@@ -9,7 +9,7 @@ from typing import Literal
 
 from gambler.kraken import Ticker
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 BUSY_TIMEOUT_S = 10
 RunStatus = Literal["done", "skipped", "limit", "failed"]
 _SCHEMA = Path(__file__).with_name("schema.sql")
@@ -61,14 +61,14 @@ def transaction(conn: sqlite3.Connection) -> Iterator[None]:
     conn.execute("commit")
 
 
-def start_run(conn: sqlite3.Connection, now: datetime) -> int:
+def start_run(conn: sqlite3.Connection, now: datetime, mode: str) -> int:
     """A new run. A run that never finished (crash, power cut) is closed as failed; the caller holds the run lock."""
     with transaction(conn):
         conn.execute(
             "update run set status = 'failed', reason = 'interrupted', finished_at = ? where status = 'running'",
             (stamp(now),),
         )
-        run_id = conn.execute("insert into run(started_at) values (?)", (stamp(now),)).lastrowid
+        run_id = conn.execute("insert into run(started_at, mode) values (?, ?)", (stamp(now), mode)).lastrowid
     assert run_id is not None  # noqa: S101 - an insert always has one
     return run_id
 
@@ -101,13 +101,13 @@ def save_prices(conn: sqlite3.Connection, run_id: int, tickers: Mapping[str, Tic
         )
 
 
-def latest_bids(conn: sqlite3.Connection) -> dict[str, float]:
-    """The last known bid of every market, also of one that has closed since."""
+def latest_prices(conn: sqlite3.Connection) -> dict[str, tuple[float, float]]:
+    """The last known bid and ask of every market, also of one that has closed since."""
     rows = conn.execute(
-        "select market, bid from price where (market, run_id) in "
+        "select market, bid, ask from price where (market, run_id) in "
         "(select market, max(run_id) from price group by market)"
     )
-    return dict(tuple(row) for row in rows)
+    return {market: (bid, ask) for market, bid, ask in rows}
 
 
 def _statements(script: str) -> Iterator[str]:
