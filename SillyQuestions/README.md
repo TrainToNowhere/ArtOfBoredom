@@ -409,7 +409,8 @@ error class, timing; never prompts, messages or tool inputs). Cold start is abou
   lists a task with `type` `subagent`, `agent_type` `memory` and a running status, it captures but neither asks the
   daemon nor reminds. The status strings are not documented: only `completed`, `failed`, `stopped`, `killed` and
   `cancelled` count as finished, every other status (or none) as running. Missing or malformed `background_tasks`
-  changes nothing.
+  changes nothing. A profile can pass `--unless-said <text>`: if the last assistant message contains the text, the hook
+  captures but neither asks the daemon nor reminds. `Gambler/agents/trader.md` uses it; other arguments are ignored.
 - **Registration**: only in the frontmatter of `agents/reasoner.md`, never in Claude Code's own configuration. The
   hooks therefore run only in sessions started by the launcher (see "Launcher"). Hooks of the main agent also fire for
   its subagents, so `agents/memory.md` has none.
