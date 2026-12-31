@@ -50,9 +50,9 @@ because many similar cases of one area could lift the rate alone. The total stay
 
 ## Decision rule
 
-- **Go** (continue with stage 2: curator, lessons found across cases, ranking calibration from statistics): B − A ≥ 20 pp on the variants
-  **and** B − D ≥ 10 pp on the variants **and** the 95 % lower bounds of both > 0 **and** cost ratio ≤ 1.5 **and**
-  harm rate ≤ 5 % **and** D active.
+- **Go** (continue with stage 2: curator, lessons found across cases, ranking calibration from statistics): B − A ≥ 20
+  pp on the variants **and** B − D ≥ 10 pp on the variants **and** the 95 % lower bounds of both > 0 **and** cost ratio
+  ≤ 1.5 **and** harm rate ≤ 5 % **and** D active.
 - **No-go** (hypothesis refuted or not worth it): B − A ≤ 0 on the variants, or D active and B − D ≤ 0 on the variants,
   or H1 fails in real use.
 - **Grey:** anything else → double the evaluation runs.
