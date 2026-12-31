@@ -350,6 +350,10 @@ def test_the_reported_case_is_an_origin_of_its_lesson(svc: WriteService) -> None
     assert origins == [(first.case,), (result.case,)]
     solved = "select position, item_id, new from case_solution where case_id = ?"
     assert svc.conn.execute(solved, (result.case,)).fetchall() == [(0, lesson_id, 1)]
+    [step] = solution_path(svc.conn, result.case).steps
+    assert [(s.id, s.new, s.status, s.context, s.text) for s in step.solutions] == [
+        (lesson_id, True, "active", {}, "when it rains: take an umbrella")
+    ]
     protocol = "select occasion, justification from protocol where target_id = ?"
     assert svc.conn.execute(protocol, (lesson_id,)).fetchall() == [(f"case:{result.case}", "why lesson")]
 
