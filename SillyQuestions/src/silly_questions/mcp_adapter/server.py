@@ -305,7 +305,8 @@ def build_server(client_factory: Callable[[], DaemonClient], actor: str | None) 
             list[str] | None, Field(description="Restrict or boost results by category names.")
         ] = None,
     ) -> dict[str, Any]:
-        """Search the memory for answers, cases and questions matching a question. Use before creating anything new.
+        """Search the memory for answers, lessons, cases and questions matching a question. Use before creating anything
+        new.
         Results are short excerpts, best first (… marks a cut); read the promising ones in full with get.
         A question with quarantined_answers has been answered, but only from sources that are not trusted."""
         args: dict[str, Any] = {"question": question, "context": context, "limit": limit}
