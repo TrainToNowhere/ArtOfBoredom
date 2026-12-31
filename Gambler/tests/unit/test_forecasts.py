@@ -305,6 +305,13 @@ def test_the_mode_limits_the_forecasts_of_the_agent_in_one_run(book: sqlite3.Con
 
 def test_a_comparison_of_two_coins_is_no_repetition_of_a_forecast_for_one(book: sqlite3.Connection) -> None:
     forecast(book, market="ETH/USD", versus="BTC/USD")
+    for move, refused in ((-2, True), (2, False), (-9, False)):  # the same comparison the other way round
+        try:
+            check_new(book, 2, "BTC/USD", "ETH/USD", Decimal(move), 4, Decimal("0.01"), T0, [], at_most=9)
+        except ForecastRejected:
+            assert refused
+        else:
+            assert not refused
     for versus, refused in ((None, False), ("DOGE/USD", False), ("BTC/USD", True)):
         try:
             check_new(book, 2, "ETH/USD", versus, Decimal(2), 4, Decimal(100), T0, [], at_most=9)
