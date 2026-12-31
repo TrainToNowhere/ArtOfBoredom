@@ -349,7 +349,13 @@ def open_position(
 
 
 def close_position(
-    conn: sqlite3.Connection, history: History, mode: str, position_id: int, ticker: Ticker, now: datetime
+    conn: sqlite3.Connection,
+    run_id: int,
+    history: History,
+    mode: str,
+    position_id: int,
+    ticker: Ticker,
+    now: datetime,
 ) -> Position:
     """Close an open position at the market price, or cancel a waiting order."""
     row = conn.execute("select * from position where id = ? and mode = ?", (position_id, mode)).fetchone()
@@ -361,11 +367,11 @@ def close_position(
     elif position.status == "open":
         price = float(ticker.bid) * (1 - SLIPPAGE) if position.sign > 0 else float(ticker.ask) * (1 + SLIPPAGE)
         position = closed(position, price, now, "closed by the agent")
-    _store(conn, position)
+    _store(conn, run_id, position)
     return position
 
 
-def advance_all(conn: sqlite3.Connection, history: History, prices: Prices, now: datetime) -> None:
+def advance_all(conn: sqlite3.Connection, run_id: int, history: History, prices: Prices, now: datetime) -> None:
     """Play what happened to all positions since the last run, and end those whose forecast is due.
 
     If ``kraken`` fails for a market, its positions are played with the next run.
@@ -384,7 +390,7 @@ def advance_all(conn: sqlite3.Connection, history: History, prices: Prices, now:
         elif due and position.status == "open":
             last = float(price) if price is not None else mark(position, prices)
             position = closed(position, _worse(position, last, opening=False), position.closes_at, "time is over")
-        _store(conn, position)
+        _store(conn, run_id, position)
 
 
 def traded_usd(conn: sqlite3.Connection, mode: str, now: datetime) -> float:
@@ -476,8 +482,8 @@ def _values(position: Position) -> dict[str, object]:
     return {k: stamp(v) if isinstance(v, datetime) else v for k, v in values.items()}
 
 
-def _store(conn: sqlite3.Connection, position: Position) -> None:
-    values = _values(position)
+def _store(conn: sqlite3.Connection, run_id: int, position: Position) -> None:
+    values = _values(position) | {"ended_in": run_id if position.pnl is not None else None}
     with transaction(conn):
         conn.execute(
             f"update position set {', '.join(f'{name} = ?' for name in values)} where id = ?",  # noqa: S608 - names of fields
