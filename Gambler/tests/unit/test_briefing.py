@@ -307,6 +307,8 @@ def test_numbers_have_no_exponent() -> None:
 def test_the_briefing_stays_short_however_much_there_is(book: sqlite3.Connection) -> None:
     now = T0 + timedelta(hours=2)
     prepare(book, 1)
+    many = {f"COIN{i:06}/USD": ticker(0.00000123456 + i, 123_456_789, i - 20.55) for i in range(40)}
+    save_prices(book, 1, many)  # names and numbers as long as the longest real ones
     long = ('BTC fell -3.27 % in 4 h; "why?" \n' * 20)[:500]  # numbers, quotes and line breaks need the most room
     for i in range(300):
         experiment = start_experiment(book, 1, long, long, "trend", None, T0)
