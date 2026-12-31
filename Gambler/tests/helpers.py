@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from gambler.kraken import Activity, Candle, Fill, Interval, Kraken, KrakenError, Pair, RecentTrade, Side, Ticker
-from gambler.trading import FEE, SLIPPAGE
+from gambler.markets import FEE, SLIPPAGE
 
 FIXTURES = Path(__file__).parent / "fixtures" / "kraken"
 
