@@ -163,6 +163,39 @@ async def test_what_is_refused_does_not_undo_the_rest_of_the_experiment(
     assert book.execute("select count(*) from position").fetchone()[0] == 1
 
 
+async def test_a_failing_exchange_is_not_asked_again_for_the_rest_of_an_experiment(
+    tmp_path: Path, kraken: FakeKraken, book: sqlite3.Connection
+) -> None:
+    kraken.broken["BTC/USD"] = KrakenError("no answer")
+    forecasts = [new_forecast(POSITION), new_forecast(market="ETH/USD")]
+    async with tools(tmp_path, kraken) as call:
+        lines = (await call("experiment", **{**EXPERIMENT, "forecasts": forecasts})).splitlines()
+        assert lines[1:] == [
+            "forecast 1 REFUSED, so its positions were not opened: no answer",
+            "forecast 2 NOT TRIED: the exchange failed before",
+        ]
+        kraken.broken["BTC/USD"] = KrakenError("Unknown asset pair")
+        lines = (await call("experiment", **{**EXPERIMENT, "forecasts": forecasts})).splitlines()
+        assert lines[2].startswith("forecast 2: {")
+        kraken.broken.clear()
+        answers = iter([{"BTC/USD": PRICE}])
+
+        def failing(names: Any) -> Any:
+            for answer in answers:
+                return answer
+            raise KrakenError("no answer")
+
+        kraken.tickers = failing  # type: ignore[method-assign]
+        forecasts = [new_forecast(POSITION, POSITION), new_forecast(market="ETH/USD")]
+        lines = (await call("experiment", **{**EXPERIMENT, "forecasts": forecasts})).splitlines()
+    assert lines[2:] == [
+        "long BTC/USD REFUSED: no answer",
+        "long BTC/USD NOT TRIED: the exchange failed before",
+        "forecast 2 NOT TRIED: the exchange failed before",
+    ]
+    assert book.execute("select count(*) from position").fetchone()[0] == 0
+
+
 async def test_a_misspelt_argument_of_a_forecast_stores_nothing(
     tmp_path: Path, kraken: FakeKraken, book: sqlite3.Connection
 ) -> None:
