@@ -236,6 +236,15 @@ def test_the_ideas_of_the_agent(system: Setup, book: sqlite3.Connection, capsys:
     assert capsys.readouterr().out.startswith("0 of 1 experiments")
 
 
+def test_the_ideas_are_read_at_one_moment_although_a_run_may_be_active(
+    system: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[bool] = []
+    monkeypatch.setattr(cli, "ideas_report", lambda conn, *_: seen.append(conn.in_transaction))
+    system("ideas")
+    assert seen == [True]
+
+
 @pytest.mark.parametrize(
     ("up", "shown"), [(True, "1 (0 confirmed, 0 refuted"), (False, "1 (the memory does not answer")]
 )
