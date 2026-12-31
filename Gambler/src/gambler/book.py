@@ -93,9 +93,9 @@ def finish_run(
 def save_prices(conn: sqlite3.Connection, run_id: int, tickers: Mapping[str, Ticker]) -> None:
     with transaction(conn):
         conn.executemany(
-            "insert into price(run_id, market, ask, bid, last, volume_usd) values (?, ?, ?, ?, ?, ?)",
+            "insert into price(run_id, market, ask, bid, last, volume_usd, change_pct) values (?, ?, ?, ?, ?, ?, ?)",
             [
-                (run_id, market, float(t.ask), float(t.bid), float(t.last), float(t.volume_usd))
+                (run_id, market, float(t.ask), float(t.bid), float(t.last), float(t.volume_usd), float(t.change_pct))
                 for market, t in tickers.items()
             ],
         )
