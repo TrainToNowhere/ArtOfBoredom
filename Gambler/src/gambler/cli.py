@@ -1,4 +1,4 @@
-"""Command line: ``python -m gambler.cli {start,stop,status,run}`` (``make trade-start`` and so on)."""
+"""Command line: ``python -m gambler.cli {start,stop,status,run,result}`` (``make trade-start`` and so on)."""
 
 import argparse
 import os
@@ -14,6 +14,7 @@ from gambler.book import open_book, parse
 from gambler.forecasts import unreported
 from gambler.kraken import Kraken, KrakenError
 from gambler.memory import TIMEOUT_S, Client, available, reported_in
+from gambler.result import report
 from gambler.run import MAX_FAILURES, RunResult, failures_in_a_row, run_once
 from gambler.server import utc_now
 from gambler.settings import Settings, load_settings
@@ -50,6 +51,7 @@ def run_command(argv: Sequence[str], world: World) -> int:
     start = commands.add_parser("start", help="start the system: a run every 30 minutes")
     commands.add_parser("stop", help="stop it; an active run finishes")
     commands.add_parser("status", help="is it running, and what did the last runs do")
+    commands.add_parser("result", help="portfolio and forecasts against buy and hold, chance and the base rate")
     run = commands.add_parser("run", help="one run now")
     run.add_argument("--timed", action="store_true", help="stop the timer after too many failures in a row")
     for command in (start, run):
@@ -62,6 +64,10 @@ def run_command(argv: Sequence[str], world: World) -> int:
             return _stop(world)
         if args.command == "status":
             return _status(world)
+        if args.command == "result":
+            with closing(open_book(world.settings.book)) as conn:
+                print(report(conn))
+            return 0
         return _run(world, args.model, args.timed)
     except (KrakenError, TimerError) as exc:
         print(f"error: {exc}", file=sys.stderr)
