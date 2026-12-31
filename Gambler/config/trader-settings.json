@@ -19,7 +19,9 @@
       "WebFetch(domain:wikipedia.org)",
       "WebFetch(domain:*.wikipedia.org)",
       "WebFetch(domain:investopedia.com)",
-      "WebFetch(domain:*.investopedia.com)"
+      "WebFetch(domain:*.investopedia.com)",
+      "WebFetch(domain:quantpedia.com)",
+      "WebFetch(domain:*.quantpedia.com)"
     ],
     "deny": [
       "Bash",
