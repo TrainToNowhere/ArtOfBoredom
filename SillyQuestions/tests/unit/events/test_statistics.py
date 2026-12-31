@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from silly_questions.events.recorder import EventRecorder
-from silly_questions.events.statistics import Statistics, wilson_lower_bound
+from silly_questions.events.statistics import Statistics, wilson_lower_bound, wilson_upper_bound
 from silly_questions.store.db import open_store
 from tests.helpers import seed_basic, seed_case, seed_entry, seed_use
 
@@ -36,6 +36,12 @@ def stats(conn: sqlite3.Connection) -> Statistics:
 def test_wilson_lower_bound_penalises_small_samples() -> None:
     assert wilson_lower_bound(0, 0) == 0.0
     assert wilson_lower_bound(1, 1) < wilson_lower_bound(45, 50)
+
+
+def test_wilson_upper_bound_mirrors_the_lower_bound() -> None:
+    assert wilson_upper_bound(0, 0) == 1.0
+    assert wilson_upper_bound(3, 10) == pytest.approx(1 - wilson_lower_bound(7, 10))
+    assert wilson_upper_bound(3, 10, z=2.58) > wilson_upper_bound(3, 10)
 
 
 def test_evaluation_events_are_kept_apart(conn: sqlite3.Connection) -> None:
