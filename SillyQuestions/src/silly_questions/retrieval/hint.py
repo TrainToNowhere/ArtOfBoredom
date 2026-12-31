@@ -1,7 +1,7 @@
 """Hint for the UserPromptSubmit hook: glossary lookup and a short, content-free hint text.
 
-The hint names ids, titles and verification only, never entry content, so the reasoner is not flooded with
-knowledge; details come from the ``memory`` subagent.
+The hint names ids, titles and verification only (a lesson by its condition and standing), never entry content, so the
+reasoner is not flooded with knowledge; details come from the ``memory`` subagent.
 
 Term matching: ``source_term`` is matched case-insensitively (Unicode simple case folding via ``re.IGNORECASE``)
 as a whole word: the match must not be preceded or followed by a word character (letter, digit or underscore,
