@@ -1,4 +1,6 @@
+import sqlite3
 from collections.abc import Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -6,8 +8,9 @@ import pytest
 from silly_questions.daemon.client import DaemonError, DaemonUnavailable
 from silly_questions.store.db import open_store
 
-from gambler.memory import available, reported_in, standing_in, unmarked_cases
+from gambler.memory import available, reported_in, standing_in, strict, unmarked_cases
 from tests.conftest import T0
+from tests.helpers import forecast
 
 PROTOCOL = (
     "insert into protocol(id, at, actor, session_id, operation, target_id, occasion, justification, run_kind) "
@@ -60,6 +63,22 @@ def test_a_daemon_with_a_problem_does_not_make_a_lesson_unknown(problem: Excepti
 )
 def test_the_standing_is_that_of_the_memory(answer: Any, expected: str | None) -> None:
     assert standing_in(FakeDaemon(answer))("lesson_a") == expected
+
+
+@pytest.mark.parametrize(
+    ("cases", "came_true", "rate", "expected"),
+    [(20, 18, 0.5, "confirmed"), (19, 19, 0.5, "open"), (20, 18, 0.7, "open"), (0, 0, 0.5, "open")],
+)
+def test_a_rule_must_also_beat_the_base_rates_of_the_days_of_its_tests(
+    book: sqlite3.Connection, cases: int, came_true: int, rate: float, expected: str
+) -> None:
+    for i in range(cases):
+        forecast_id = forecast(book, T0 + timedelta(days=i), base_rate=rate + (i % 2 - 0.5) / 10)
+        book.execute("insert into settlement values (?, 1, 'x', '1', ?)", (forecast_id, i < came_true))
+        book.execute("insert into evidence(forecast_id, lesson_id) values (?, 'lesson_a')", (forecast_id,))
+    assert strict(book, lambda _: "confirmed")("lesson_a") == expected
+    assert strict(book, lambda _: "refuted")("lesson_a") == "refuted"
+    assert strict(book, lambda _: None)("lesson_a") is None
 
 
 @pytest.mark.parametrize(
