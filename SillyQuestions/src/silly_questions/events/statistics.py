@@ -87,7 +87,11 @@ with recursive entry(id, question_id, supersedes) as (
 ), found_use(found_id, elsewhere) as (
     select v.found_id, e.session_id is not v.session_id
     from version v join event e on e.item_id = v.entry_id
-    where e.type = 'used' and e.run_kind = :run_kind
+    where e.type = 'used' and e.run_kind = :run_kind and not (:exclude_uses and exists (
+        select 1 from protocol p join item_category i on i.item_id = p.target_id
+        where p.session_id = e.session_id and p.operation = 'create'
+        and p.target_id in (select id from task_case)
+        and i.category_id in (select value from json_each(:categories))))
 ), subtask(case_id, again, elsewhere, before) as (
     select f.case_id,
         max(f.entry_id in (select found_id from found_use)),
@@ -189,18 +193,26 @@ class Statistics:
         return [id_ for id_, other in rows if other.casefold() == name.casefold()]
 
     def subtasks(
-        self, *, since: datetime, run_kind: RunKind = "real", category: str | None = None, exclude: bool = False
+        self,
+        *,
+        since: datetime,
+        run_kind: RunKind = "real",
+        category: str | None = None,
+        exclude: bool = False,
+        exclude_uses: bool = False,
     ) -> SubtaskStats:
         """Subtasks of the cases of one run kind recorded from ``since`` on, and how many of them were needed again.
 
         Looking up an entry only shows that it was needed again, and an entry that supersedes another one updates it;
         neither is a subtask. ``category`` limits the count to cases with that category, with ``exclude`` to all others;
+        with ``exclude_uses``, an entry that only cases of that category used does not count as needed again.
         ``answered_before`` always looks at the earlier cases of every category."""
         params = {
             "run_kind": run_kind,
             "since": format_timestamp(since),
             "categories": None if category is None else json.dumps(self._category_ids(category)),
             "exclude": exclude,
+            "exclude_uses": exclude_uses,
         }
         row = self._conn.execute(_SUBTASKS, params).fetchone()
         return SubtaskStats(*row)
