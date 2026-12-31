@@ -11,7 +11,7 @@ from typing import Any, Protocol
 from silly_questions.daemon.client import DaemonError, DaemonUnavailable
 
 from gambler.book import parse
-from gambler.forecasts import Reported
+from gambler.forecasts import Reported, beats_fresh_rates
 
 TIMEOUT_S = 10.0
 Standing = Callable[[str], str | None]
@@ -55,6 +55,16 @@ def standing_in(client: Client) -> Standing:
         return None if lesson.get("standing") is None else str(lesson["standing"])
 
     return standing
+
+
+def strict(conn: sqlite3.Connection, standing: Standing) -> Standing:
+    """The same, but a rule that does not beat the base rates of the days of its tests is still ``open``."""
+
+    def checked(lesson_id: str) -> str | None:
+        state = standing(lesson_id)
+        return "open" if state == "confirmed" and not beats_fresh_rates(conn, lesson_id) else state
+
+    return checked
 
 
 def _lesson(client: Client, lesson_id: str) -> Mapping[str, Any] | None:
