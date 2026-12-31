@@ -45,9 +45,10 @@ from gambler.forecasts import (
     relation,
 )
 from gambler.history import History
+from gambler.known import Embed, known
 from gambler.kraken import Candle, Interval, Kraken, KrakenError, Pair, Ticker
 from gambler.markets import allowed, fees, load_excluded, margin_rate, order_limits
-from gambler.memory import TIMEOUT_S, Standing, reported_in, standing_in, strict
+from gambler.memory import TIMEOUT_S, Standing, embed_in, reported_in, standing_in, strict
 from gambler.modes import DEFAULT, MODES, Mode
 from gambler.patterns import MAX_LOOKBACK, MOST_TRADED, Pattern, PatternRejected, Signal, Term
 from gambler.positions import Direction, Entry, Order, OrderRejected
@@ -186,6 +187,7 @@ class Desk:
         kraken: Kraken,
         reported: Reported,
         standing: Standing,
+        embed: Embed,
         clock: Callable[[], datetime],
         deadline: datetime,
     ) -> None:
@@ -195,6 +197,8 @@ class Desk:
         self._history = History(kraken)  # for patterns: the same candles for every check of this run
         self._reported = reported
         self._standing = standing
+        self._embed = embed
+        self._looked_up = False  # whether the agent asked in this run what is known already
         self._clock = clock
         self._deadline = deadline
         self._mode: Mode = MODES[DEFAULT]
@@ -222,6 +226,10 @@ class Desk:
         return text.briefing(
             conn, self._run_id, self._mode, self._clock(), self._reported, strict(conn, self._standing)
         )
+
+    def known(self, conn: sqlite3.Connection, questions: list[str]) -> str:
+        self._looked_up = True  # also if it fails: a silent memory must not stop the experiments
+        return known(conn, self._settings.vectors, self._embed, strict(conn, self._standing), questions)
 
     def markets(self, conn: sqlite3.Connection, sort: str, limit: int) -> str:
         rows = conn.execute(
@@ -327,6 +335,8 @@ class Desk:
 
         If the exchange fails, the rest is not tried: each failure can take half a minute.
         """
+        if not self._looked_up:
+            raise ExperimentRejected("check your questions with `known` first: the same may have been tried already")
         experiment_id = start_experiment(
             conn, self._run_id, question, hypothesis, idea, _optional(follows), self._clock()
         )
@@ -446,7 +456,7 @@ class Desk:
         return f"position {position_id}: {closed.exit_reason}, {closed.pnl:+.2f} USD"
 
     def positions(self, conn: sqlite3.Connection) -> str:
-        return text.positions(conn, self._mode.name, self._clock(), text.MAX_POSITIONS)
+        return text.positions(conn, self._mode.name, self._clock())
 
     def limits(self, conn: sqlite3.Connection, market: str) -> str:
         pair, now = self._pair(market), self._clock()
@@ -501,8 +511,19 @@ def build_server(desk: Desk) -> MCPServer:
 
     @server.tool()
     async def briefing() -> str:
-        """The state of this run: mode, account, positions, market, rules, experiments, results. Call it first."""
+        """The state of this run: mode, limits, account, and what needs an action. Call it in your first message."""
         return await run(desk.briefing)
+
+    @server.tool(name="known")
+    async def look_up(
+        questions: Annotated[
+            list[Annotated[str, Field(min_length=1, max_length=500)]],
+            Field(min_length=1, max_length=20, description="All your questions of this run, in one call."),
+        ],
+    ) -> str:
+        """What was already tried: for every question the closest earlier experiments and research notes, whether they
+        run, are answered or had too few cases, and what came of them. Needed before the first experiment of a run."""
+        return await run(lambda conn: desk.known(conn, questions))
 
     @server.tool()
     async def markets(
@@ -698,7 +719,16 @@ def main() -> None:
     memory = DaemonClient(settings.memory_socket, TIMEOUT_S)
     run_id = int(os.environ[RUN_ENV])
     deadline = parse(os.environ[DEADLINE_ENV])
-    desk = Desk(settings, run_id, settings.kraken(), reported_in(memory), standing_in(memory), utc_now, deadline)
+    desk = Desk(
+        settings,
+        run_id,
+        settings.kraken(),
+        reported_in(memory),
+        standing_in(memory),
+        embed_in(memory),
+        utc_now,
+        deadline,
+    )
     build_server(desk).run("stdio")  # stdout carries the protocol: nothing else may print to it
 
 
