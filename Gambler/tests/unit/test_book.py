@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from gambler.book import finish_run, latest_prices, parse, save_prices, stamp, start_run, transaction
+from gambler.book import BookError, finish_run, latest_prices, parse, save_prices, stamp, start_run, transaction
 from gambler.kraken import Ticker
 from tests.conftest import Opener
 
@@ -36,7 +36,7 @@ def test_reopening_keeps_everything(opened: Opener, path: Path) -> None:
 
 def test_a_book_of_another_version_is_refused(opened: Opener, path: Path) -> None:
     opened(path).execute("pragma user_version = 99")
-    with pytest.raises(ValueError, match="version 99"):
+    with pytest.raises(BookError, match="version 99"):
         opened(path)
 
 
@@ -63,10 +63,11 @@ def test_predictions_and_results_cannot_be_changed(opened: Opener, path: Path, s
     conn.execute("insert into account(mode, started_at, hold_btc, hold_eth) values ('proven', 'x', 1, 1)")
     conn.execute(
         "insert into position(run_id, mode, forecast_id, reasoning, placed_at, market, direction, leverage, usd, "
-        "entry, entry_level, maker, taker, half_spread, closes_at, checked_until, status, volume, entry_costs, pnl) "
+        "entry, entry_level, maker, taker, half_spread, closes_at, checked_until, status, volume, entry_costs, pnl, "
+        "ended_in) "
         "values (?, 'proven', 'f1', 'r', 'x', 'BTC/USD', 'long', 1, 10, 'limit', 1, 0, 0, 0, 'x', 'x', 'cancelled', "
-        "0, 0, 0)",
-        (run_id,),
+        "0, 0, 0, ?)",
+        (run_id, run_id),
     )
     conn.execute("insert into pattern values ('pat_1', ?, '{}', 20, 0.6, 0.5, 0, 'x')", (run_id,))
     with pytest.raises(sqlite3.IntegrityError):
