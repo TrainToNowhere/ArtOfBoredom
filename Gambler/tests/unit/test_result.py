@@ -1,18 +1,23 @@
 import sqlite3
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any, cast
 
 import pytest
 
+from gambler import result as result_module
 from gambler.book import finish_run, latest_prices, save_prices, start_run
+from gambler.history import History
+from gambler.kraken import Ticker
 from gambler.modes import MODES
-from gambler.positions import Order, open_account, open_position
+from gambler.positions import CAPITAL, Order, account, advance_all, close_position, open_account, open_position
 from gambler.result import (
     Bet,
     Bin,
     Score,
     calibration,
+    chance_profits,
     daily_fluctuation,
     lessons_tested,
     max_drawdown,
@@ -21,13 +26,16 @@ from gambler.result import (
     score,
 )
 from tests.conftest import T0
-from tests.helpers import forecast, pair, ticker
+from tests.helpers import FakeKraken, forecast, pair, ticker
 
-COSTS = 2 * (0.008 + 0.0005)  # of a round trip
+ONE = Bet(1, 2, 1000, 3000, 51, 2)  # leverage 3
 
 
-def row(price: float, volume: float = 1_000_000) -> dict[str, float]:
-    return {"ask": price, "bid": price, "volume_usd": volume}
+PRICE_10 = ticker(10, 5e6)
+
+
+def row(price: float, volume: float = 1_000_000, spread: float = 0) -> dict[str, float]:
+    return {"ask": price * (1 + spread), "bid": price, "volume_usd": volume}
 
 
 def simulate(bets: list[Bet], prices: Mapping[int, Mapping[str, Any]], seed: int = 1, count: int = 200) -> list[float]:
@@ -67,23 +75,24 @@ def test_the_fluctuation_uses_the_last_value_of_each_day() -> None:
 
 
 def test_random_traders_pay_the_costs_and_cannot_lose_more_than_a_bet() -> None:
-    flat = {1: {"A/USD": row(10)}, 2: {"A/USD": row(10)}}
-    assert simulate([Bet(1, 2, 1000, 3)], flat) == [pytest.approx(-3000 * COSTS)] * 200
+    flat = {1: {"A/USD": row(10, spread=0.002)}, 2: {"A/USD": row(10, spread=0.002)}}
+    assert simulate([ONE], flat) == [pytest.approx(-51 - 3000 * 0.002)] * 200
     jump = {1: {"A/USD": row(10)}, 2: {"A/USD": row(20)}}
-    assert sorted(set(simulate([Bet(1, 2, 1000, 3)], jump))) == [-1000, pytest.approx(3000 * (1 - COSTS))]
+    assert sorted(set(simulate([ONE], jump))) == [-1000, pytest.approx(3000 - 51)]
 
 
 def test_random_traders_are_the_same_for_the_same_seed() -> None:
     prices = {1: {"A/USD": row(10), "B/USD": row(5)}, 2: {"A/USD": row(20), "B/USD": row(5)}}
-    bets = [Bet(1, 2, 1000, 1)]
+    bets = [ONE]
     assert simulate(bets, prices) == simulate(bets, prices)
     assert simulate(bets, prices) != simulate(bets, prices, seed=2)
 
 
 def test_coins_are_drawn_by_volume_and_a_closed_one_keeps_its_price() -> None:
-    prices = {1: {"A/USD": row(10, 900), "B/USD": row(10, 100)}, 2: {"A/USD": row(10.5, 900)}}
-    results = simulate([Bet(1, 2, 1000, 1)], prices, count=4000)
-    closed = sum(value == pytest.approx(-1000 * COSTS) for value in results)
+    opened = {"A/USD": row(10, 9e6), "B/USD": row(10, 1e6), "THIN/USD": row(10, 9e5)}
+    results = simulate([ONE], {1: opened, 2: {"A/USD": row(10.5, 5), "THIN/USD": row(90, 9e9)}}, count=4000)
+    assert max(results) < 200
+    closed = sum(value == pytest.approx(-51) for value in results)
     assert closed / len(results) == pytest.approx(0.1, abs=0.03)
 
 
@@ -106,14 +115,14 @@ def add_settled(book: sqlite3.Connection, day: int, came_true: bool | None, **mo
     return forecast_id
 
 
-def buy(book: sqlite3.Connection, now: datetime = T0, **more: Any) -> None:
+def buy(book: sqlite3.Connection, now: datetime = T0, quote: Ticker = PRICE_10, **more: Any) -> None:
     values = {
         "direction": "long", "usd": 1000.0, "leverage": 1, "entry": "market", "entry_level": 0.0, "stop_pct": 0.0,
         "target_pct": 0.0, "trailing_pct": 0.0, "reasoning": "r", **more,
     }  # fmt: skip
     open_position(
         book, 1, MODES["explorative"], forecast(book, now, hours=720), Order(**values), pair=pair(),
-        ticker=ticker(10, 5e6), prices=latest_prices(book), standing=lambda _: None, now=now,
+        ticker=quote, prices=latest_prices(book), standing=lambda _: None, now=now,
     )  # fmt: skip
 
 
@@ -131,9 +140,9 @@ def test_a_short_period_proves_nothing(book: sqlite3.Connection) -> None:
     add_values(book, 1, "explorative", 10000, 9950)
     text = report(book, {})
     assert "proves nothing yet" in text and "there are 0 and 0.0" in text
-    assert lines_of(text)["explorative"][-3:] == ["0", "-", "-"]
+    assert lines_of(text.split("Risk\n")[0])["explorative"][-3:] == ["0", "-", "-"]
     assert "Forecasts of the agent: 0 settled, 0 void" in text
-    assert "Rules tested with new forecasts: 0 (0 confirmed, 0 refuted; chance alone would confirm 0.0 to 0.0)" in text
+    assert "Rules tested with new forecasts: 0 (0 confirmed, 0 refuted), of these 0 with at least 20" in text
 
 
 def test_the_modes_side_by_side(book: sqlite3.Connection) -> None:
@@ -156,15 +165,68 @@ def test_the_modes_side_by_side(book: sqlite3.Connection) -> None:
     )
     book.execute("update account set refills = 1 where mode = 'explorative'")
     text = report(book, {})
-    lines = lines_of(text)
-    assert lines["explorative"][:8] == ["12,000.00", "+20.00%", "+2.00%", "0.0%", "0.00%", "30%", "1", "100%"]
-    assert lines["proven"] == ["10,000.00", "+0.00%", "-0.50%", "0.0%", "0.00%", "30%", "0", "-", "-"]
+    result, risk = (lines_of(part) for part in text.split("Risk\n"))
+    assert result["explorative"][:5] == ["12,000.00", "+20.00%", "+2.00%", "1", "100%"]
+    assert result["proven"] == ["10,000.00", "+0.00%", "-0.50%", "0", "-", "-"]
+    assert risk["explorative"] == ["0.0%", "0.5%", "0.00%", "0.00%", "30%", "40%", "20%"]
     assert "explorative lost nearly everything 1 times" in text and "proven lost" not in text
     # the closed bet is over before the price doubles, the open one is not: long and lucky is better than most
-    assert 50 <= int(lines["explorative"][8].rstrip("%")) <= 100
+    assert 50 <= int(result["explorative"][5].rstrip("%")) <= 100
 
 
-def test_forecasts_ideas_and_rules(book: sqlite3.Connection) -> None:
+def quote(price: float) -> Ticker:
+    middle = Decimal(str(price))
+    return Ticker(middle * Decimal("1.001"), middle * Decimal("0.999"), middle, Decimal(10**9), Decimal(0))
+
+
+@pytest.mark.parametrize(
+    ("order", "reached", "last", "hours", "ends"),
+    [
+        ({}, 10, 11, 1, "by the agent"),
+        ({"direction": "short"}, 10, 11, 1, "by the agent"),
+        ({"leverage": 5}, 10, 11, 1, "by the agent"),
+        ({"leverage": 3}, 10, 11, 30, "by the agent"),
+        ({"entry": "limit", "entry_level": 9.98}, 9.97, 11, 1, "by the agent"),
+        ({"target_pct": 9.0}, 11, 10.916, 1, "target"),
+        ({}, 10, 11, 1, "not yet"),
+    ],
+)
+def test_a_random_trader_who_draws_the_bet_of_the_agent_earns_the_same(
+    book: sqlite3.Connection, order: dict[str, Any], reached: float, last: float, hours: int, ends: str
+) -> None:
+    """Otherwise costs would look like skill. BTC is the only coin here, so half of the traders draw the same bet."""
+    later = T0 + timedelta(hours=hours)
+    kraken = FakeKraken(later)
+    kraken.at = lambda _, end: reached if end == T0 + timedelta(minutes=15) else 10
+    save_prices(book, 1, {"BTC/USD": quote(10)})
+    open_account(book, "explorative", {"BTC/USD": (10, 10), "ETH/USD": (10, 10)}, T0)
+    buy(book, quote=quote(10), **order)
+    finish_run(book, 1, T0, "done")
+    save_prices(book, start_run(book, later, "explorative"), {"BTC/USD": quote(last)})
+    advance_all(book, 2, History(kraken), latest_prices(book), later)
+    if ends == "by the agent":
+        close_position(book, 2, History(kraken), "explorative", 1, quote(last), later)
+    assert ends in (book.execute("select exit_reason from position").fetchone()[0] or "not yet")
+    profit = account(book, "explorative", latest_prices(book), later).net - CAPITAL
+    same = min(chance_profits(book, "explorative", later, count=50), key=lambda other: abs(other - profit))
+    assert same == pytest.approx(profit, abs=2.5)
+
+
+def test_a_position_that_ended_while_the_machine_was_off_counts_with_the_next_prices(book: sqlite3.Connection) -> None:
+    add_prices(book, 1, 10)
+    open_account(book, "explorative", latest_prices(book), T0)
+    buy(book)
+    finish_run(book, 1, T0, "done")
+    later = T0 + timedelta(days=2)
+    add_prices(book, start_run(book, later, "explorative"), 11)
+    kraken = FakeKraken(later)
+    kraken.at = lambda _, end: 11 if end > T0 else 10
+    book.execute("update position set closes_at = '2027-01-02T00:00:00Z'")
+    advance_all(book, 2, History(kraken), latest_prices(book), later)
+    assert max(chance_profits(book, "explorative", later)) > 50
+
+
+def test_forecasts_ideas_and_rules(book: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> None:
     add_prices(book, 1, 10)
     open_account(book, "explorative", latest_prices(book), T0)
     add_values(book, 1, "explorative", 10000, 9950)
@@ -174,15 +236,16 @@ def test_forecasts_ideas_and_rules(book: sqlite3.Connection) -> None:
     ruled = [add_settled(book, 8, came_true, by_rule=True) for came_true in (True, False, True)]
     for forecast_id, lesson in ((settled[0], "lesson_a"), (ruled[0], "lesson_a"), (ruled[1], "lesson_b")):
         book.execute("insert into evidence(forecast_id, lesson_id) values (?, ?)", (forecast_id, lesson))
-    for i, promising in enumerate((1, 0, 0, 0)):
-        book.execute("insert into pattern values (?, 1, '{}', 20, 0.6, 0.5, ?, 'x')", (f"pat_{i}", promising))
+    for i, (spec, promising) in enumerate((("a", 1), ("b", 0), ("c", 0), ("d", 0), ("a", 1))):
+        book.execute("insert into pattern values (?, 1, ?, 20, 0.6, 0.5, ?, 'x')", (f"pat_{i}", spec, promising))
     book.execute("insert into watch values ('pat_0', 'exp_1', 'lesson_a', 'x', null)")
     book.execute("insert into experiment values ('exp_2', 1, 'q', 'h', 'unusual', null, 'x')")
     book.execute("insert into conclusion values ('exp_2', 1, 'fails', 'no', 'x')")
     second = start_run(book, T0 + timedelta(days=15), "explorative")
     add_prices(book, second, 10)
     add_values(book, second, "explorative", 10000, 9950)
-    assert lessons_tested(book) == ["lesson_a", "lesson_b"]
+    assert lessons_tested(book) == {"lesson_a": 2, "lesson_b": 1}
+    monkeypatch.setattr(result_module, "MIN_CASES", 2)
     text = report(book, {"lesson_a": "confirmed", "lesson_b": "refuted"})
     lines = lines_of(text)
     assert "proves nothing" not in text and "(15.0 days)" in text
@@ -196,6 +259,7 @@ def test_forecasts_ideas_and_rules(book: sqlite3.Connection) -> None:
     assert lines["unusual"] == ["1", "0", "-", "-", "0.00"]
     assert "reversal" not in text
     assert "Patterns checked against the past: 4, promising: 1 (chance alone: about 0.1)" in text
-    assert "Rules tested with new forecasts: 2 (1 confirmed, 1 refuted; chance alone would confirm 0.1 to 0.2)" in text
+    assert "Rules tested with new forecasts: 2 (1 confirmed, 1 refuted), of these 1 with at least 2 " in text
+    assert "chance alone would confirm 0.0 to 0.1" in text
     assert "Rules watched now: 1; their forecasts: 3 settled, 2 came true" in text
     assert "the memory does not answer" in report(book, {})
