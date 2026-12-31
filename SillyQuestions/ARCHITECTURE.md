@@ -32,7 +32,7 @@ flowchart TB
         capture["<b>Capture</b><br/>stores the redacted transcript,<br/>finds evidence in it"]
     end
 
-    main[("memory.db<br/>questions, answers, cases,<br/>hypotheses, evidence, events")]
+    main[("memory.db<br/>questions, answers, lessons,<br/>cases, hypotheses, evidence, events")]
     quarantine[("quarantine.db<br/>answers from<br/>untrusted sources")]
 
     user <--> reasoner
@@ -94,6 +94,8 @@ flowchart LR
 erDiagram
     QUESTION ||--o{ ALIAS : "is also asked as"
     QUESTION ||--o{ ANSWER : "is answered by"
+    QUESTION ||--o{ LESSON : "is predicted by"
+    CASE }o--o{ LESSON : "suggested or tested"
     SOURCE ||--o{ ANSWER : "backs"
     CASE }o--o{ QUESTION : "needed"
     CASE ||--o{ HYPOTHESIS : "tested"
@@ -108,7 +110,7 @@ erDiagram
 - **Case:** a finished task with its outcome and solution path: every question with all that raised it (the user's
   input, solutions of earlier questions) and what solved it. Similar cases form a task family.
 - **Hypothesis:** what was tried, including refuted attempts with their suspected cause.
-- **Evidence:** the redacted transcript of the session. Answers and hypotheses name theirs in the write protocol.
+- **Evidence:** the redacted transcript of the session. Answers, hypotheses and lessons name theirs in the write protocol.
 - Also stored: glossary terms, a protocol of every write with its justification, and usage events for the ranking.
 
 ## Principles
