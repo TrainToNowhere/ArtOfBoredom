@@ -26,6 +26,10 @@ class Settings:
     def book(self) -> Path:
         return self.data_dir / "gambler.db"
 
+    @property
+    def vectors(self) -> Path:
+        return self.data_dir / "vectors.db"
+
     def kraken(self) -> Kraken:
         return Kraken(self.kraken_binary, self.data_dir / "kraken")
 

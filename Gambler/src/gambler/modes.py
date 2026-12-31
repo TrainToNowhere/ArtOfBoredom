@@ -27,8 +27,8 @@ MODES = {
     for mode in (
         Mode(
             "explorative", 10, None, 0.0, None, False,
-            "Learn by trial and error. Start at least one new experiment in this run, better several, and prefer what "
-            "you hardly tried: kinds of ideas, and the gaps under COVERED SO FAR. Explore the whole range of risk, "
+            "Learn by trial and error. Start at least one new experiment in this run, better several, on "
+            "questions that nobody answered yet. Explore the whole range of risk, "
             "from calm coins, small sizes and tight stops to wild coins and leverage. Do not prefer the risky end "
             "because it can earn more: you look for rules, and they can be anywhere. Very unusual ideas are welcome. "
             "Losing simulated money is fine if the experiment teaches something; doing nothing teaches nothing. Most "
@@ -37,7 +37,7 @@ MODES = {
         ),
         Mode(
             "balanced", 5, 0.25, 0.0, 3, False,
-            "Earn with ideas that worked so far, and keep learning with small experiments.",
+            "Earn with ideas that worked so far (see `experiments`), and keep learning with small experiments.",
         ),
         Mode(
             "defensive", 5, 0.10, 0.5, 1, False,

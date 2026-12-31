@@ -69,6 +69,8 @@ MEMORY_AGENT = "memory"
 RECENT_PRE_REPORT_S = 10.0
 MAX_REPORTS = 1000
 MAX_SESSIONS = 1000
+MAX_EMBED_TEXTS = 64
+MAX_EMBED_CHARS = 2000
 SEARCH_EXCERPT_CHARS = 200  # per title and text of a search result; get returns the full entry
 MAX_EVIDENCE_CHARS = 20_000  # per call; Claude Code rejects tool results above about 50 KB
 MAX_EVIDENCE_TEXTS = 6  # searched in one call; each may show one entry of about 3000 characters
@@ -582,6 +584,15 @@ class MemoryOperations:
         _check(args, {})
         version = self._conn.execute("pragma user_version").fetchone()[0]
         return {"status": "ok", "schema_version": version, "run_kind": self._run_kind}
+
+    def op_embed(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        """The vectors of short texts, for a sibling project that compares its own texts. Nothing is read or stored.
+
+        The number of texts is limited, because every other operation waits meanwhile."""
+        texts = _check(args, {"texts": _STR_LIST})["texts"]
+        if len(texts) > MAX_EMBED_TEXTS or any(len(text) > MAX_EMBED_CHARS for text in texts):
+            raise InvalidRequest(f"at most {MAX_EMBED_TEXTS} texts with {MAX_EMBED_CHARS} characters each")
+        return {"model": self._settings.embedding_model, "vectors": self._embedder.embed(texts) if texts else []}
 
     def op_register_session(self, args: Mapping[str, Any]) -> dict[str, Any]:
         p = _check(args, {"session_id": _str}, {"cc_version": _str, "agent_type": _str, "transcript_path": _str})

@@ -14,6 +14,7 @@ from gambler.book import parse
 from gambler.forecasts import Reported, beats_fresh_rates
 
 TIMEOUT_S = 10.0
+EMBED_BATCH = 32  # texts; the memory answers nobody else meanwhile
 Standing = Callable[[str], str | None]
 CATEGORY = "gambler"  # SillyQuestions counts cases with it separately
 _CHECKED = frozenset({"logic", "human"})  # the memory counts nothing else
@@ -33,6 +34,23 @@ def available(client: Client) -> bool:
     except DaemonUnavailable, DaemonError:
         return False
     return True
+
+
+def embed_in(client: Client) -> Callable[[Sequence[str]], tuple[str, list[list[float]]]]:
+    """The language model of the memory, which compares texts by their meaning."""
+
+    def embed(texts: Sequence[str]) -> tuple[str, list[list[float]]]:
+        model, vectors = "", []
+        for start in range(0, max(len(texts), 1), EMBED_BATCH):
+            try:
+                answer = client.call("embed", {"texts": list(texts[start : start + EMBED_BATCH])})
+            except DaemonError as exc:
+                raise DaemonUnavailable(str(exc)) from exc
+            model = str(answer["model"])
+            vectors += answer["vectors"]
+        return model, vectors
+
+    return embed
 
 
 def reported_in(client: Client) -> Reported:

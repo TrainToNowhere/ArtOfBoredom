@@ -8,7 +8,16 @@ import pytest
 from silly_questions.daemon.client import DaemonError, DaemonUnavailable
 from silly_questions.store.db import open_store
 
-from gambler.memory import LessonUnreadable, available, reported_in, standing_in, strict, unmarked_cases
+from gambler.memory import (
+    EMBED_BATCH,
+    LessonUnreadable,
+    available,
+    embed_in,
+    reported_in,
+    standing_in,
+    strict,
+    unmarked_cases,
+)
 from tests.conftest import T0
 from tests.helpers import forecast
 
@@ -35,6 +44,31 @@ def test_only_checked_situations_count_as_reported() -> None:
         {"began_at": "2027-01-02T00:00:00.000Z", "verification": "self"},
     ]
     assert reported_in(FakeDaemon({"status": "active", "evidence_cases": cases}))("lesson_a") == {T0}
+
+
+def test_texts_are_embedded_in_small_batches() -> None:
+    class Model:
+        def __init__(self) -> None:
+            self.sizes: list[int] = []
+
+        def call(self, op: str, args: Mapping[str, Any]) -> Any:
+            assert op == "embed"
+            self.sizes.append(len(args["texts"]))
+            return {"model": "m", "vectors": [[1.0] for _ in args["texts"]]}
+
+    model = Model()
+    assert embed_in(model)(["x"] * (EMBED_BATCH + 1)) == ("m", [[1.0]] * (EMBED_BATCH + 1))
+    assert embed_in(model)([]) == ("m", [])
+    assert model.sizes == [EMBED_BATCH, 1, 0]
+
+
+def test_a_memory_without_the_operation_counts_as_silent() -> None:
+    class Old:
+        def call(self, op: str, args: Mapping[str, Any]) -> Any:
+            raise DaemonError("invalid", "unknown op")
+
+    with pytest.raises(DaemonUnavailable, match="unknown op"):
+        embed_in(Old())(["x"])
 
 
 def test_an_unknown_lesson_is_not_an_empty_one() -> None:

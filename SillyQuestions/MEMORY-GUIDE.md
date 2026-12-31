@@ -119,7 +119,7 @@ flowchart TB
    the task, the criterion, the hypotheses, the result, the check quoted word for word, and the memories used with
    whether they helped. If a report is missing after the memory was asked or after substantial work (5 tool calls or 1
    failed one), the `Stop` hook reminds; it reminds
-   again only after further work or memory use.
+   again only after further work or memory use. A profile can name a sentence for "nothing to report" that avoids it.
 3. **Check.** The `memory` agent looks for the quoted output or user message in the evidence. Without it the entry is
    only `self`. This is a rule for the agent: the service enforces only that a `logic` or `human` entry names an
    existing piece of evidence, not that the evidence shows the claim.

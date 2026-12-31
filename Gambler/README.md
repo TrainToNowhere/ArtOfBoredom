@@ -27,7 +27,7 @@ Profit over a few weeks is mostly luck.
 
 ```
 every 30 minutes:  prices → settle forecasts, play stops and targets → test watched rules → agent
-agent:             briefing → memory → conclude → what_if → experiment → forecast → position → report
+agent:             market → questions → known → memory and what_if → experiments with forecasts and positions → report
 ```
 
 1. **Experiment:** a question, a hypothesis, a kind of idea. `what_if` checks an idea against past prices first.
@@ -38,11 +38,23 @@ agent:             briefing → memory → conclude → what_if → experiment �
    count for a watched rule, so the agent cannot pick the good moments. From 20 independent cases on, the memory says
    `confirmed`, `refuted` or `open`.
 
+`ARCHITECTURE.md` shows the parts and how a run goes. `MEMORY-GUIDE.md` explains what is remembered, where, and how it
+is used again.
+
 **Decisions**
 
-- **Exploring is not the same as high risk.** Rules can be anywhere, but the largest moves catch the eye. So the agent
-  also sees the calmest coins, and a table of what it covered so far: calm, medium and wild coins, directions, horizons,
-  sizes, leverage, orders and exits. `make trade-ideas` shows the same table.
+- **Questions come from the market, not from a briefing.** What a briefing shows steers the agent. So it names only what
+  needs an action. The agent sees the market, asks about ten questions, and only then looks up with `known` what was
+  tried before. The first experiment of a run is refused until it did.
+- **Chance keeps the questions different:** the script draws three kinds of ideas and a calm, a medium and a wild coin
+  for every run. Otherwise a language model would ask the same obvious questions every time.
+- **One call for an idea:** `experiment` takes the forecasts and positions along, because every further call of the model
+  reads the whole conversation again. What is refused is named and does not undo the rest.
+- **No reminder without news:** the Stop hook of SillyQuestions reminds the agent of its report, unless its last message
+  says `Nothing to report to the memory.` (option `--unless-said` in `agents/trader.md`).
+- **Exploring is not the same as high risk.** Rules can be anywhere, but the largest moves catch the eye. So one
+  of the drawn coins is always a calm one, and `make trade-ideas` shows a table of what was covered: calm, medium and
+  wild coins, directions, horizons, sizes, leverage, orders and exits.
 - **Past prices never prove anything.** Whoever checks enough patterns finds some that look good by chance: about 2 % of
   those without any effect. So `make trade-result` shows how many hits chance alone would give.
 - **A confirmed rule must beat two base rates:** the one it was made with (checked by the memory) and those of the days
@@ -104,9 +116,10 @@ are tested anew, also those that the memory calls confirmed.
 | `src/gambler/run.py`, `modes.py` | one run, the modes |
 | `src/gambler/experiments.py`, `forecasts.py`, `patterns.py` | experiments, forecasts and evidence, `what_if` and rules |
 | `src/gambler/positions.py`, `markets.py`, `history.py` | simulation, costs and limits, past prices |
-| `src/gambler/server.py`, `briefing.py`, `coverage.py` | what the agent can do, what it sees, what it covered |
+| `src/gambler/server.py`, `briefing.py` | what the agent can do, and what needs an action |
+| `src/gambler/known.py`, `coverage.py` | the closest earlier work for a question, and what was covered |
 | `src/gambler/result.py`, `ideas.py` | the comparison, and the experiments for a human |
-| `data/` (not in git) | `gambler.db`: everything that happened |
+| `data/` (not in git) | `gambler.db`: everything that happened; `vectors.db`: only a cache for `known` |
 
 `make all` runs lint, type check and the unit tests with 100 % branch coverage, without network. `make test-live` asks
 the real Kraken for prices. A new `kraken` version needs new checksums (`Makefile`, `kraken.py`) and newly recorded

@@ -45,9 +45,10 @@ from gambler.forecasts import (
     relation,
 )
 from gambler.history import History
+from gambler.known import Embed, known
 from gambler.kraken import Candle, Interval, Kraken, KrakenError, Pair, Ticker
 from gambler.markets import allowed, fees, load_excluded, margin_rate, order_limits
-from gambler.memory import TIMEOUT_S, Standing, reported_in, standing_in, strict
+from gambler.memory import TIMEOUT_S, Standing, embed_in, reported_in, standing_in, strict
 from gambler.modes import DEFAULT, MODES, Mode
 from gambler.patterns import MAX_LOOKBACK, MOST_TRADED, Pattern, PatternRejected, Signal, Term
 from gambler.positions import Direction, Entry, Order, OrderRejected
@@ -76,6 +77,33 @@ MovePct = Annotated[
     Field(description="Change of the price in percent: 2.5 means at least 2.5 % above now, -1 at least 1 % below."),
 ]
 Hours = Annotated[int, Field(ge=1, le=720, description="In how many hours the price is compared: 1 to 720 (30 days).")]
+Probability = Annotated[float, Field(description="How likely you think it is, 0.01 to 0.99.")]
+WhyForecast = Annotated[str, Field(description="Why you expect this, at most 500 characters.")]
+Lessons = Annotated[
+    list[str],
+    Field(
+        description="Ids of the lessons this forecast tests: their condition is met now, and the forecast "
+        "states exactly what they expect. [] if none. They cannot be added later."
+    ),
+]
+PositionMarket = Annotated[str, Field(description="The market of the forecast, or the one it is compared with.")]
+Side = Annotated[Direction, Field(description="long earns when the price rises, short when it falls.")]
+Usd = Annotated[float, Field(description="Your own money in it, costs of the opening included.")]
+Leverage = Annotated[int, Field(description="1: only your own money. The size is usd x leverage.")]
+EntryKind = Annotated[
+    Entry,
+    Field(
+        description="market: now. limit: waits for a better price (long: lower, short: higher) and costs less. "
+        "stop: waits until the price breaks out (long: higher, short: lower)."
+    ),
+]
+EntryPrice = Annotated[float, Field(description="The price that limit or stop waits for; 0 for market.")]
+StopPct = Annotated[float, Field(description="Stop-loss: so many percent against you ends it. 0: none.")]
+TargetPct = Annotated[float, Field(description="Take-profit: so many percent for you ends it. 0: none.")]
+TrailingPct = Annotated[
+    float, Field(description="Trailing stop: so many percent back from the best price ends it. 0: none.")
+]
+WhyOrder = Annotated[str, Field(description="Why this order, size and exit, at most 500 characters.")]
 
 
 class Condition(BaseModel):
@@ -101,6 +129,54 @@ class Condition(BaseModel):
     value: float
 
 
+class NewPosition(BaseModel):
+    """A position that is opened together with its forecast."""
+
+    model_config = {"extra": "forbid"}
+
+    market: PositionMarket
+    direction: Side
+    usd: Usd
+    leverage: Leverage
+    entry: EntryKind
+    entry_price: EntryPrice
+    stop_pct: StopPct
+    target_pct: TargetPct
+    trailing_pct: TrailingPct
+    reasoning: WhyOrder
+
+    @property
+    def order(self) -> Order:
+        return Order(
+            self.direction,
+            self.usd,
+            self.leverage,
+            self.entry,
+            self.entry_price,
+            self.stop_pct,
+            self.target_pct,
+            self.trailing_pct,
+            self.reasoning,
+        )
+
+
+class NewForecast(BaseModel):
+    """A forecast that is made together with its experiment."""
+
+    model_config = {"extra": "forbid"}
+
+    market: Market
+    versus: Versus
+    move_pct: MovePct
+    hours: Hours
+    probability: Probability
+    reasoning: WhyForecast
+    lessons: Lessons
+    positions: Annotated[
+        list[NewPosition], Field(description="Positions that rest on this forecast, as in `open_position`. [] if none.")
+    ]
+
+
 class Desk:
     """The tools without the protocol. One call at a time: calls share the binary, the book and the balance."""
 
@@ -111,6 +187,7 @@ class Desk:
         kraken: Kraken,
         reported: Reported,
         standing: Standing,
+        embed: Embed,
         clock: Callable[[], datetime],
         deadline: datetime,
     ) -> None:
@@ -120,6 +197,8 @@ class Desk:
         self._history = History(kraken)  # for patterns: the same candles for every check of this run
         self._reported = reported
         self._standing = standing
+        self._embed = embed
+        self._looked_up = False  # whether the agent asked in this run what is known already
         self._clock = clock
         self._deadline = deadline
         self._mode: Mode = MODES[DEFAULT]
@@ -134,10 +213,8 @@ class Desk:
             self._mode = MODES[run["mode"]]
             try:
                 return action(conn) + self._hurry()
-            except _REFUSALS as exc:
-                raise ToolError(str(exc)) from exc
-            except DaemonUnavailable as exc:
-                raise ToolError("the memory does not answer") from exc
+            except (*_REFUSALS, DaemonUnavailable) as exc:
+                raise ToolError(_why(exc)) from exc
 
     def _hurry(self) -> str:
         left = self._deadline - self._clock()
@@ -149,6 +226,10 @@ class Desk:
         return text.briefing(
             conn, self._run_id, self._mode, self._clock(), self._reported, strict(conn, self._standing)
         )
+
+    def known(self, conn: sqlite3.Connection, questions: list[str]) -> str:
+        self._looked_up = True  # also if it fails: a silent memory must not stop the experiments
+        return known(conn, self._settings.vectors, self._embed, strict(conn, self._standing), questions)
 
     def markets(self, conn: sqlite3.Connection, sort: str, limit: int) -> str:
         rows = conn.execute(
@@ -241,8 +322,48 @@ class Desk:
         patterns.watch(conn, pattern_id, experiment_id, lesson_id, self._standing(lesson_id), self._clock())
         return f"{pattern_id} is watched: whenever its condition is met, the script makes a forecast for {lesson_id}"
 
-    def experiment(self, conn: sqlite3.Connection, question: str, hypothesis: str, idea: Idea, follows: str) -> str:
-        return start_experiment(conn, self._run_id, question, hypothesis, idea, _optional(follows), self._clock())
+    def experiment(
+        self,
+        conn: sqlite3.Connection,
+        question: str,
+        hypothesis: str,
+        idea: Idea,
+        follows: str,
+        forecasts: list[NewForecast],
+    ) -> str:
+        """The experiment and what belongs to it. What is refused is named and does not undo the rest.
+
+        If the exchange fails, the rest is not tried: each failure can take half a minute.
+        """
+        if not self._looked_up:
+            raise ExperimentRejected("check your questions with `known` first: the same may have been tried already")
+        experiment_id = start_experiment(
+            conn, self._run_id, question, hypothesis, idea, _optional(follows), self._clock()
+        )
+        lines, outage = [experiment_id], False
+        for number, new in enumerate(forecasts, 1):
+            if outage:
+                lines.append(f"forecast {number} NOT TRIED: the exchange failed before")
+                continue
+            try:
+                made = self.forecast(conn, experiment_id, **new.model_dump(exclude={"positions"}))
+            except (*_REFUSALS, DaemonUnavailable, ToolError) as exc:
+                without = ", so its positions were not opened" if new.positions else ""
+                lines.append(f"forecast {number} REFUSED{without}: {_why(exc)}")
+                outage = _is_outage(exc)
+                continue
+            lines.append(f"forecast {number}: {made}")
+            forecast_id = json.loads(made)["forecast_id"]
+            for position in new.positions:
+                if outage:
+                    lines.append(f"{position.direction} {position.market} NOT TRIED: the exchange failed before")
+                    continue
+                try:
+                    lines.append(self.open_position(conn, forecast_id, position.market, position.order))
+                except (*_REFUSALS, DaemonUnavailable, ToolError) as exc:
+                    lines.append(f"{position.direction} {position.market} REFUSED: {_why(exc)}")
+                    outage = _is_outage(exc)
+        return "\n".join(lines)
 
     def conclude(self, conn: sqlite3.Connection, experiment_id: str, verdict: Verdict, learned: str) -> str:
         conclude(conn, self._run_id, experiment_id, verdict, learned, self._clock())
@@ -335,7 +456,7 @@ class Desk:
         return f"position {position_id}: {closed.exit_reason}, {closed.pnl:+.2f} USD"
 
     def positions(self, conn: sqlite3.Connection) -> str:
-        return text.positions(conn, self._mode.name, self._clock(), text.MAX_POSITIONS)
+        return text.positions(conn, self._mode.name, self._clock())
 
     def limits(self, conn: sqlite3.Connection, market: str) -> str:
         pair, now = self._pair(market), self._clock()
@@ -390,15 +511,27 @@ def build_server(desk: Desk) -> MCPServer:
 
     @server.tool()
     async def briefing() -> str:
-        """The state of this run: mode, account, positions, market, rules, experiments, results. Call it first."""
+        """The state of this run: mode, limits, account, and what needs an action. Call it in your first message."""
         return await run(desk.briefing)
+
+    @server.tool(name="known")
+    async def look_up(
+        questions: Annotated[
+            list[Annotated[str, Field(min_length=1, max_length=500)]],
+            Field(min_length=1, max_length=20, description="All your questions of this run, in one call."),
+        ],
+    ) -> str:
+        """What was already tried: for every question the closest earlier experiments and research notes, whether they
+        run, are answered or had too few cases, and what came of them. Needed before the first experiment of a run."""
+        return await run(lambda conn: desk.known(conn, questions))
 
     @server.tool()
     async def markets(
         sort: Annotated[Literal["volume", "gain", "loss"], Field(description="Order of the list.")],
         limit: Annotated[int, Field(ge=1, le=100, description="How many markets.")],
     ) -> str:
-        """All coins you can trade, with the prices of the start of this run, and whether they are calm or wild."""
+        """All coins you can trade, with the prices of the start of this run: the change since midnight UTC (not of 24
+        hours, so it is small shortly after midnight), the volume of 24 hours, and whether they are calm or wild."""
         return await run(lambda conn: desk.markets(conn, sort, limit))
 
     @server.tool()
@@ -463,9 +596,14 @@ def build_server(desk: Desk) -> MCPServer:
         hypothesis: Annotated[str, Field(description="What you expect and why, so that it can turn out wrong.")],
         idea: Annotated[Idea, Field(description="The kind of idea; 'unusual' for what fits nowhere else.")],
         follows: Annotated[str, Field(description="The experiment whose result raised this question, or 'none'.")],
+        forecasts: Annotated[
+            list[NewForecast], Field(description="Its forecasts, each with its positions. [] if they come later.")
+        ],
     ) -> str:
-        """Start an experiment. Returns its id; forecasts and positions belong to it."""
-        return await run(lambda conn: desk.experiment(conn, question, hypothesis, idea, follows))
+        """Start an experiment, with its forecasts and positions in the same call. Returns the ids, and what was refused
+        and why: add that with `forecast` or `open_position`, never with a second experiment. After an error without
+        ids, look at `experiments` before you try again."""
+        return await run(lambda conn: desk.experiment(conn, question, hypothesis, idea, follows, forecasts))
 
     @server.tool()
     async def conclude(
@@ -497,18 +635,13 @@ def build_server(desk: Desk) -> MCPServer:
         versus: Versus,
         move_pct: MovePct,
         hours: Hours,
-        probability: Annotated[float, Field(description="How likely you think it is, 0.01 to 0.99.")],
-        reasoning: Annotated[str, Field(description="Why you expect this, at most 500 characters.")],
-        lessons: Annotated[
-            list[str],
-            Field(
-                description="Ids of the lessons this forecast tests: their condition is met now, and the forecast "
-                "states exactly what they expect. [] if none. They cannot be added later."
-            ),
-        ],
+        probability: Probability,
+        reasoning: WhyForecast,
+        lessons: Lessons,
     ) -> str:
-        """Make a forecast. It cannot be changed; it is settled with the price at its due time. The mode limits how many
-        you can make in a run. One that says nearly the same as an open one is refused; look at open_forecasts first."""
+        """Add a forecast to an experiment that exists. It cannot be changed; it is settled with the price at its due
+        time. The mode limits how many you can make in a run. One that says nearly the same as an open one is
+        refused; look at open_forecasts first."""
         return await run(
             lambda conn: desk.forecast(
                 conn, experiment_id, market, versus, move_pct, hours, probability, reasoning, lessons
@@ -518,27 +651,19 @@ def build_server(desk: Desk) -> MCPServer:
     @server.tool()
     async def open_position(
         forecast_id: Annotated[str, Field(description="The open forecast that it rests on; it ends when that is due.")],
-        market: Annotated[str, Field(description="The market of the forecast, or the one it is compared with.")],
-        direction: Annotated[Direction, Field(description="long earns when the price rises, short when it falls.")],
-        usd: Annotated[float, Field(description="Your own money in it, costs of the opening included.")],
-        leverage: Annotated[int, Field(description="1: only your own money. The size is usd x leverage.")],
-        entry: Annotated[
-            Entry,
-            Field(
-                description="market: now. limit: waits for a better price (long: lower, short: higher) and costs less. "
-                "stop: waits until the price breaks out (long: higher, short: lower)."
-            ),
-        ],
-        entry_price: Annotated[float, Field(description="The price that limit or stop waits for; 0 for market.")],
-        stop_pct: Annotated[float, Field(description="Stop-loss: so many percent against you ends it. 0: none.")],
-        target_pct: Annotated[float, Field(description="Take-profit: so many percent for you ends it. 0: none.")],
-        trailing_pct: Annotated[
-            float, Field(description="Trailing stop: so many percent back from the best price ends it. 0: none.")
-        ],
-        reasoning: Annotated[str, Field(description="Why this order, size and exit, at most 500 characters.")],
+        market: PositionMarket,
+        direction: Side,
+        usd: Usd,
+        leverage: Leverage,
+        entry: EntryKind,
+        entry_price: EntryPrice,
+        stop_pct: StopPct,
+        target_pct: TargetPct,
+        trailing_pct: TrailingPct,
+        reasoning: WhyOrder,
     ) -> str:
-        """Open a position with simulated money, or leave an order that waits. Several on one forecast are possible: two
-        coins against each other, a ladder of limit orders, parts with different targets."""
+        """Open a position on a forecast that exists, with simulated money, or leave an order that waits. Several on one
+        forecast are possible: two coins against each other, a ladder of limit orders, parts with different targets."""
         order = Order(direction, usd, leverage, entry, entry_price, stop_pct, target_pct, trailing_pct, reasoning)
         return await run(lambda conn: desk.open_position(conn, forecast_id, market, order))
 
@@ -574,6 +699,14 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def _why(exc: Exception) -> str:
+    return "the memory does not answer" if isinstance(exc, DaemonUnavailable) else str(exc)
+
+
+def _is_outage(exc: Exception) -> bool:
+    return isinstance(exc, KrakenError) and not exc.unknown_market
+
+
 def _optional(value: str) -> str | None:
     return None if value == NONE else value
 
@@ -587,7 +720,16 @@ def main() -> None:
     memory = DaemonClient(settings.memory_socket, TIMEOUT_S)
     run_id = int(os.environ[RUN_ENV])
     deadline = parse(os.environ[DEADLINE_ENV])
-    desk = Desk(settings, run_id, settings.kraken(), reported_in(memory), standing_in(memory), utc_now, deadline)
+    desk = Desk(
+        settings,
+        run_id,
+        settings.kraken(),
+        reported_in(memory),
+        standing_in(memory),
+        embed_in(memory),
+        utc_now,
+        deadline,
+    )
     build_server(desk).run("stdio")  # stdout carries the protocol: nothing else may print to it
 
 

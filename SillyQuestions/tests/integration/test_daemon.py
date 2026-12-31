@@ -951,6 +951,16 @@ def test_get_raw_evidence_rejects_bad_arguments(daemon: DaemonHandle, bad: dict[
     assert e.value.code == "invalid"
 
 
+def test_embed_gives_a_vector_for_every_text_and_stores_nothing(tmp_path: Path, daemon: DaemonHandle) -> None:
+    c = DaemonClient(daemon.socket_path, 5)
+    answer = c.call("embed", {"texts": ["does it rain", "does it snow"]})
+    assert answer == {"model": "BAAI/bge-m3", "vectors": FakeEmbedder(dim=8).embed(["does it rain", "does it snow"])}
+    assert c.call("embed", {"texts": []})["vectors"] == []
+    for texts in (["x"] * 65, ["x" * 2001]):
+        with pytest.raises(DaemonError, match="at most 64 texts with 2000 characters"):
+            c.call("embed", {"texts": texts})
+
+
 def test_lookup_terms_and_register_session(tmp_path: Path, daemon: DaemonHandle) -> None:
     c = client(daemon)
     c.call("propose_term", {"source_term": "Anmeldung", "target_term": "login", "definition": "d", "context": "c"}, CTX)

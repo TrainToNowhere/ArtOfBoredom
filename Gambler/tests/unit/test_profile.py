@@ -1,4 +1,5 @@
 import json
+import shlex
 from datetime import timedelta
 from pathlib import Path
 
@@ -69,9 +70,17 @@ def test_the_tool_server_knows_its_run(tmp_path: Path) -> None:
 def test_the_profile_names_every_tool_it_talks_about(tmp_path: Path) -> None:
     prompt = json.loads(options(tmp_path)["--agents"])["reasoner"]["prompt"]
     missing = {name for name in TOOLS if f"`{name}`" not in prompt}
-    assert missing == {"history", "experiments", "positions"}  # to look something up; their descriptions are enough
+    assert missing == {"experiments", "open_forecasts"}  # to look something up; their descriptions are enough
     assert "EVIDENCE TO REPORT" in prompt
     assert "exactly `trading` and `gambler`" in prompt  # `make stats` of SillyQuestions counts the second one apart
+
+
+def test_a_run_without_news_is_not_reminded_of_a_report(tmp_path: Path) -> None:
+    profile = json.loads(options(tmp_path)["--agents"])["reasoner"]
+    [stop] = profile["hooks"]["Stop"][0]["hooks"]
+    *_, option, said = shlex.split(stop["command"])
+    assert option == "--unless-said"
+    assert f"`{said}`" in profile["prompt"]
 
 
 def test_the_agent_knows_which_pages_it_can_open(tmp_path: Path) -> None:

@@ -1,7 +1,7 @@
 """What was tried so far: kinds of coins, directions, horizons, sizes, leverage, orders and exits.
 
-The largest moves catch the eye, but whoever looks only at them finds only the rules of wild coins. So the agent sees
-the gaps, and the human can check that it fills them.
+The largest moves catch the eye, but whoever looks only at them finds only the rules of wild coins. The table shows the
+human whether the agent looks everywhere. The agent does not see it: it would choose its questions to fill the table.
 """
 
 import sqlite3
