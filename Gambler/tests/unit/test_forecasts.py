@@ -14,13 +14,15 @@ from gambler.forecasts import (
     check_new,
     check_price,
     history_interval,
-    make_forecast,
     mark_offered,
     next_evidence,
+    relation,
     settle_due,
     unreported,
 )
+from gambler.history import History
 from gambler.kraken import Candle, Interval, KrakenError, Ticker
+from tests import helpers
 from tests.conftest import T0
 
 
@@ -53,16 +55,13 @@ class Prices:
 def forecast(
     book: sqlite3.Connection, at: float = 0, hours_: int = 4, move: str = "2", market: str = "BTC/USD", **more: Any
 ) -> str:
-    values: dict[str, Any] = {"probability": 0.6, "reasoning": "why", "lessons": ["lesson_a"], "base_rate": 0.3}
-    return make_forecast(
-        book, 1, market, Decimal(move), hours_, price=Decimal(100), now=hours(at), **{**values, **more}
-    )
+    return helpers.forecast(book, hours(at), move_pct=move, hours=hours_, market=market, base_rate=0.3, **more)
 
 
 def settle(book: sqlite3.Connection, kraken: Any, at: float) -> list[tuple[str | None, bool | None]]:
     """The prices and results that this settlement added."""
     before = book.execute("select count(*) from settlement").fetchone()[0]
-    settle_due(book, kraken, 1, hours(at))
+    settle_due(book, History(kraken), 1, hours(at))
     rows = book.execute("select price, came_true from settlement order by rowid limit -1 offset ?", (before,))
     return [(price, None if came_true is None else bool(came_true)) for price, came_true in rows]
 
@@ -71,7 +70,7 @@ def test_overlapping_forecasts_give_a_lesson_one_piece_of_evidence(book: sqlite3
     a = forecast(book, at=0)
     forecast(book, at=1, market="ETH/USD")  # overlaps the first one, in another market
     c = forecast(book, at=5)
-    settle_due(book, Prices(hours(10)), 1, hours(10))
+    settle_due(book, History(Prices(hours(10))), 1, hours(10))
     rows = book.execute("select forecast_id from evidence").fetchall()
     assert {row[0] for row in rows} == {a, c}
 
@@ -86,15 +85,15 @@ def test_a_forecast_settled_late_still_counts_if_it_overlaps_nothing(book: sqlit
                 raise KrakenError("no answer")
             return super().candles(name, interval)
 
-    settle_due(book, EthFails(hours(10)), 1, hours(10))
-    settle_due(book, Prices(hours(11)), 1, hours(11))
+    settle_due(book, History(EthFails(hours(10))), 1, hours(10))
+    settle_due(book, History(Prices(hours(11))), 1, hours(11))
     assert {row[0] for row in book.execute("select forecast_id from evidence")} == {a, c}
 
 
 def test_the_agent_is_asked_for_one_report_per_lesson_the_oldest_first(book: sqlite3.Connection) -> None:
     a = forecast(book, at=0, move="-1", lessons=["lesson_a", "lesson_b"])
     c = forecast(book, at=5)
-    settle_due(book, Prices(hours(10), lambda _: 105), 1, hours(10))
+    settle_due(book, History(Prices(hours(10), lambda _: 105)), 1, hours(10))
     nothing = next_evidence(book, lambda _: set())
     assert nothing == [
         Evidence("lesson_a", a, "2027-01-01T00:00:00Z", "contradicts"),
@@ -106,7 +105,7 @@ def test_the_agent_is_asked_for_one_report_per_lesson_the_oldest_first(book: sql
 
 def test_evidence_the_memory_never_takes_does_not_block_a_lesson_forever(book: sqlite3.Connection) -> None:
     a, c = forecast(book, at=0), forecast(book, at=5)
-    settle_due(book, Prices(hours(10)), 1, hours(10))
+    settle_due(book, History(Prices(hours(10))), 1, hours(10))
     for _ in range(3):
         offered = next_evidence(book, lambda _: set())
         assert [e.forecast_id for e in offered] == [a]
@@ -117,14 +116,14 @@ def test_evidence_the_memory_never_takes_does_not_block_a_lesson_forever(book: s
 
 def test_evidence_for_a_lesson_the_memory_does_not_know_is_not_offered(book: sqlite3.Connection) -> None:
     forecast(book)
-    settle_due(book, Prices(hours(5)), 1, hours(5))
+    settle_due(book, History(Prices(hours(5))), 1, hours(5))
     assert next_evidence(book, lambda _: None) == []
     assert len(unreported(book, lambda _: None)) == 1
 
 
 def test_a_lesson_named_twice_counts_once(book: sqlite3.Connection) -> None:
     forecast(book, lessons=["lesson_a", "lesson_a"])
-    settle_due(book, Prices(hours(5)), 1, hours(5))
+    settle_due(book, History(Prices(hours(5))), 1, hours(5))
     assert len(next_evidence(book, lambda _: set())) == 1
 
 
@@ -253,7 +252,10 @@ def test_the_stored_forecast_is_complete(book: sqlite3.Connection) -> None:
     assert json.loads(json.dumps(row)) == {
         "id": forecast_id,
         "run_id": 1,
+        "experiment_id": "exp_1",
+        "by_rule": 0,
         "market": "BTC/USD",
+        "versus": None,
         "move_pct": "-1.5",
         "hours": 4,
         "probability": 0.6,
@@ -284,19 +286,53 @@ def test_a_forecast_that_says_nearly_the_same_as_an_open_one_is_refused(
 ) -> None:
     first = forecast(book, hours_=24)
     try:
-        check_new(book, 2, market, Decimal(move), hours_, Decimal(price), hours(at))
+        check_new(book, 2, market, None, Decimal(move), hours_, Decimal(price), hours(at), at_most=9)
     except ForecastRejected as exc:
         assert refused and first in str(exc)
     else:
         assert not refused
 
 
-def test_a_run_makes_at_most_five_forecasts(book: sqlite3.Connection) -> None:
-    for i in range(5):
-        check_new(book, 1, f"C{i}/USD", Decimal(1), 1, Decimal(1), T0)
+def test_the_mode_limits_the_forecasts_of_the_agent_in_one_run(book: sqlite3.Connection) -> None:
+    forecast(book, market="RULE/USD", by_rule=True)  # made by the script
+    for i in range(3):
+        check_new(book, 1, f"C{i}/USD", None, Decimal(1), 1, Decimal(1), T0, at_most=3)
         forecast(book, market=f"C{i}/USD")
-    with pytest.raises(ForecastRejected, match="no more than 5"):
-        check_new(book, 1, "NEW/USD", Decimal(1), 1, Decimal(1), T0)
+    with pytest.raises(ForecastRejected, match="no more than 3"):
+        check_new(book, 1, "NEW/USD", None, Decimal(1), 1, Decimal(1), T0, at_most=3)
+
+
+def test_a_comparison_of_two_coins_is_no_repetition_of_a_forecast_for_one(book: sqlite3.Connection) -> None:
+    forecast(book, market="ETH/USD", versus="BTC/USD")
+    for versus, refused in ((None, False), ("DOGE/USD", False), ("BTC/USD", True)):
+        try:
+            check_new(book, 2, "ETH/USD", versus, Decimal(2), 4, Decimal(100), T0, at_most=9)
+        except ForecastRejected:
+            assert refused
+        else:
+            assert not refused
+
+
+@pytest.mark.parametrize(
+    ("eth", "btc", "result"),
+    [(110, 100, ("1.1", True)), (110, 110, ("1", False)), (90, 80, ("1.125", True)), (100, 0, (None, None))],
+)
+def test_a_pair_is_settled_with_the_relation_of_its_prices(
+    book: sqlite3.Connection, eth: int, btc: int, result: tuple[str | None, bool | None]
+) -> None:
+    forecast(book, market="ETH/USD", versus="BTC/USD", price=1)
+
+    class Two(Prices):
+        def candles(self, name: str, interval: Interval) -> list[Candle]:
+            self.at = lambda _: eth if name == "ETH/USD" else btc
+            return super().candles(name, interval)
+
+    assert settle(book, Two(hours(5)), 5) == [result]
+
+
+def test_the_relation_of_two_markets_uses_the_hours_that_both_have() -> None:
+    eth, btc = series(T0, 60, [10, 20, 30, 40]), series(T0 + timedelta(hours=1), 60, [5, 10, 0])
+    assert [(c.start, c.close) for c in relation(eth, btc)] == [(hours(1), 4), (hours(2), 3)]
 
 
 @pytest.mark.parametrize(
