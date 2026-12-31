@@ -13,6 +13,7 @@ from gambler.experiments import ExperimentRejected
 from gambler.forecasts import settle_due
 from gambler.history import History
 from gambler.kraken import KrakenError
+from gambler.memory import LessonUnreadable
 from gambler.patterns import (
     MAX_WATCHED,
     Finding,
@@ -193,7 +194,7 @@ def test_a_pattern_survives_the_book_and_can_be_read() -> None:
     p = pattern(Term("rsi", 14, "at_most", 30), Term("hour", 1, "at_least", 12), move=-2, hours=24, interval=1440)
     assert Pattern.load(p.dump()) == p
     assert p.text == (
-        "BTC/USD, daily candles: when rsi(14) at_most 30 and hour(1) at_least 12, then at least -2 % in 24 h"
+        "BTC/USD, daily candles: when hour(1) at_least 12 and rsi(14) at_most 30, then at least -2 % in 24 h"
     )
 
 
@@ -270,6 +271,24 @@ def test_a_memory_with_a_problem_leaves_the_rules_for_the_next_run(book: sqlite3
     watched(book)
     assert run(book, risen(T0, "ETH/USD"), unavailable) == []
     assert len(run(book, risen(T0, "ETH/USD"))) == 1
+
+
+def test_a_lesson_that_cannot_be_read_does_not_hold_up_the_other_rules(book: sqlite3.Connection) -> None:
+    def standing(lesson_id: str) -> str:
+        if lesson_id == "lesson_a":
+            raise LessonUnreadable("internal")
+        return "open"
+
+    watched(book)
+    watched(book, replace(RISES, hours=5), lesson="lesson_b")
+    assert [row["hours"] for row in run(book, risen(T0, "ETH/USD"), standing)] == [5]
+    assert book.execute("select count(*) from watch where ended is null").fetchone()[0] == 2
+
+
+def test_the_same_pattern_has_one_spelling() -> None:
+    a, b = Term("hour", 1, "at_least", 14), Term("change", 3, "at_most", -2)
+    assert pattern(a, b) == pattern(b, a, a) == pattern(b, Term("hour", 9, "at_least", 14))
+    assert pattern(b) != pattern(Term("change", 4, "at_most", -2))
 
 
 def test_a_missed_chance_is_no_test(book: sqlite3.Connection) -> None:
