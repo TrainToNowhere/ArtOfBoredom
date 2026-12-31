@@ -151,8 +151,8 @@ def test_the_modes_side_by_side(book: sqlite3.Connection) -> None:
     add_values(book, second, "explorative", 12000, 10200)
     add_values(book, second, "proven", 10000, 9950)
     book.execute(
-        "update position set status = 'closed', closed_at = '2027-01-15T00:00:00Z', exit_price = 20, pnl = 980 "
-        "where id = 1"
+        "update position set status = 'closed', closed_at = '2027-01-15T00:00:00Z', exit_price = 20, pnl = 980, "
+        "ended_in = 1 where id = 1"
     )
     book.execute("update account set refills = 1 where mode = 'explorative'")
     text = report(book, {})
