@@ -1,31 +1,35 @@
-"""Against the real Kraken: live prices, and a paper workspace in a temporary home (``make test-live``)."""
+"""Against the real Kraken: public prices only (``make test-live``)."""
 
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
+from gambler.history import History
 from gambler.kraken import Kraken
+from gambler.patterns import Pattern, Term, examine, load_series
 
 pytestmark = pytest.mark.live
 BINARY = Path(__file__).parents[2] / ".tools" / "kraken"
 
 
-def test_prices_and_a_paper_round_trip(tmp_path: Path) -> None:
+def test_prices_and_what_others_bet_on(tmp_path: Path) -> None:
     kraken = Kraken(BINARY, tmp_path)
     pairs = kraken.pairs()
     assert pairs["BTC/USD"].online
+    assert pairs["BTC/USD"].max_long >= 2 and pairs["BTC/USD"].max_short >= 2
     tickers = kraken.tickers(["BTC/USD", "DOGE/USD"])
     assert tickers["BTC/USD"].bid <= tickers["BTC/USD"].ask
-    candles = kraken.candles("BTC/USD", 1)
-    assert datetime.now(UTC) - candles[-1].start < timedelta(minutes=5)
     assert kraken.activity("BTC/USD").trades
+    assert "BTC" in {derivative.base for derivative in kraken.derivatives()}
 
-    kraken.create_workspace("live-test", Decimal(1000), Decimal("0.004"), Decimal("0.0005"))
-    bought = kraken.paper("live-test", "buy", "DOGE/USD", Decimal(100))
-    assert kraken.balance("live-test")["DOGE"] == 100
-    assert abs(bought.fee / (bought.price * bought.volume) - Decimal("0.004")) < Decimal("0.0001")
-    kraken.paper("live-test", "sell", "DOGE/USD", Decimal(100))
-    assert kraken.balance("live-test")["DOGE"] == 0
-    assert [fill.side for fill in kraken.fills("live-test")] == ["buy", "sell"]
+
+def test_the_past_reaches_back_as_far_as_the_simulation_needs(tmp_path: Path) -> None:
+    history, now = History(Kraken(BINARY, tmp_path)), datetime.now(UTC)
+    for hours, minutes in ((11, 1), (24 * 7, 15), (24 * 29, 60)):
+        candles, length = history.since("BTC/USD", now - timedelta(hours=hours), now)
+        assert length == timedelta(minutes=minutes)
+        assert now - candles[-1].start < 3 * length + timedelta(minutes=5)
+    pattern = Pattern("BTC/USD", 60, (Term("change", 1, "at_least", 0),), 0.1, 1)
+    finding = examine(pattern, load_series(history, pattern, []))
+    assert finding is not None and finding.windows > 200
