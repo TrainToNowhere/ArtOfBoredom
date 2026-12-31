@@ -250,19 +250,18 @@ class _Search:
     def _limited(self, lessons: Iterable[Candidate]) -> Iterator[Candidate]:
         """At most ``_LESSONS_BY_MATCH + _LESSONS_BY_STANDING`` lessons of each question."""
 
-        def own_match(candidate: Candidate) -> tuple[float, str]:
+        def match(candidate: Candidate) -> float:
             hit = self.lesson_hits.get(candidate.item_id or "")
-            return (-hit.score if hit else 0.0, candidate.item_id or "")
+            return hit.score if hit else 0.0
 
         def standing(candidate: Candidate) -> int:
             assert candidate.record is not None  # noqa: S101 - lessons always carry their record
             return _STANDING_ORDER.index(candidate.record.standing)
 
         of_question: dict[str | None, list[Candidate]] = {}
-        for candidate in lessons:
+        for candidate in sorted(lessons, key=lambda c: (-match(c), standing(c), c.item_id)):
             of_question.setdefault(candidate.question_id, []).append(candidate)
         for group in of_question.values():
-            group.sort(key=own_match)
             yield from group[:_LESSONS_BY_MATCH]
             yield from sorted(group[_LESSONS_BY_MATCH:], key=standing)[:_LESSONS_BY_STANDING]
 
