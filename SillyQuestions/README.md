@@ -253,7 +253,8 @@ file removed); `make daemon-status` checks `daemon.pid`. Autostart is not set up
   `DaemonUnavailable` (socket missing, refused, timeout) or `DaemonError` (`code`, `message`).
 - **Operations**: `health`, `register_session`, `hint`, `capture`, `report_tool_call`, `report_due`, `search`, `get`,
   `get_raw_evidence`, `session_evidence`, `lookup_terms`, `map_alias`, `propose_term`, `create_question`,
-  `record_report`. Write operations except `record_report` take the `WriteService` keyword arguments as `args` and a
+  `record_report`, `embed`. `embed` returns the vectors of up to 64 texts and stores nothing; Gambler compares its
+  questions with it. Write operations except `record_report` take the `WriteService` keyword arguments as `args` and a
   `WriteContext` as `ctx`. `create_question` has no MCP tool; it is kept for the curator of stage 2. If a step after the
   committed write fails (e.g. the GPU runs out of memory while embedding), the write still succeeds: the result is
   `{"id", "warning": "post_write_failed: <steps>"}` instead of the id, the log names op, step and exception class, and a
