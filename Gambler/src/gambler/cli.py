@@ -136,6 +136,7 @@ def _result(world: World) -> int:
 
 def _ideas(world: World, count: int) -> int:
     with closing(open_book(world.settings.book)) as conn:
+        conn.execute("begin")  # all of it as it was at one moment: a run may be active
         print(ideas_report(conn, world.clock(), count))
     return 0
 
