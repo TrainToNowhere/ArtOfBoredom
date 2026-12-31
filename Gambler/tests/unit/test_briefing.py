@@ -64,6 +64,11 @@ def test_the_first_briefing(book: sqlite3.Connection) -> None:
     assert "you lost nearly everything" not in whole
     market = section(whole, "MARKET")
     assert "PEPE/USD: 0.0000039 (+30.00 %)" in market
+    calmest = market.split("calmest of the last days with as much volume:\n")[1].splitlines()
+    assert [(line.split(":")[0], line.rsplit(", ", 1)[1]) for line in calmest] == [
+        ("BTC/USD", "calm"), ("ETH/USD", "medium"), ("PEPE/USD", "wild"),
+    ]  # fmt: skip
+    assert "leverage: none never" in section(whole, "COVERED SO FAR")
     assert "THIN/USD" not in market
     assert "no settled forecast yet" in whole
     for title in (
