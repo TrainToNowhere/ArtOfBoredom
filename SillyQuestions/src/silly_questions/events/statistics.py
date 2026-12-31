@@ -72,24 +72,24 @@ _SUBTASKS = """
 with recursive entry(id, question_id, supersedes) as (
     select id, question_id, supersedes from answer
     union all select id, question_id, supersedes from lesson
-), found(answer_id, question_id, session_id, case_id, recorded_at, position) as (
+), found(entry_id, question_id, session_id, case_id, recorded_at, position) as (
     select a.id, a.question_id, p.session_id, c.id, c.recorded_at, coalesce(s.position, 0)
     from entry a
     join protocol p on p.target_id = a.id and p.operation = 'create'
     join task_case c on p.occasion = 'case:' || c.id
     left join case_solution s on s.case_id = c.id and s.item_id = a.id and s.new = 1
     where a.supersedes is null and c.run_kind = :run_kind
-), version(found_id, answer_id) as (
-    select answer_id, answer_id from found
-    union select version.found_id, a.id from version join entry a on a.supersedes = version.answer_id
+), version(found_id, entry_id) as (
+    select entry_id, entry_id from found
+    union select version.found_id, a.id from version join entry a on a.supersedes = version.entry_id
 ), found_use(found_id, session_id) as (
     select version.found_id, e.session_id
-    from version join event e on e.item_id = version.answer_id
+    from version join event e on e.item_id = version.entry_id
     where e.type = 'used' and e.run_kind = :run_kind
 ), subtask(case_id, again, elsewhere, before) as (
     select f.case_id,
-        max(exists (select 1 from found_use u where u.found_id = f.answer_id)),
-        max(exists (select 1 from found_use u where u.found_id = f.answer_id and u.session_id is not f.session_id)),
+        max(exists (select 1 from found_use u where u.found_id = f.entry_id)),
+        max(exists (select 1 from found_use u where u.found_id = f.entry_id and u.session_id is not f.session_id)),
         max(exists (select 1 from found o where o.question_id = f.question_id
             and (o.recorded_at, o.case_id, o.position) < (f.recorded_at, f.case_id, f.position)))
     from found f
