@@ -1,0 +1,53 @@
+"""Past prices: what the price was at a given time, and everything since a given time."""
+
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Protocol
+
+from gambler.kraken import Candle, Interval
+
+STALE = timedelta(hours=1)  # a market without a candle for so long before the wanted time has stopped
+_FINEST_FIRST: tuple[Interval, ...] = (1, 15, 60)  # reach back 12 hours, 7 days and 30 days
+
+
+class CandleSource(Protocol):
+    def candles(self, name: str, interval: Interval) -> list[Candle]: ...
+
+
+class History:
+    """Asks for the candles of a market once, so it belongs to one run."""
+
+    def __init__(self, source: CandleSource) -> None:
+        self._source = source
+        self._known: dict[tuple[str, Interval], list[Candle]] = {}
+
+    def candles(self, market: str, interval: Interval) -> list[Candle]:
+        """Oldest first; the last one is not finished."""
+        if (market, interval) not in self._known:
+            self._known[market, interval] = self._source.candles(market, interval)
+        return self._known[market, interval]
+
+    def price_at(self, market: str, due: datetime, hours: int) -> Decimal | None:
+        """The closing price of the last candle that ended by ``due``, from the finest candles that reach back so far.
+
+        None if that candle ended too long before: the market has stopped, or the candles are too coarse for a horizon
+        of ``hours``.
+        """
+        for interval in _FINEST_FIRST:
+            length = timedelta(minutes=interval)
+            ended = [candle for candle in self.candles(market, interval) if candle.start + length <= due]
+            if ended:
+                gap = due - (ended[-1].start + length)
+                return ended[-1].close if gap <= min(STALE, timedelta(hours=hours) / 4) else None
+        return None
+
+    def since(self, market: str, start: datetime, until: datetime) -> tuple[list[Candle], timedelta]:
+        """The candles between two times and their length: the finest that reach back to ``start``, else the hours."""
+        interval: Interval = 60
+        for finer in _FINEST_FIRST:
+            known = self.candles(market, finer)
+            if known and known[0].start <= start:
+                interval = finer
+                break
+        length = timedelta(minutes=interval)
+        return [c for c in self.candles(market, interval) if start <= c.start and c.start + length <= until], length
