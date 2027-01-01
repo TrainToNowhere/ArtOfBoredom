@@ -11,6 +11,7 @@ from gambler.cli import World, run_command
 from gambler.forecasts import settle_due
 from gambler.history import History
 from gambler.kraken import Kraken, KrakenError
+from gambler.memory import LessonUnreadable
 from gambler.modes import Mode
 from gambler.positions import open_account
 from gambler.run import RunResult
@@ -144,6 +145,34 @@ def test_five_failures_in_a_row_stop_the_system_and_a_new_start_gives_five_more(
     assert "the last 10 runs failed" in capsys.readouterr().out
 
 
+def test_a_run_by_hand_that_is_the_fifth_failure_stops_the_system_too(system: Setup, book: sqlite3.Connection) -> None:
+    finish_run(book, 1, T0, "failed")
+    for _ in range(4):
+        finish_run(book, start_run(book, T0, "proven"), T0, "failed")
+    system("start")
+    system.result = RunResult("failed", "broken")
+    assert system("run") == 1
+    assert not system.timer.active()
+
+
+def test_a_run_by_hand_finds_that_the_fifth_failure_was_a_killed_run(system: Setup, book: sqlite3.Connection) -> None:
+    finish_run(book, 1, T0, "failed")
+    for _ in range(3):
+        finish_run(book, start_run(book, T0, "proven"), T0, "failed")
+    start_run(book, T0, "proven")
+    system("start")
+    assert system("run") == 1
+    assert not system.timer.active()
+
+
+def test_a_run_that_was_interrupted_days_ago_shows_how_long_it_was_open(
+    system: Setup, book: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    finish_run(book, 1, T0 + timedelta(days=3, seconds=4), "failed")
+    system("status")
+    assert "failed, 259204 s" in capsys.readouterr().out
+
+
 def test_runs_that_were_killed_stop_the_system_too(system: Setup, book: sqlite3.Connection) -> None:
     finish_run(book, 1, T0, "failed")
     system("start")
@@ -259,3 +288,21 @@ def test_the_result_asks_the_memory_what_became_of_the_rules(
     system.memory.up = up
     assert system("result") == 0
     assert f"Rules tested with new forecasts: {shown}" in capsys.readouterr().out
+
+
+def test_a_lesson_that_cannot_be_read_does_not_hide_the_result_of_the_others(
+    system: Setup, book: sqlite3.Connection, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def standing(lesson_id: str) -> str:
+        if lesson_id == "lesson_broken":
+            raise LessonUnreadable("x")
+        return "refuted"
+
+    monkeypatch.setattr(cli, "standing_in", lambda memory: standing)
+    forecast(book, T0, hours=1, lessons=["lesson_broken", "lesson_good"])
+    system.kraken.now = T0 + timedelta(hours=1)
+    settle_due(book, History(system.kraken), 1, system.kraken.now)
+    open_account(book, "explorative", PRICES, T0)
+    book.execute("insert into value values (1, 'explorative', 10000, 10000, 0, 0, 0)")
+    assert system("result") == 0
+    assert "Rules tested with new forecasts: 2 (0 confirmed, 1 refuted)" in capsys.readouterr().out
