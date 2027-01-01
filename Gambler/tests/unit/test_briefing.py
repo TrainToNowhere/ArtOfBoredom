@@ -251,8 +251,10 @@ def test_a_rule_whose_lesson_was_replaced_asks_for_a_new_watch(book: sqlite3.Con
 def test_a_withdrawn_rule_does_not_ask_for_a_new_watch(book: sqlite3.Connection) -> None:
     prepare(book, 1)
     p = Pattern("BTC/USD", 60, (Term("change", 1, "at_least", 5),), 2, 3)
-    pattern_id = store(book, 1, p, Finding(40, 30, 0.7, 0.4, (0.3, 0.3), 1.5, T0), T0)
-    book.execute("insert into watch values (?, 'exp_1', 'lesson_a', 'x', 'withdrawn')", (pattern_id,))
+    for made_at, ended in (("x", "replaced or unknown"), ("y", "withdrawn")):
+        pattern_id = store(book, 1, p, Finding(40, 30, 0.7, 0.4, (0.3, 0.3), 1.5, T0), T0)
+        row = (pattern_id, f"lesson_{made_at}", made_at, ended)
+        book.execute("insert into watch values (?, 'exp_1', ?, ?, ?)", row)
     [line] = section(text(book, 1), "PROMISING PATTERNS").splitlines()[1:]
     assert line.endswith("base rate 40.0%")  # a new check finds it again, like any other pattern
     finish_run(book, 1, T0, "done")
