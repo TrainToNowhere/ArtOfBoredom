@@ -225,8 +225,9 @@ def _promising(conn: sqlite3.Connection, last_run: int) -> str:
     First come rules that were watched until the memory replaced their lesson: the new version has no evidence yet.
     """
     rows = conn.execute(
-        "with watched as (select p.spec, w.ended from watch w join pattern p on p.id = w.pattern_id "
-        "where w.ended is not 'withdrawn'), "
+        "with last_watch as (select p.spec, w.ended, max(w.made_at) from watch w join pattern p on p.id = w.pattern_id "
+        "group by p.spec), "
+        "watched as (select spec, ended from last_watch where ended is not 'withdrawn'), "
         "latest as (select *, max(made_at) from pattern group by spec) "
         "select *, spec in (select spec from watched) replaced from latest "
         "where (promising and run_id >= ? or replaced) "
