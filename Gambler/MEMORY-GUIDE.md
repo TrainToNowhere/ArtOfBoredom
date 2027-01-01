@@ -119,7 +119,7 @@ proof.
 | `make path` in `../SillyQuestions` | how the latest case went from question to question |
 | `make stats CATEGORY=gambler` in `../SillyQuestions` | how often knowledge of Gambler was used again |
 
-`OUTPUT-GUIDE.md` explains the output of the `make trade-*` commands line by line.
+`OUTPUT-GUIDE.md` explains how to read the output of the `make trade-*` commands.
 
 ## 7. Where to find it in the code
 
