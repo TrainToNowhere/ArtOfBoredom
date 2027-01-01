@@ -100,6 +100,13 @@ def test_a_waiting_order_is_worth_its_money() -> None:
     assert equity(waiting(), 50, T0) == 1000
 
 
+def test_without_a_trade_nothing_is_filled_and_no_stop_is_reached() -> None:
+    """Such a candle repeats the last price, which can be outside of what is asked and bid now."""
+    quiet = candle(T0, 90, 90, 90, 90, volume=0)
+    for position in (waiting(), running(stop_pct=5.0)):
+        assert play(position, [quiet], MINUTE) == replace(position, checked_until=T0 + MINUTE)
+
+
 # ---- entries ----------------------------------------------------------------------------------
 
 
@@ -176,6 +183,27 @@ def test_a_trailing_stop_follows_the_best_price_of_earlier_candles() -> None:
     assert (position.exit_reason, position.exit_price) == ("trailing stop", pytest.approx(114 * (1 - SLIP)))
     short = after(running(direction="short", trailing_pct=5), (100, 100, 80, 81), (81, 84, 80, 84))
     assert (short.exit_reason, short.exit_price) == ("trailing stop", pytest.approx(84 * (1 + SLIP)))
+
+
+def test_a_trailing_stop_is_reached_if_the_candle_closes_beyond_it() -> None:
+    """The close is after the best price for sure, unlike the low."""
+    long = after(running(trailing_pct=2), (100, 110, 99, 105))
+    assert (long.exit_reason, long.exit_price) == ("trailing stop", pytest.approx(110 * 0.98 * (1 - SLIP)))
+    short = after(running(direction="short", trailing_pct=2), (100, 101, 90, 95))
+    assert (short.exit_reason, short.exit_price) == ("trailing stop", pytest.approx(90 * 1.02 * (1 + SLIP)))
+
+
+@pytest.mark.parametrize(("direction", "jump"), [("long", 90), ("short", 110)])
+def test_a_price_that_jumps_over_a_limit_order_and_its_stop_ends_after_the_jump(direction: str, jump: int) -> None:
+    position = after(waiting(direction=direction, stop_pct=5.0), (jump, jump, jump, jump))
+    assert (position.price, position.exit_reason) == (100, "stop")
+    assert position.exit_price == pytest.approx(jump * (1 - position.sign * SLIP))
+
+
+def test_a_breakout_that_falls_back_in_the_same_candle_ends_at_its_stop() -> None:
+    """The price was below before it rose to the order, so the opening of the candle says nothing about the exit."""
+    position = after(waiting(entry="stop", stop_pct=5.0), (90, 101, 90, 92))
+    assert position.exit_price == pytest.approx(position.price * 0.95 * (1 - SLIP))
 
 
 def test_a_trailing_stop_does_not_know_what_was_before_the_opening() -> None:
@@ -269,7 +297,22 @@ def test_an_account_knows_its_cash_and_its_worth(desk: sqlite3.Connection) -> No
     assert state.total == state.net == pytest.approx(CAPITAL - 1000 + state.exposure)
     assert account(desk, "proven", PRICES, T0).total == CAPITAL
     assert opened_usd(desk, "explorative", "ETH/USD", T0) == 1500
-    assert opened_usd(desk, "explorative", "ETH/USD", T0 + timedelta(hours=25)) == 0
+    day_later = T0 + timedelta(hours=25)
+    assert opened_usd(desk, "explorative", "ETH/USD", day_later) == 1500  # both can still be filled
+    desk.execute("update position set status = 'cancelled', pnl = 0, ended_in = 1 where status = 'waiting'")
+    assert opened_usd(desk, "explorative", "ETH/USD", day_later) == 0
+
+
+def test_an_order_that_waited_counts_from_its_opening_for_the_limit_of_the_market(desk: sqlite3.Connection) -> None:
+    order = place(desk, entry="limit", entry_level=40000.0)
+    later_on = T0 + timedelta(hours=25)
+    assert opened_usd(desk, "explorative", "BTC/USD", later_on) == 1000  # it can still be filled at any time
+    desk.execute(
+        "update position set status = 'open', entry_price = 40000, opened_at = '2027-01-02T00:30:00Z' where id = ?",
+        (order.id,),
+    )
+    assert opened_usd(desk, "explorative", "BTC/USD", later_on) == 1000
+    assert opened_usd(desk, "explorative", "BTC/USD", later_on + timedelta(days=1)) == 0
 
 
 def test_without_a_price_the_opening_counts(desk: sqlite3.Connection) -> None:
@@ -417,6 +460,14 @@ def test_a_failing_market_is_tried_again_but_a_delisted_one_ends_with_the_last_p
     assert len(ended(desk)) == count
 
 
+def test_a_closed_market_ends_a_position_at_its_last_bid_without_another_half_spread(desk: sqlite3.Connection) -> None:
+    place(desk)
+    kraken = FakeKraken(T0)
+    kraken.broken["BTC/USD"] = KrakenError("Unknown asset pair")
+    advance_all(desk, 1, History(kraken), PRICES, later(kraken, 4))
+    assert desk.execute("select exit_price from position").fetchone()[0] == pytest.approx(50000 * (1 - SLIP))
+
+
 def test_the_agent_closes_positions_and_cancels_orders(desk: sqlite3.Connection) -> None:
     long, short = place(desk), place(desk, market="ETH/USD", direction="short")
     order = place(
@@ -435,6 +486,15 @@ def test_the_agent_closes_positions_and_cancels_orders(desk: sqlite3.Connection)
     for position_id, mode in ((long.id, "explorative"), (99, "explorative")):
         with pytest.raises(OrderRejected, match="not one of your"):
             close_position(desk, 1, History(kraken), mode, position_id, PRICE, now)
+
+
+def test_the_agent_cannot_choose_another_price_after_the_end(desk: sqlite3.Connection) -> None:
+    position = place(desk)
+    kraken = FakeKraken(T0)
+    now = later(kraken, 4)
+    assert now == position.closes_at
+    with pytest.raises(OrderRejected, match="is over"):
+        close_position(desk, 1, History(kraken), "explorative", position.id, PRICE, now)
 
 
 def test_another_mode_cannot_close_it_and_a_stop_that_was_reached_before_counts(desk: sqlite3.Connection) -> None:
