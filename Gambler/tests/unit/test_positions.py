@@ -86,6 +86,16 @@ def test_borrowing_costs_every_four_hours() -> None:
         assert equity(own, 100, at) == 1000
 
 
+@pytest.mark.parametrize("more", [{"direction": "short"}, {"leverage": 2}])
+def test_borrowing_costs_nothing_before_the_opening(more: dict[str, Any]) -> None:
+    """The report uses the start of the last run, and the agent opens positions after it."""
+    position = running(**more)
+    assert position.margined
+    for early in (timedelta(minutes=2), timedelta(hours=9)):
+        assert equity(position, 100, T0 - early) == equity(position, 100, T0)
+        assert paid(position, T0 - early) == paid(position, T0)
+
+
 def test_a_waiting_order_is_worth_its_money() -> None:
     assert equity(waiting(), 50, T0) == 1000
 

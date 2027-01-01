@@ -228,7 +228,8 @@ def _stops(position: Position, at: datetime) -> list[tuple[float, str]]:
 def _margin_costs(position: Position, at: datetime) -> float:
     if not position.margined or position.opened_at is None:
         return 0.0
-    return (at - position.opened_at) // MARGIN_PERIOD * margin_rate(position.market) * position.size
+    borrowed = max(at - position.opened_at, timedelta(0))  # a report can look at a moment before the opening
+    return borrowed // MARGIN_PERIOD * margin_rate(position.market) * position.size
 
 
 def _worse(position: Position, price: float, *, opening: bool) -> float:

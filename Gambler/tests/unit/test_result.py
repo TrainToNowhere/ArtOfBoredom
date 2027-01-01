@@ -169,6 +169,9 @@ def test_the_modes_side_by_side(book: sqlite3.Connection) -> None:
     assert result["explorative"][:5] == ["12,000.00", "+20.00%", "+2.00%", "1", "100%"]
     assert result["proven"] == ["10,000.00", "+0.00%", "-0.50%", "0", "-", "-"]
     assert risk["explorative"] == ["0.0%", "0.5%", "0.00%", "0.00%", "30%", "40%", "20%"]
+    # open: 1000 USD less the fee of 0.8 % buy 99.1568 coins for 10.005 each, now worth 20; a waiting order is nothing
+    assert "explorative after the last run: 10,000.00 +980.00 closed +983.14 open = 11,963.14" in text
+    assert "proven after the last run: 10,000.00 +0.00 closed +0.00 open = 10,000.00" in text
     assert "explorative lost nearly everything 1 times" in text and "proven lost" not in text
     # the closed bet is over before the price doubles, the open one is not: long and lucky is better than most
     assert 50 <= int(result["explorative"][5].rstrip("%")) <= 100
@@ -254,6 +257,7 @@ def test_forecasts_ideas_and_rules(book: sqlite3.Connection, monkeypatch: pytest
     assert lines["2027-W01"] == ["5", "0.810", "0.250", "-0.560"]
     assert lines["total"] == ["20", "0.210", "0.250", "+0.040"]
     assert "said 90%, came true 75% (20 forecasts)" in text
+    assert "closed USD" in text and "profit USD" not in text
     assert "Experiments: 2, of these 0 hold and 1 failed so far" in text
     assert lines["trend"] == ["1", "23", "74%", "50%", "0.00"]
     assert lines["unusual"] == ["1", "0", "-", "-", "0.00"]

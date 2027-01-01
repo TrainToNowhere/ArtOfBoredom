@@ -641,7 +641,7 @@ def build_server(desk: Desk) -> MCPServer:
     ) -> str:
         """Add a forecast to an experiment that exists. It cannot be changed; it is settled with the price at its due
         time. The mode limits how many you can make in a run. One that says nearly the same as an open one is
-        refused; look at open_forecasts first."""
+        refused, and the refusal names it."""
         return await run(
             lambda conn: desk.forecast(
                 conn, experiment_id, market, versus, move_pct, hours, probability, reasoning, lessons
@@ -684,7 +684,8 @@ def build_server(desk: Desk) -> MCPServer:
         market: Annotated[str, Field(description="A market such as BTC/USD, or 'all'.")],
         limit: Annotated[int, Field(ge=1, le=50, description="How many, the next due first.")],
     ) -> str:
-        """Your forecasts that are not settled yet, also of earlier runs."""
+        """Your forecasts that are not settled yet, also of earlier runs. Only to look up a certain one: `known` tells
+        what is running, and a forecast that is nearly the same is refused."""
         return await run(lambda conn: desk.open_forecasts(conn, market, limit))
 
     @server.tool()

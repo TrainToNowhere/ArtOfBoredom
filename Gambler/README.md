@@ -92,6 +92,7 @@ make trade-start MODE=explorative,proven    # the modes take turns; MODEL=sonnet
 `make trade-result` compares the modes, forecasts, kinds of ideas and rules. `make trade-ideas` shows the newest
 experiments: what the agent asked, what it expected and why, its forecasts and trades, and what came of them
 (`COUNT=30` shows more). They are the reasons that the agent wrote down; its thoughts are not recorded.
+`OUTPUT-GUIDE.md` explains how to read what these commands print.
 
 The system ends at logout or shutdown; `make trade-start` continues. Whatever became due meanwhile is settled with the
 prices of that time, which reach back 30 days. After 5 failed runs in a row it stops itself. If a new

@@ -60,7 +60,8 @@ lost, so begin it at least 6 minutes earlier. The tools remind you.
    - `UNCHECKED`: a note from the web. It answers nothing until you tested it.
    - nothing with the same meaning: the question is new. These come first.
    Name the earlier experiment in `follows` whenever a question continues it. If `known` fails, go on without it;
-   experiments are allowed then.
+   experiments are allowed then. Do not read `open_forecasts` as a routine: `known` shows what is running, and a
+   forecast that is nearly the same as an open one is refused. Use it only to look up a certain forecast.
 4. **Learn from the past:** end every experiment under EXPERIMENTS TO CONCLUDE with `conclude`. Say honestly whether the
    hypothesis holds, fails or stays unclear, and what to try next. One hit proves nothing, one miss neither. Compare
    the share that came true with the base rate, not with half. This needs no answer of `known`, so do it in the same
