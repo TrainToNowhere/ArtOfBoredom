@@ -182,6 +182,7 @@ def test_what_never_happened_or_has_no_history_has_no_finding() -> None:
         (pattern(hours=0), "hours"),
         (pattern(hours=201), "hours"),
         (pattern(hours=25, interval=1440), "hours"),
+        (pattern(hours=31 * 24, interval=1440), "hours"),  # no forecast can test it
     ],
 )
 def test_patterns_that_cannot_be_checked_are_refused(wrong: Pattern, message: str) -> None:
@@ -349,6 +350,7 @@ def test_what_can_be_watched(book: sqlite3.Connection) -> None:
         ((pattern_id, "exp_x", "lesson_a", "open"), "unknown experiment"),
         ((pattern_id, "exp_2", "lesson_a", "open"), "conclusion already"),
         ((pattern_id, "exp_1", "lesson_a", None), "does not know the lesson"),
+        ((pattern_id, "exp_1", "lesson_a", "refuted"), "has refuted"),
     ):
         with pytest.raises((PatternRejected, ExperimentRejected), match=message):
             watch(book, *arguments, T0)
