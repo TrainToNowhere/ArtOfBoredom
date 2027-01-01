@@ -121,6 +121,17 @@ def test_evidence_for_a_lesson_the_memory_does_not_know_is_not_offered(book: sql
     assert len(unreported(book, lambda _: None)) == 1
 
 
+def test_what_the_agent_picked_is_not_offered_once_the_script_tests_the_rule(book: sqlite3.Connection) -> None:
+    forecast(book, at=0)
+    ruled = forecast(book, at=5, by_rule=True)
+    settle_due(book, History(Prices(hours(10))), 1, hours(10))
+    assert len(unreported(book, lambda _: set())) == 2
+    book.execute("insert into pattern values ('pat_1', 1, 'x', 30, 0.6, 0.5, 1, 'x')")
+    book.execute("insert into watch values ('pat_1', 'exp_1', 'lesson_a', 'x', null)")
+    assert [e.forecast_id for e in next_evidence(book, lambda _: set())] == [ruled]
+    assert [e.forecast_id for e in unreported(book, lambda _: set())] == [ruled]
+
+
 def test_a_lesson_named_twice_counts_once(book: sqlite3.Connection) -> None:
     forecast(book, lessons=["lesson_a", "lesson_a"])
     settle_due(book, History(Prices(hours(5))), 1, hours(5))
