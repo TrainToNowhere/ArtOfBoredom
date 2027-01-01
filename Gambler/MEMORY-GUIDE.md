@@ -88,7 +88,7 @@ flowchart TB
 | `RUNNING` | forecasts are open, or the script still tests one of its rules | wait |
 | `TO CONCLUDE` | everything is settled | conclude it |
 | `TOO FEW CASES` | it has a conclusion, but fewer than 20 settled forecasts | add cases if it still matters, best as a watched rule |
-| `NEVER TESTED` | it has no forecast | test it |
+| `NEVER TESTED` | it has no forecast and no conclusion | test it |
 | `UNCHECKED` | a research note | turn it into an experiment |
 
 3. The agent judges whether the meaning is the same. The numbers cannot decide it: in a test the values of right and
