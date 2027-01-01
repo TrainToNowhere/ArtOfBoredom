@@ -14,7 +14,17 @@ from gambler.book import BookError, open_book, parse
 from gambler.forecasts import unreported
 from gambler.ideas import ideas_report
 from gambler.kraken import Kraken, KrakenError
-from gambler.memory import TIMEOUT_S, Client, available, reported_in, standing_in, strict, unmarked_cases
+from gambler.memory import (
+    TIMEOUT_S,
+    Client,
+    LessonUnreadable,
+    Standing,
+    available,
+    reported_in,
+    standing_in,
+    strict,
+    unmarked_cases,
+)
 from gambler.modes import DEFAULT, MODES, parse_modes, whose_turn
 from gambler.result import lessons_tested, report
 from gambler.run import MAX_FAILURES, RunResult, close_interrupted, failures_in_a_row, run_once
@@ -57,7 +67,7 @@ def run_command(argv: Sequence[str], world: World) -> int:
     ideas = commands.add_parser("ideas", help="the newest experiments: question, reasons, forecasts, trades, result")
     ideas.add_argument("--count", type=int, default=LAST_IDEAS, help=f"how many (default: {LAST_IDEAS})")
     run = commands.add_parser("run", help="one run now")
-    run.add_argument("--timed", action="store_true", help="stop the timer after too many failures in a row")
+    run.add_argument("--timed", action="store_true", help="started by the timer: the run before may have been killed")
     for command in (start, run):
         command.add_argument("--model", help="model of the agent (default: opus)")
         command.add_argument(
@@ -127,11 +137,19 @@ def _result(world: World) -> int:
     with closing(open_book(world.settings.book)) as conn:
         standing = strict(conn, standing_in(world.memory))
         try:
-            standings = {lesson: standing(lesson) for lesson in lessons_tested(conn)}
+            standings = {lesson: _readable(standing, lesson) for lesson in lessons_tested(conn)}
         except DaemonUnavailable:
             standings = {}
         print(report(conn, standings))
     return 0
+
+
+def _readable(standing: Standing, lesson_id: str) -> str | None:
+    """None also for a lesson that the memory cannot read: that says nothing about the others."""
+    try:
+        return standing(lesson_id)
+    except LessonUnreadable:
+        return None
 
 
 def _ideas(world: World, count: int) -> int:
@@ -142,7 +160,7 @@ def _ideas(world: World, count: int) -> int:
 
 
 def _run(world: World, model: str | None, modes: str, timed: bool) -> int:
-    if timed and _was_killed(world) and _stopped(world):
+    if (timed or world.timer.active()) and _was_killed(world) and _stopped(world):
         return 1
     result = run_once(
         world.settings,
@@ -155,7 +173,7 @@ def _run(world: World, model: str | None, modes: str, timed: bool) -> int:
         model=model,
     )
     print(_outcome(result))
-    if timed and result.status == "failed":
+    if result.status == "failed" and (timed or world.timer.active()):  # a run by hand counts too
         _stopped(world)
     return 1 if result.status == "failed" else 0
 
@@ -191,7 +209,11 @@ def _status(world: World) -> int:
             print(f"the last {failures} runs failed")
         print("\nlast runs:")
         for row in conn.execute("select * from run order by id desc limit ?", (LAST_RUNS,)):
-            took = f"{(parse(row['finished_at']) - parse(row['started_at'])).seconds} s" if row["finished_at"] else "…"
+            took = (
+                f"{(parse(row['finished_at']) - parse(row['started_at'])).total_seconds():.0f} s"
+                if row["finished_at"]
+                else "…"
+            )
             tokens = f", {row['tokens']:,} tokens" if row["tokens"] else ""
             print(
                 f"  {row['id']}  {row['started_at']}  {row['mode']}  {row['status']}, {took}{tokens}: "
