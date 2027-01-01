@@ -39,7 +39,7 @@ tokens.
 | Conclusion | `conclusion` | `holds`, `fails` or `unclear`, and what was learned: the judgement of the agent |
 | Position | `position` | A simulated trade that rests on a forecast |
 | Pattern | `pattern` | A condition that `what_if` checked with past prices |
-| Watched rule | `watch` | A pattern, its lesson in the memory, and why it is no longer watched |
+| Watched rule | `watch` | A pattern, its lesson in the memory, and why it is no longer watched (`withdrawn`, set by hand: the lesson does not describe the pattern) |
 | Evidence | `evidence` | A settled forecast that counts for a lesson |
 | Research | `research` | Notes from web pages: unchecked |
 
