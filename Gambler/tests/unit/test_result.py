@@ -236,8 +236,14 @@ def test_forecasts_ideas_and_rules(book: sqlite3.Connection, monkeypatch: pytest
     settled = [add_settled(book, 0, True) for _ in range(15)]
     for result in (False, False, False, False, False, None):
         add_settled(book, 7, result)
+    add_settled(book, 8, None, by_rule=True)  # void, but not of the agent
     ruled = [add_settled(book, 8, came_true, by_rule=True) for came_true in (True, False, True)]
-    for forecast_id, lesson in ((settled[0], "lesson_a"), (ruled[0], "lesson_a"), (ruled[1], "lesson_b")):
+    for forecast_id, lesson in (
+        (settled[0], "lesson_a"),  # picked by the agent, but the script tests this rule
+        (ruled[0], "lesson_a"),
+        (ruled[2], "lesson_a"),
+        (ruled[1], "lesson_b"),
+    ):
         book.execute("insert into evidence(forecast_id, lesson_id) values (?, ?)", (forecast_id, lesson))
     for i, (spec, promising) in enumerate((("a", 1), ("b", 0), ("c", 0), ("d", 0), ("a", 1))):
         book.execute("insert into pattern values (?, 1, ?, 20, 0.6, 0.5, ?, 'x')", (f"pat_{i}", spec, promising))
@@ -265,5 +271,5 @@ def test_forecasts_ideas_and_rules(book: sqlite3.Connection, monkeypatch: pytest
     assert "Patterns checked against the past: 4, promising: 1 (chance alone: about 0.1)" in text
     assert "Rules tested with new forecasts: 2 (1 confirmed, 1 refuted), of these 1 with at least 2 " in text
     assert "chance alone would confirm 0.0 to 0.1" in text
-    assert "Rules watched now: 1; their forecasts: 3 settled, 2 came true" in text
+    assert "Rules watched now: 1; all rules so far: 3 forecasts settled, 2 came true" in text
     assert "the memory does not answer" in report(book, {})
