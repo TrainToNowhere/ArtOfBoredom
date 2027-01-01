@@ -76,6 +76,13 @@ def test_an_experiment_is_answered_when_all_its_rules_are(book: sqlite3.Connecti
     assert state(lambda _: "confirmed") == "NEVER TESTED"
 
 
+def test_an_experiment_that_ended_without_a_forecast_cannot_be_tested_any_more(
+    book: sqlite3.Connection, tmp_path: Path
+) -> None:
+    conclude(book, 1, "exp_1", "unclear", "Nothing came of it.", T0)
+    assert "TOO FEW CASES" in line(book, tmp_path)
+
+
 def test_the_agent_sees_with_which_coins_and_horizons_it_was_tested(book: sqlite3.Connection, tmp_path: Path) -> None:
     for i in range(6):
         forecast(book, T0, market=f"C{i}/USD", versus="BTC/USD" if i == 0 else None, hours=4 + 20 * (i % 2))

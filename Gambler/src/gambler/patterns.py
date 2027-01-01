@@ -22,6 +22,7 @@ from silly_questions.events.statistics import wilson_lower_bound
 from gambler.book import stamp
 from gambler.experiments import require_open
 from gambler.forecasts import (
+    MAX_HOURS,
     MAX_PROBABILITY,
     MIN_PROBABILITY,
     ForecastRejected,
@@ -99,7 +100,7 @@ class Finding:
     hits: int
     windows: int  # hits that do not overlap, in all coins together
     share: float  # of the windows in which the expectation came true
-    base_rate: float  # of the same coins without the condition
+    base_rate: float  # of the same coins, with or without the condition
     halves: tuple[float, float]  # advantage over the base rate in the older and the newer half
     mean_move: float  # in percent
     since: datetime
@@ -132,7 +133,7 @@ def check(pattern: Pattern) -> None:
     if pattern.move_pct == 0 or not -100 < pattern.move_pct < 1000:
         raise PatternRejected("move_pct must be above -100 and not 0")
     steps, rest = divmod(pattern.hours * 60, pattern.interval)
-    if rest or not 1 <= steps <= MAX_LOOKBACK:
+    if rest or not 1 <= steps <= MAX_LOOKBACK or pattern.hours > MAX_HOURS:
         raise PatternRejected("hours must be 1 to 200 with hourly candles, and full days up to 720 with daily ones")
 
 
@@ -207,12 +208,20 @@ def watch(
     require_open(conn, experiment_id)
     if standing is None:
         raise PatternRejected(f"the memory does not know the lesson {lesson_id!r}; report it first")
+    if standing == "refuted":
+        raise PatternRejected(f"the memory has refuted the lesson {lesson_id!r} already")
     if conn.execute(
         "select 1 from watch w join pattern p on p.id = w.pattern_id where (w.ended is null or w.ended = 'refuted') "
         "and (w.lesson_id = ? or p.spec = (select spec from pattern where id = ?))",
         (lesson_id, pattern_id),
     ).fetchone():
         raise PatternRejected("this pattern or lesson is watched already, or was refuted")
+    if conn.execute(
+        "select 1 from watch where (lesson_id = ? or pattern_id = ?) and ended = 'withdrawn'", (lesson_id, pattern_id)
+    ).fetchone():
+        raise PatternRejected(
+            "withdrawn, because the lesson does not describe the pattern; check it again and report a lesson that does"
+        )
     if conn.execute("select count(*) from watch where ended is null").fetchone()[0] >= MAX_WATCHED:
         raise PatternRejected(f"no more than {MAX_WATCHED} rules can be watched")
     conn.execute(
@@ -345,7 +354,7 @@ def _in_range(signal: str, prices: Series, i: int, n: int) -> float | None:
         return (close / _mean(prices.close[first : i + 1]) - 1) * 100
     if signal == "range":
         return (high / low - 1) * 100
-    before = prices.volume[max(first - 10 * n, 0) : first]  # volume: compared with the ten times longer time before
+    before = prices.volume[max(first - 10 * n, 0) : first]  # volume: compared with up to ten times as many before
     usual = _mean(before) if len(before) >= n else 0.0
     return _mean(prices.volume[first : i + 1]) / usual if usual else None
 

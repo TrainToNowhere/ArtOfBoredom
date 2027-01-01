@@ -13,6 +13,7 @@ from silly_questions.retrieval.lessons import MIN_CASES
 
 from gambler.book import latest_prices, parse, stamp
 from gambler.experiments import ideas
+from gambler.forecasts import COUNTS
 from gambler.markets import SLIPPAGE
 from gambler.positions import CAPITAL, Position, account, all_opened, equity, load, mark, paid
 
@@ -267,7 +268,10 @@ def chance_profits(
 
 
 def _forecast_lines(conn: sqlite3.Connection, settled: Sequence[Forecast]) -> list[str]:
-    void = conn.execute("select count(*) from settlement where came_true is null").fetchone()[0]
+    void = conn.execute(
+        "select count(*) from settlement s join forecast f on f.id = s.forecast_id "
+        "where s.came_true is null and not f.by_rule"
+    ).fetchone()[0]
     lines = [f"Forecasts of the agent: {len(settled)} settled, {void} void (Brier score, lower is better)"]
     if settled:
         lines.append(f"{'week due':<12}{'forecasts':>10}{'agent':>9}{'base rate':>12}{'agent better by':>18}")
@@ -307,7 +311,11 @@ def _idea_lines(conn: sqlite3.Connection) -> list[str]:
 
 def lessons_tested(conn: sqlite3.Connection) -> dict[str, int]:
     """The number of independent cases of every lesson that has any."""
-    return dict(conn.execute("select lesson_id, count(*) from evidence group by lesson_id order by lesson_id"))
+    rows = conn.execute(
+        "select e.lesson_id, count(*) from evidence e join forecast f on f.id = e.forecast_id "  # noqa: S608 - fixed words
+        f"where {COUNTS} group by e.lesson_id order by e.lesson_id"
+    )
+    return dict(rows.fetchall())
 
 
 def _rule_lines(conn: sqlite3.Connection, standings: Mapping[str, str | None]) -> list[str]:
@@ -328,7 +336,7 @@ def _rule_lines(conn: sqlite3.Connection, standings: Mapping[str, str | None]) -
         f"{checked * PROMISING_BY_CHANCE:.1f})",
         f"Rules tested with new forecasts: {len(tested)} ({known}), of these {enough} with at least {MIN_CASES} "
         f"independent cases; chance alone would confirm {low:.1f} to {high:.1f}",
-        f"Rules watched now: {watched}; their forecasts: {len(rules)} settled, "
+        f"Rules watched now: {watched}; all rules so far: {len(rules)} forecasts settled, "
         f"{sum(true for *_, true in rules)} came true",
     ]
 

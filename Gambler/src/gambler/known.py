@@ -121,7 +121,7 @@ def _state(conn: sqlite3.Connection, row: sqlite3.Row, standing: Standing) -> st
         return f"ANSWERED, {named}" if answered else f"RUNNING, the script tests its rules: {named}"
     if row["open"]:
         return f"RUNNING, {row['open']} of {row['forecasts']} forecasts open"
-    if not row["forecasts"]:
+    if not row["forecasts"] and row["verdict"] is None:
         return "NEVER TESTED"
     if row["verdict"] is None:
         return "TO CONCLUDE"

@@ -155,7 +155,7 @@ create table watch (  -- patterns that became a lesson: the script tests them wh
     experiment_id text not null references experiment(id),
     lesson_id text not null unique,
     made_at text not null,
-    ended text  -- why it is no longer watched
+    ended text  -- why it is no longer watched; 'withdrawn' by hand: its lesson does not describe the pattern
 ) strict;
 
 create table research (

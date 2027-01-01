@@ -38,6 +38,7 @@ MAX_OFF_MARKET = Decimal("0.005")
 SAME_DUE = 4  # due times closer than this part of the horizon are the same time
 SAME_MOVE = 2  # targets closer than this part of the move are the same target
 _LESSON_ID = re.compile(r"lesson_\w+")
+COUNTS = "(f.by_rule or e.lesson_id not in (select lesson_id from watch))"  # of a watched rule only the script's tests
 _LESSONS = "select lesson_id from forecast_lesson where forecast_id = ?"
 
 Reported = Callable[[str], set[datetime] | None]  # situations already in the memory; None: it does not know the lesson
@@ -60,7 +61,7 @@ def history_interval(hours: int) -> Interval:
 
 
 def base_rate(candles: Sequence[Candle], move_pct: Decimal, hours: int) -> float:
-    """How often the price moved at least that far within ``hours`` in the past, limited to 0.01 … 0.99.
+    """How often the price moved at least that far after ``hours`` in the past, limited to 0.01 … 0.99.
 
     A horizon between two whole candles, such as 60 hours with daily ones, lies between their rates.
     """
@@ -258,9 +259,9 @@ def beats_fresh_rates(conn: sqlite3.Connection, lesson_id: str) -> bool:
     also if the agent tested it before.
     """
     cases, came_true, rate = conn.execute(
-        "select count(*), sum(s.came_true), avg(f.base_rate) from evidence e join forecast f on f.id = e.forecast_id "
+        "select count(*), sum(s.came_true), avg(f.base_rate) from evidence e join forecast f on f.id = e.forecast_id "  # noqa: S608 - fixed words
         "join settlement s on s.forecast_id = f.id where e.lesson_id = ? "
-        "and (f.by_rule or e.lesson_id not in (select lesson_id from watch))",
+        f"and {COUNTS}",
         (lesson_id,),
     ).fetchone()
     return bool(cases >= MIN_CASES and wilson_lower_bound(came_true, cases, Z) > rate)
@@ -268,9 +269,9 @@ def beats_fresh_rates(conn: sqlite3.Connection, lesson_id: str) -> bool:
 
 def _missing(conn: sqlite3.Connection, reported: Reported, *, known_lessons_only: bool) -> list[tuple[Evidence, int]]:
     rows = conn.execute(
-        "select e.lesson_id, e.forecast_id, f.made_at, s.came_true, e.offered from evidence e "
+        "select e.lesson_id, e.forecast_id, f.made_at, s.came_true, e.offered from evidence e "  # noqa: S608 - fixed words
         "join forecast f on f.id = e.forecast_id join settlement s on s.forecast_id = f.id "
-        "order by e.lesson_id, f.made_at"
+        f"where {COUNTS} order by e.lesson_id, f.made_at"
     ).fetchall()
     situations = {lesson: reported(lesson) for lesson in {row["lesson_id"] for row in rows}}
     missing = []

@@ -182,6 +182,7 @@ def test_what_never_happened_or_has_no_history_has_no_finding() -> None:
         (pattern(hours=0), "hours"),
         (pattern(hours=201), "hours"),
         (pattern(hours=25, interval=1440), "hours"),
+        (pattern(hours=31 * 24, interval=1440), "hours"),  # no forecast can test it
     ],
 )
 def test_patterns_that_cannot_be_checked_are_refused(wrong: Pattern, message: str) -> None:
@@ -349,6 +350,7 @@ def test_what_can_be_watched(book: sqlite3.Connection) -> None:
         ((pattern_id, "exp_x", "lesson_a", "open"), "unknown experiment"),
         ((pattern_id, "exp_2", "lesson_a", "open"), "conclusion already"),
         ((pattern_id, "exp_1", "lesson_a", None), "does not know the lesson"),
+        ((pattern_id, "exp_1", "lesson_a", "refuted"), "has refuted"),
     ):
         with pytest.raises((PatternRejected, ExperimentRejected), match=message):
             watch(book, *arguments, T0)
@@ -363,6 +365,15 @@ def test_what_can_be_watched(book: sqlite3.Connection) -> None:
         watch(book, again, "exp_1", "lesson_new", "open", T0)
     book.execute("update watch set ended = 'replaced or unknown' where pattern_id = ?", (again,))
     watch(book, again, "exp_1", "lesson_new", "open", T0)  # the new version of the lesson
+    book.execute("update watch set ended = 'withdrawn' where pattern_id = ?", (again,))
+    with pytest.raises(PatternRejected, match="withdrawn"):
+        watch(book, again, "exp_1", "lesson_new", "open", T0)
+    with pytest.raises(PatternRejected, match="withdrawn"):
+        watch(book, again, "exp_1", "lesson_right", "open", T0)  # would overwrite what was withdrawn
+    checked = watched(book, replace(RISES, hours=5), lesson="lesson_right")  # the same condition in a new check
+    assert checked != again
+    with pytest.raises(PatternRejected, match="withdrawn"):
+        watched(book, replace(RISES, hours=6), lesson="lesson_new")
     for i in range(MAX_WATCHED - 2):
         watched(book, replace(RISES, hours=10 + i), lesson=f"lesson_{i}")
     with pytest.raises(PatternRejected, match="no more than 40"):

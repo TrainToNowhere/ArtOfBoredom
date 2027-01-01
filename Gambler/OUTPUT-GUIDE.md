@@ -24,7 +24,7 @@ below it can be luck.
 | `buy+hold` | the change if the money had been in half BTC, half ETH; the agent should beat it |
 | `closed` | number of ended positions |
 | `won` | share of the ended positions with a profit after costs |
-| `beats chance` | share of 1,000 random traders that did worse; without skill about 50 % |
+| `beats chance` | share of 1,000 random traders that did worse; without skill 50 % on average, but a single value can be anything by luck |
 | `… after the last run` | where the money comes from: start, ended positions, open positions |
 
 Example: `10,000.00 -145.63 closed +147.12 open = 10,001.49`. Ended positions lost 145.63. The open ones were worth 147.12
@@ -69,7 +69,7 @@ costs a fee. The sum can differ from `value USD`, because it includes what the a
 |---|---|
 | `Patterns checked against the past` | `promising` only counts if it is clearly more than `chance alone` |
 | `Rules tested with new forecasts` | rules with own cases; compare `confirmed` with what chance would confirm |
-| `Rules watched now` | the script makes a forecast whenever the condition of such a rule is met |
+| `Rules watched now` | the script makes a forecast whenever the condition of such a rule is met; the forecasts are those of all rules so far, also ended ones |
 
 ## `make trade-ideas`
 
@@ -109,7 +109,7 @@ only count under `entry`. `never` marks what it has not tried.
 | `done` | worked |
 | `limit` | the usage limit of Claude was reached; does not count as a failure |
 | `skipped` | the memory daemon did not answer; does not count as a failure |
-| `failed` | an error or too slow; after 5 in a row, a run of the timer stops the system |
+| `failed` | an error or too slow; after 5 in a row the system stops itself |
 
 ## `make trade-start`, `make trade-stop`, `make trade-run`
 
@@ -120,5 +120,6 @@ only count under `entry`. `never` marks what it has not tried.
 | `stopped; an active run finishes` | no new runs |
 | `not running` | there was nothing to stop |
 | `done (… tokens): …` | result of `make trade-run`: status, tokens and the report of the agent |
+| `stopped the system: … runs failed in a row` | the timer is off; `make trade-start` continues |
 | `skipped: another run is active` | `make trade-run` did nothing |
 | `error: …` | the command did not work; the text says why |

@@ -17,9 +17,9 @@ from silly_questions.daemon.client import DaemonUnavailable
 from gambler import experiments
 from gambler.book import latest_prices, parse, stamp
 from gambler.coverage import COINS, THIN, swings
-from gambler.forecasts import Reported, next_evidence
+from gambler.forecasts import COUNTS, Reported, next_evidence
 from gambler.markets import SLIPPAGE, fees
-from gambler.memory import Standing
+from gambler.memory import LessonUnreadable, Standing
 from gambler.modes import Mode
 from gambler.patterns import Pattern
 from gambler.positions import CAPITAL, MAIN_MARKETS, account, equity, load, mark, traded_usd
@@ -205,7 +205,10 @@ def _rules(conn: sqlite3.Connection, run_id: int, mode: str, now: datetime, stan
     states: dict[str, str | None] = {}
     try:
         for lesson_id in dict.fromkeys(row["lesson_id"] for row in rows):
-            states[lesson_id] = standing(lesson_id)
+            try:
+                states[lesson_id] = standing(lesson_id)
+            except LessonUnreadable:  # only this one
+                states[lesson_id] = None
     except DaemonUnavailable:  # not asked again for every rule, because each question can take ten seconds
         return "CONFIRMED RULES THAT ARE MET\nunknown: the memory does not answer"
     lines = [f"{row['lesson_id']}: {_forecast_line(row)}" for row in rows if states[row["lesson_id"]] == "confirmed"]
@@ -222,7 +225,9 @@ def _promising(conn: sqlite3.Connection, last_run: int) -> str:
     First come rules that were watched until the memory replaced their lesson: the new version has no evidence yet.
     """
     rows = conn.execute(
-        "with watched as (select p.spec, w.ended from watch w join pattern p on p.id = w.pattern_id), "
+        "with last_watch as (select p.spec, w.ended, max(w.made_at) from watch w join pattern p on p.id = w.pattern_id "
+        "group by p.spec), "
+        "watched as (select spec, ended from last_watch where ended is not 'withdrawn'), "
         "latest as (select *, max(made_at) from pattern group by spec) "
         "select *, spec in (select spec from watched) replaced from latest "
         "where (promising and run_id >= ? or replaced) "
@@ -233,7 +238,12 @@ def _promising(conn: sqlite3.Connection, last_run: int) -> str:
     lines = [
         f"{row['id']} {Pattern.load(row['spec']).text}: {row['share']:.1%} in {row['windows']} windows, "
         f"base rate {row['base_rate']:.1%}"
-        + ("; its lesson was replaced: watch it again for the new version" if row["replaced"] else "")
+        + (
+            "; its lesson was replaced: watch it again for the new version, "
+            "with a new experiment if the old one has its conclusion"
+            if row["replaced"]
+            else ""
+        )
         for row in rows
     ]
     return _section("PROMISING PATTERNS THAT ARE NOT WATCHED", lines)
@@ -319,8 +329,9 @@ def _settled_line(conn: sqlite3.Connection, row: sqlite3.Row) -> str:
     lessons = [
         f"{lesson} ({'counts' if counts else 'no independent evidence'})"
         for lesson, counts in conn.execute(
-            "select l.lesson_id, e.lesson_id is not null from forecast_lesson l left join evidence e "
-            "using (forecast_id, lesson_id) where l.forecast_id = ? order by l.lesson_id",
+            "select l.lesson_id, e.lesson_id is not null "  # noqa: S608 - fixed words
+            f"and {COUNTS} from forecast_lesson l join forecast f on f.id = l.forecast_id "
+            "left join evidence e using (forecast_id, lesson_id) where l.forecast_id = ? order by l.lesson_id",
             (row["id"],),
         )
     ]

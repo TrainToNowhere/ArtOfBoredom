@@ -117,9 +117,10 @@ class Condition(BaseModel):
             description="change: in percent over so many candles. versus_btc: the same minus the change of BTC. "
             "btc_change: that of BTC. from_high, from_low, from_average: distance in percent from the highest, lowest, "
             "average price of so many candles (from_high is 0 or negative). range: highest above lowest price in "
-            "percent. volume: compared with the ten times longer time before, 2 means twice as much. rsi: 0 to 100. "
-            "streak: candles in a row that rose, negative: fell. hour: 0 to 23 UTC at the end of the candle. weekday: "
-            "0 is Monday."
+            "percent. volume: compared with up to ten times as many candles before, 2 means twice as much. rsi: 0 to "
+            "100. streak: candles in a row that rose, negative: fell. hour: 0 to 23 UTC at the end of the candle. "
+            "weekday: that of the same moment, 0 is Monday. A daily candle ends at midnight, when the next day begins: "
+            "4 (Friday) is true after the candle of Thursday, and the expectation begins with Friday."
         ),
     ]
     candles: Annotated[
@@ -282,7 +283,7 @@ class Desk:
     def base_rate(self, conn: sqlite3.Connection, market: str, versus: str, move_pct: float, hours: int) -> str:
         rate = self._base_rate(market, _optional(versus), _decimal(move_pct), hours)
         name = market if versus == NONE else f"{market} versus {versus}"
-        return f"{name} moved at least {move_pct:+g} % within {hours} h in {rate:.1%} of the past windows"
+        return f"{name} was at least {move_pct:+g} % away after {hours} h in {rate:.1%} of the past windows"
 
     def what_if(
         self, conn: sqlite3.Connection, scope: str, interval: str, when: list[Condition], move_pct: float, hours: int
@@ -313,7 +314,7 @@ class Desk:
         return (
             f"{pattern_id} {pattern.text}\n"
             f"since {finding.since:%Y-%m-%d}: {finding.hits} hits in {finding.windows} separate windows; it came true "
-            f"in {finding.share:.1%}, without the condition in {finding.base_rate:.1%}; mean move "
+            f"in {finding.share:.1%}, with or without the condition in {finding.base_rate:.1%}; mean move "
             f"{finding.mean_move:+.2f} %; advantage in the older half {finding.halves[0]:+.0%}, in the newer half "
             f"{finding.halves[1]:+.0%}\n{verdict}. Past prices are no proof."
         )
@@ -468,9 +469,9 @@ class Desk:
         short = f"up to x{min(pair.max_short, most)}" if pair.max_short else "not possible"
         return (
             f"{market}: size (usd x leverage) from {smallest:.2f} to {largest:.2f} USD (1 % of the daily volume, minus "
-            f"what you opened within 24 hours); long up to x{min(pair.max_long, most)}, short {short}; fees "
-            f"{maker * 100:.2f} % for a waiting limit order or target, {taker * 100:.2f} % otherwise; short or with "
-            f"leverage {margin_rate(market) * 100:.2f} % of the size at the opening and every 4 hours"
+            f"what you opened within 24 hours and what waits); long up to x{min(pair.max_long, most)}, short {short}; "
+            f"fees {maker * 100:.2f} % for a waiting limit order or target, {taker * 100:.2f} % otherwise; short or "
+            f"with leverage {margin_rate(market) * 100:.2f} % of the size at the opening and every 4 hours"
         )
 
     def open_forecasts(self, conn: sqlite3.Connection, market: str, limit: int) -> str:
@@ -562,7 +563,8 @@ def build_server(desk: Desk) -> MCPServer:
 
     @server.tool()
     async def base_rate(market: Market, versus: Versus, move_pct: MovePct, hours: Hours) -> str:
-        """How often the price moved at least that far in the past. A forecast is only good if it beats this."""
+        """How often the price was at least that far away after so many hours in the past. A forecast is only good if it
+        beats this."""
         return await run(lambda conn: desk.base_rate(conn, market, versus, move_pct, hours))
 
     @server.tool()

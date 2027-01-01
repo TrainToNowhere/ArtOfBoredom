@@ -39,7 +39,7 @@ tokens.
 | Conclusion | `conclusion` | `holds`, `fails` or `unclear`, and what was learned: the judgement of the agent |
 | Position | `position` | A simulated trade that rests on a forecast |
 | Pattern | `pattern` | A condition that `what_if` checked with past prices |
-| Watched rule | `watch` | A pattern, its lesson in the memory, and why it is no longer watched |
+| Watched rule | `watch` | A pattern, its lesson in the memory, and why it is no longer watched (`withdrawn`, set by hand: the lesson does not describe the pattern) |
 | Evidence | `evidence` | A settled forecast that counts for a lesson |
 | Research | `research` | Notes from web pages: unchecked |
 
@@ -88,7 +88,7 @@ flowchart TB
 | `RUNNING` | forecasts are open, or the script still tests one of its rules | wait |
 | `TO CONCLUDE` | everything is settled | conclude it |
 | `TOO FEW CASES` | it has a conclusion, but fewer than 20 settled forecasts | add cases if it still matters, best as a watched rule |
-| `NEVER TESTED` | it has no forecast | test it |
+| `NEVER TESTED` | it has no forecast and no conclusion | test it |
 | `UNCHECKED` | a research note | turn it into an experiment |
 
 3. The agent judges whether the meaning is the same. The numbers cannot decide it: in a test the values of right and

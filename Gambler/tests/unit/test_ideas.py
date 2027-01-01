@@ -73,7 +73,7 @@ def test_only_the_newest_are_shown_and_a_rule_does_not_flood_the_list(book: sqli
     for hours in range(1, 8):
         forecast(book, T0, hours=hours, experiment_id=rule, by_rule=1)
     whole = ideas_report(book, T0, 2)
-    assert whole.startswith("2 of 3 experiments") and "exp_1" not in whole
+    assert whole.startswith("2 of 3 experiments") and "exp_1 " not in whole  # an id drawn by chance can begin like this
     assert whole.index(newest) < whole.index(rule)
     assert part(whole, newest)[0].endswith("no forecast yet")
     lines = part(whole, rule)
