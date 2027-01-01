@@ -25,6 +25,7 @@ from gambler.forecasts import settle_due
 from gambler.history import History
 from gambler.known import known
 from gambler.kraken import Ticker
+from gambler.memory import LessonUnreadable
 from gambler.modes import MODES
 from gambler.patterns import Finding, Pattern, Term, store
 from gambler.positions import Order, close_position, open_account, open_position
@@ -182,6 +183,19 @@ def test_only_confirmed_rules_that_are_met_need_an_action(book: sqlite3.Connecti
         assert "CONFIRMED RULES" not in text(book, 1, standing=lambda _, state=state: state)
 
 
+def test_a_lesson_that_cannot_be_read_does_not_hide_the_other_rules(book: sqlite3.Connection) -> None:
+    def standing(lesson_id: str) -> str:
+        if lesson_id == "lesson_broken":
+            raise LessonUnreadable("x")
+        return "confirmed"
+
+    prepare(book, 1)
+    for lesson in ("lesson_broken", "lesson_good"):
+        forecast(book, T0, by_rule=True, lessons=[lesson])
+    [line] = section(text(book, 1, standing=standing), "CONFIRMED RULES").splitlines()[1:]
+    assert line.startswith("lesson_good: ")
+
+
 def test_a_mode_sees_the_rules_that_were_met_while_another_one_ran(book: sqlite3.Connection) -> None:
     prepare(book, 1)
     finish_run(book, 1, T0, "done")
@@ -230,7 +244,7 @@ def test_a_rule_whose_lesson_was_replaced_asks_for_a_new_watch(book: sqlite3.Con
             ended = ("replaced or unknown", "refuted")[i]
             book.execute("insert into watch values (?, 'exp_1', ?, 'x', ?)", (pattern_id, f"lesson_{i}", ended))
     lines = section(text(book, 1), "PROMISING PATTERNS").splitlines()[1:]
-    assert "in 1 h" in lines[0] and lines[0].endswith("its lesson was replaced: watch it again for the new version")
+    assert "in 1 h" in lines[0] and lines[0].endswith("with a new experiment if the old one has its conclusion")
     assert len(lines) == 5 and not any("in 2 h" in line or "replaced" in line for line in lines[1:])
 
 
@@ -240,6 +254,15 @@ def test_only_the_latest_check_of_a_pattern_says_whether_it_is_promising(book: s
     for hour, share in enumerate((0.8, 0.3)):
         store(book, 1, p, Finding(40, 30, share, 0.4, (0.3, 0.3), 1.5, T0), T0 + timedelta(hours=hour))
     assert "PROMISING PATTERNS" not in text(book, 1)
+
+
+def test_what_the_agent_picked_does_not_count_for_a_watched_rule(book: sqlite3.Connection) -> None:
+    forecast(book, T0, hours=1)
+    settle_due(book, History(FakeKraken(T0 + timedelta(hours=1))), 1, T0 + timedelta(hours=1))
+    assert "lesson_a (counts)" in forecasts(book, 1)
+    book.execute("insert into pattern values ('pat_1', 1, 'x', 30, 0.6, 0.5, 1, 'x')")
+    book.execute("insert into watch values ('pat_1', 'exp_1', 'lesson_a', 'x', null)")
+    assert "lesson_a (no independent evidence)" in forecasts(book, 1)
 
 
 def test_a_settled_forecast_and_its_evidence(book: sqlite3.Connection) -> None:
