@@ -46,8 +46,9 @@ def margin_rate(market: str) -> float:
 def order_limits(pair: Pair, ticker: Ticker, traded_usd: float) -> tuple[float, float]:
     """The smallest and the largest size of a position in USD, leverage included.
 
-    ``traded_usd`` is what the account already opened in this market within 24 hours: otherwise many small positions
-    would get around the limit. The largest can be below the smallest: then the market allows none now.
+    ``traded_usd`` is what the account already opened in this market within 24 hours, and what waits there:
+    otherwise many small positions would get around the limit. The largest can be below the smallest: then the market
+    allows none now.
     """
     smallest = max(MIN_ORDER_USD, float(pair.cost_min), float(pair.order_min * ticker.ask))
     return smallest, max(float(ticker.volume_usd) * MAX_SHARE_OF_VOLUME - traded_usd, 0.0)
