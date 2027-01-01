@@ -5,7 +5,9 @@ in which order its prices came. Where that matters, the worse order is assumed:
 
 - a stop is reached before the target of the same candle, and a target never in the candle of the opening;
 - a limit order or a target is filled only if the price went beyond it, and never at a better price;
-- a price that jumps over a stop closes at the price after the jump.
+- a price that jumps over a stop closes at the price after the jump;
+- a trailing stop follows the best price of earlier candles, and that of the same candle only for its close;
+- without a trade nothing happens: such a candle only repeats the last price.
 
 Every position stands for itself: with leverage, or short, it is liquidated as soon as only 40 % of the money that backs
 it are left (Kraken does so for the whole account). A jump can cost more than the money in the position.
@@ -167,6 +169,9 @@ def play(position: Position, candles: Sequence[Candle], length: timedelta) -> Po
     """What became of a waiting or open position during ``candles``."""
     for candle in candles:
         end = candle.start + length
+        if not candle.volume:
+            position = replace(position, checked_until=end)
+            continue
         low, high, first, last = (float(p) for p in (candle.low, candle.high, candle.open, candle.close))
         just_opened = position.status == "waiting"
         if just_opened:
@@ -198,7 +203,7 @@ def _left(
     stops = [(level, reason) for level, reason in _stops(position, at) if (worst <= level if long else worst >= level)]
     if stops:
         level, reason = (max if long else min)(stops)  # the one that the price reaches first
-        if not just_opened:
+        if not just_opened or position.entry == "limit":  # beyond a limit means nearer to the stop, or beyond it too
             level = min(level, first) if long else max(level, first)
         return closed(position, _worse(position, level, opening=False), at, reason)
     if position.target_pct is not None and not just_opened:
@@ -207,8 +212,12 @@ def _left(
             return closed(position, target, at, "target", maker=True)
     if just_opened:
         best = last  # the only price of this candle that surely came after the opening
-    peak = position.peak or entry
-    return replace(position, peak=max(peak, best) if long else min(peak, best))
+    peak = max(position.peak or entry, best) if long else min(position.peak or entry, best)
+    position = replace(position, peak=peak)
+    trailing = [level for level, reason in _stops(position, at) if reason == "trailing stop"]
+    if any(last <= level if long else last >= level for level in trailing):  # the close is after the best price
+        return closed(position, _worse(position, trailing[0], opening=False), at, "trailing stop")
+    return position
 
 
 def _stops(position: Position, at: datetime) -> list[tuple[float, str]]:
@@ -381,6 +390,8 @@ def close_position(
     row = conn.execute("select * from position where id = ? and mode = ?", (position_id, mode)).fetchone()
     if row is None or row["status"] not in ("waiting", "open"):
         raise OrderRejected(f"position {position_id} is not one of your open positions or waiting orders")
+    if now >= parse(row["closes_at"]):
+        raise OrderRejected(f"position {position_id} is over: the next run ends it")
     position = _play_until(_position(row), history, now)  # a stop may have been reached before
     if position.status == "waiting":
         position = cancelled(position, now, "cancelled by the agent")
@@ -408,8 +419,11 @@ def advance_all(conn: sqlite3.Connection, run_id: int, history: History, prices:
         if due and position.status == "waiting":
             position = cancelled(position, position.closes_at, "never reached its price")
         elif due and position.status == "open":
-            last = float(price) if price is not None else mark(position, prices)
-            position = closed(position, _worse(position, last, opening=False), position.closes_at, "time is over")
+            if price is not None:
+                last = _worse(position, float(price), opening=False)
+            else:
+                last = mark(position, prices) * (1 - position.sign * SLIPPAGE)
+            position = closed(position, last, position.closes_at, "time is over")
         _store(conn, run_id, position)
 
 
@@ -425,10 +439,10 @@ def traded_usd(conn: sqlite3.Connection, mode: str, now: datetime) -> float:
 
 
 def opened_usd(conn: sqlite3.Connection, mode: str, market: str, now: datetime) -> float:
-    """The size of the positions of this market that were placed within the last 24 hours."""
+    """The size of the positions of this market that were opened within the last 24 hours, and of the waiting ones."""
     row = conn.execute(
         "select coalesce(sum(usd * leverage), 0) from position "
-        "where mode = ? and market = ? and status <> 'cancelled' and placed_at > ?",
+        "where mode = ? and market = ? and (status = 'waiting' or opened_at > ?)",
         (mode, market, stamp(now - timedelta(days=1))),
     ).fetchone()
     return float(row[0])
