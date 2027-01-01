@@ -248,6 +248,21 @@ def test_a_rule_whose_lesson_was_replaced_asks_for_a_new_watch(book: sqlite3.Con
     assert len(lines) == 5 and not any("in 2 h" in line or "replaced" in line for line in lines[1:])
 
 
+def test_a_withdrawn_rule_does_not_ask_for_a_new_watch(book: sqlite3.Connection) -> None:
+    prepare(book, 1)
+    p = Pattern("BTC/USD", 60, (Term("change", 1, "at_least", 5),), 2, 3)
+    pattern_id = store(book, 1, p, Finding(40, 30, 0.7, 0.4, (0.3, 0.3), 1.5, T0), T0)
+    book.execute("insert into watch values (?, 'exp_1', 'lesson_a', 'x', 'withdrawn')", (pattern_id,))
+    [line] = section(text(book, 1), "PROMISING PATTERNS").splitlines()[1:]
+    assert line.endswith("base rate 40.0%")  # a new check finds it again, like any other pattern
+    finish_run(book, 1, T0, "done")
+    for shown in (True, False):
+        run_id = start_run(book, T0, "explorative")
+        prepare(book, run_id)
+        assert ("PROMISING PATTERNS" in text(book, run_id)) is shown
+        finish_run(book, run_id, T0, "done")
+
+
 def test_only_the_latest_check_of_a_pattern_says_whether_it_is_promising(book: sqlite3.Connection) -> None:
     prepare(book, 1)
     p = Pattern("BTC/USD", 60, (Term("change", 1, "at_least", 5),), 2, 3)
