@@ -14,7 +14,7 @@ from silly_questions.retrieval.lessons import MIN_CASES
 from gambler.book import latest_prices, parse, stamp
 from gambler.experiments import ideas
 from gambler.markets import SLIPPAGE
-from gambler.positions import CAPITAL, Position, account, all_opened, paid
+from gambler.positions import CAPITAL, Position, account, all_opened, equity, load, mark, paid
 
 RANDOM_TRADERS = 1000
 RANDOM_MIN_VOLUME = 1_000_000  # USD a day; random traders do not draw thinner markets
@@ -201,6 +201,7 @@ def _account_lines(conn: sqlite3.Connection, now: datetime) -> list[str]:
         *refilled,
         *origins,
         "after the last run: with its trades, at the prices of its start. value USD is from before these trades.",
+        "open: what the open positions have gained or lost, before the fees of closing them.",
         "buy+hold: half BTC, half ETH since the first run of the mode.",
         f"beats chance: share of {RANDOM_TRADERS:,} random traders with the same times, amounts and costs that did "
         "worse.",
@@ -213,11 +214,12 @@ def _account_lines(conn: sqlite3.Connection, now: datetime) -> list[str]:
 
 
 def _origin_line(conn: sqlite3.Connection, mode: str, now: datetime) -> str:
-    """What ended positions brought and what the open ones would bring now: only the first is in `closed USD`."""
-    net = account(conn, mode, latest_prices(conn), now).net
+    """What the ended positions brought, and what the open ones are worth before the costs of closing them."""
+    prices = latest_prices(conn)
     closed = conn.execute("select coalesce(sum(pnl), 0) from position where mode = ?", (mode,)).fetchone()[0]
-    still_open = net - CAPITAL - closed
-    return f"{mode} after the last run: {CAPITAL:,.2f} {closed:+,.2f} closed {still_open:+,.2f} open = {net:,.2f}"
+    still_open = sum(equity(position, mark(position, prices), now) - position.usd for position in load(conn, mode))
+    total = CAPITAL + closed + still_open
+    return f"{mode} after the last run: {CAPITAL:,.2f} {closed:+,.2f} closed {still_open:+,.2f} open = {total:,.2f}"
 
 
 def _table(rows: Sequence[Sequence[str]]) -> list[str]:
