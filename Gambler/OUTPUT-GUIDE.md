@@ -27,9 +27,10 @@ below it can be luck.
 | `beats chance` | share of 1,000 random traders that did worse; without skill about 50 % |
 | `… after the last run` | where the money comes from: start, ended positions, open positions |
 
-Example: `10,000.00 -145.63 closed +147.12 open = 10,001.49`. Ended positions lost 145.63, and the open ones would bring
-147.12 now. The gain of the open ones is not safe: prices change, and closing still costs a fee. The sum can differ from
-`value USD`, because it includes what the agent traded in the last run.
+Example: `10,000.00 -145.63 closed +147.12 open = 10,001.49`. Ended positions lost 145.63. The open ones were worth 147.12
+more than was put in, at the prices at the start of the last run. That gain is not safe: prices change, and closing still
+costs a fee. The sum can differ from `value USD`, because it includes what the agent traded in the last run.
+`beats chance` uses the same sum.
 
 ### Risk
 
@@ -78,15 +79,18 @@ the state.
 | Label | Meaning |
 |---|---|
 | `question`, `expects` | what the agent wanted to know, and its hypothesis |
-| `forecast` | coin, move and time; `calm`, `medium` or `wild` is how much the coin moves compared with the others |
-| `chance` | probability that the agent gave, the usual share, and the outcome |
-| `trade` | `open, now …`: profit if it were valued now; `ended (…) with …`: final profit and why it ended |
-| `because` | the reason that the agent wrote down |
+| `forecast` | coin, move and time; `calm`, `medium` or `wild` is how much the coin moves compared with the others, `hardly traded` has too little volume to compare |
+| `chance` | the probability (of a watched rule: from past prices), the usual share, and the outcome |
+| `trade`: `open, now …` | profit at the prices of the last run, before the fee of closing |
+| `trade`: `ended (…) with …` | why it ended, and the final profit |
+| `trade`: `… order waits for …` | not bought or sold yet; the price that it waits for |
+| `trade`: `cancelled (…)` | it never opened, and why |
+| `because` | the reason that the agent wrote down; for a watched rule, the script |
 | `result` | forecasts that came true, and the profit of the ended positions |
 | `learned` | the conclusion of the agent |
 
-`COVERED SO FAR` counts all forecasts of the agent and all its positions, not only those shown. `never` marks what it
-has not tried.
+`COVERED SO FAR` counts all forecasts of the agent and all its positions, not only those shown; cancelled orders
+only count under `entry`. `never` marks what it has not tried.
 
 ## `make trade-status`
 
@@ -94,9 +98,9 @@ has not tried.
 |---|---|
 | `running; next run` / `not running` | whether the timer is active |
 | `the last … runs failed` | only from 5 failed runs in a row on |
-| `last runs` | number, start, mode, status, duration, tokens, and the beginning of the report of the agent |
+| `last runs` | number, start, mode, status, duration, tokens, and the beginning of the report of the agent or why the run did not work |
 | `experiments; forecasts; positions and orders` | everything so far, forecasts of the script included |
-| `evidence … not in the memory yet` | results for rules that the agent still has to report; 0 is good |
+| `evidence … not in the memory yet` | results for rules that the memory lacks, each listed below: rule, time, supports or contradicts, forecast. 0 is good; what was offered to the agent several times in vain stays listed |
 | `cases without the category 'gambler'` | only if there are any: the memory filed them wrongly |
 
 | Status of a run | Meaning |
@@ -105,7 +109,7 @@ has not tried.
 | `done` | worked |
 | `limit` | the usage limit of Claude was reached; does not count as a failure |
 | `skipped` | the memory daemon did not answer; does not count as a failure |
-| `failed` | an error or too slow; after 5 in a row the system stops itself |
+| `failed` | an error or too slow; after 5 in a row, a run of the timer stops the system |
 
 ## `make trade-start`, `make trade-stop`, `make trade-run`
 
@@ -114,6 +118,7 @@ has not tried.
 | `started with mode …; next run: …` | the timer is active |
 | `already running; …` | nothing was changed; run `make trade-stop` first to change the mode or the model |
 | `stopped; an active run finishes` | no new runs |
+| `not running` | there was nothing to stop |
 | `done (… tokens): …` | result of `make trade-run`: status, tokens and the report of the agent |
 | `skipped: another run is active` | `make trade-run` did nothing |
 | `error: …` | the command did not work; the text says why |
