@@ -216,6 +216,8 @@ def watch(
         (lesson_id, pattern_id),
     ).fetchone():
         raise PatternRejected("this pattern or lesson is watched already, or was refuted")
+    if conn.execute("select 1 from watch where lesson_id = ? and ended = 'withdrawn'", (lesson_id,)).fetchone():
+        raise PatternRejected(f"the lesson {lesson_id!r} was withdrawn, because its text does not fit its pattern")
     if conn.execute("select count(*) from watch where ended is null").fetchone()[0] >= MAX_WATCHED:
         raise PatternRejected(f"no more than {MAX_WATCHED} rules can be watched")
     conn.execute(
