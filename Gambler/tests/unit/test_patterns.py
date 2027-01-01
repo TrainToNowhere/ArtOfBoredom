@@ -365,6 +365,10 @@ def test_what_can_be_watched(book: sqlite3.Connection) -> None:
         watch(book, again, "exp_1", "lesson_new", "open", T0)
     book.execute("update watch set ended = 'replaced or unknown' where pattern_id = ?", (again,))
     watch(book, again, "exp_1", "lesson_new", "open", T0)  # the new version of the lesson
+    book.execute("update watch set ended = 'withdrawn' where pattern_id = ?", (again,))
+    with pytest.raises(PatternRejected, match="withdrawn"):
+        watch(book, again, "exp_1", "lesson_new", "open", T0)
+    watch(book, again, "exp_1", "lesson_right", "open", T0)  # the same condition, described by another lesson
     for i in range(MAX_WATCHED - 2):
         watched(book, replace(RISES, hours=10 + i), lesson=f"lesson_{i}")
     with pytest.raises(PatternRejected, match="no more than 40"):
