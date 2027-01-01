@@ -222,7 +222,7 @@ async def test_two_coins_against_each_other(tmp_path: Path, kraken: FakeKraken) 
     kraken.at = lambda market, end: 200 if market == "ETH/USD" else 100
     async with tools(tmp_path, kraken) as call:
         rate = await call("base_rate", market="ETH/USD", versus="BTC/USD", move_pct=1.0, hours=4)
-        assert rate.startswith("ETH/USD versus BTC/USD moved at least +1 %")
+        assert rate.startswith("ETH/USD versus BTC/USD was at least +1 % away after")
         made = json.loads(await call("forecast", **{**FORECAST, "market": "ETH/USD", "versus": "BTC/USD"}))
         assert made["price"] == "1"
         short = {**POSITION, "direction": "short", "forecast_id": made["forecast_id"]}
@@ -266,7 +266,7 @@ async def test_a_rare_event_has_a_base_rate_that_the_memory_accepts(tmp_path: Pa
     kraken.at = lambda market, end: 110 if int(end.timestamp() // 3600) % 300 == 0 else 100
     question = {"interval": "1h", "when": [{**RISEN, "value": -99.0}], "move_pct": 5.0, "hours": 1}
     async with tools(tmp_path, kraken) as call:
-        assert "without the condition in 1.0%" in await call("what_if", scope="BTC/USD", **question)
+        assert "with or without the condition in 1.0%" in await call("what_if", scope="BTC/USD", **question)
 
 
 async def test_an_experiment_with_a_conclusion_takes_no_forecast(
@@ -348,7 +348,7 @@ async def test_observing(tmp_path: Path, kraken: FakeKraken) -> None:
         assert "largest trades: sell 100,000 USD at 50000; buy 50,010 USD at 50010" in activity
         assert "from 10.00 to 10000.00 USD" in await call("limits", market="BTC/USD")
         rate = await call("base_rate", market="BTC/USD", versus="none", move_pct=-1.0, hours=4)
-        assert rate == "BTC/USD moved at least -1 % within 4 h in 1.0% of the past windows"
+        assert rate == "BTC/USD was at least -1 % away after 4 h in 1.0% of the past windows"
         assert await call("derivatives", limit=1) == (
             "BTC: funding +0.030 % a day, future +0.100 % above the coin, open interest 9,000,000,000 USD"
         )
